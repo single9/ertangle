@@ -43,6 +43,11 @@ impl History {
     /// Record a submitted entry. Blank entries and consecutive duplicates are skipped.
     pub(crate) fn push(&mut self, text: &str) {
         self.pos = None;
+        self.push_unsent(text);
+    }
+
+    /// Record text that was not submitted. A recall in progress goes on where it is.
+    pub(crate) fn push_unsent(&mut self, text: &str) {
         let t = text.trim();
         if t.is_empty() || self.entries.last().map(String::as_str) == Some(t) {
             return;
@@ -50,6 +55,7 @@ impl History {
         self.entries.push(t.to_string());
         if self.entries.len() > MAX_ENTRIES {
             self.entries.remove(0);
+            self.pos = self.pos.map(|i| i.saturating_sub(1));
         }
         if let Some(p) = &self.path {
             if let Some(dir) = p.parent() {
@@ -99,6 +105,13 @@ impl History {
     /// Submitted entries, newest first.
     pub(crate) fn newest_first(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().rev().map(String::as_str)
+    }
+
+    /// What was typed before the recall in progress; `None` without a recall, or when the recalled
+    /// entry was edited since.
+    pub(crate) fn take_unsent(&mut self, current: &str) -> Option<String> {
+        let recalled = self.entries.get(self.pos?)?;
+        (recalled == current).then(|| std::mem::take(&mut self.draft))
     }
 
     pub(crate) fn reset(&mut self) {

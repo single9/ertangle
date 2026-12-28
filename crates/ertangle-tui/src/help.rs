@@ -108,7 +108,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Esc",
-                tr_noop!("(輸入 prompt 時)離開並保留草稿 (session 旁顯示 ✎)，i 繼續，Ctrl-U 清除整行"),
+                tr_noop!("(輸入 prompt 時)離開並保留草稿 (session 旁顯示 ✎)，i 繼續，清空文字即捨棄"),
             ),
             ("PgUp / PgDn", tr_noop!("捲動 transcript；End 回到最新")),
             (

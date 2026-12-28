@@ -5,7 +5,7 @@
 
 use crate::app::{truncate_width, App, Mode};
 use ertangle_core::SessionId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tr::tr;
 
 /// Widest session title in the status line.
@@ -20,13 +20,17 @@ struct Draft {
 }
 
 impl Draft {
+    fn new(text: String, mode: Mode) -> Self {
+        Draft {
+            cursor: text.chars().count(),
+            text,
+            mode,
+        }
+    }
+
     /// Nothing worth keeping: empty, or only what a key or menu entry typed.
     fn is_blank(&self) -> bool {
         matches!(self.text.trim(), "" | "!" | "@")
-    }
-
-    fn is_shell(&self) -> bool {
-        self.text.trim_start().starts_with('!')
     }
 }
 
@@ -37,11 +41,30 @@ pub(crate) struct Drafts {
     kept: HashMap<Option<SessionId>, Draft>,
     /// Session whose draft is in the box; the outer `None` when the box holds no draft.
     owner: Option<Option<SessionId>>,
+    /// How the user opened the box, for sessions whose draft does not say otherwise.
+    mode: Option<Mode>,
+    /// Sessions their daemon removed. One that is merely unknown may be on a host that is
+    /// reconnecting or not connected.
+    removed: HashSet<SessionId>,
+}
+
+/// What became of a draft that met another one of the same session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Yes,
+    /// It took the place of the older one, which is in the prompt history now.
+    Instead,
+    /// The older one stayed and this one is in the prompt history.
+    InHistory,
 }
 
 impl Drafts {
     pub(crate) fn is_empty(&self) -> bool {
         self.kept.is_empty()
+    }
+
+    pub(crate) fn note_removed(&mut self, sessions: impl IntoIterator<Item = SessionId>) {
+        self.removed.extend(sessions);
     }
 
     /// Text waiting outside the input box for `session`.
@@ -52,17 +75,35 @@ impl Drafts {
     }
 }
 
-/// Open the input box in `mode` with the draft of the selected session.
+/// Open the input box in `mode` with the draft of the selected session. `Mode::Prompt` continues
+/// a message draft as a message.
 pub(crate) fn open(app: &mut App, mode: Mode) {
     let session = app.selected_id();
-    load(app, &session);
-    app.mode = mode;
+    app.mode = match load(app, &session) {
+        Some(kept) if mode == Mode::Prompt => kept,
+        _ => mode,
+    };
     app.drafts.owner = Some(session);
+    app.drafts.mode = Some(mode);
+    if !app.input.is_empty() {
+        app.status = tr!("繼續草稿，清空輸入框即可捨棄");
+    }
+}
+
+/// [`open`] ready for more text: the cursor is at the end, after a space when there is a draft,
+/// as `@` only starts a file reference at the beginning of a word.
+pub(crate) fn open_at_end(app: &mut App, mode: Mode) {
+    open(app, mode);
+    if app.input.ends_with(|c: char| !c.is_whitespace()) {
+        app.input.push(' ');
+    }
+    app.input_cursor = app.input.chars().count();
 }
 
 /// Open the input box for a shell line. A draft of the session stays where it is.
 pub(crate) fn open_shell(app: &mut App) {
     app.drafts.owner = Some(app.selected_id());
+    app.drafts.mode = Some(Mode::Prompt);
     app.mode = Mode::Prompt;
     app.input = "!".into();
     app.input_cursor = 1;
@@ -77,20 +118,32 @@ pub(crate) fn leave(app: &mut App) {
     };
     let mode = app.mode;
     app.mode = Mode::Normal;
-    if stash(app, owner, mode) {
-        app.status = tr!("草稿已保留，按 {keys} 繼續", keys = app.input_key_hint());
-        rehome(app);
+    match stash(app, owner, mode) {
+        Some(Kept::InHistory) => app.status = in_history_note(),
+        Some(_) => app.status = tr!("草稿已保留，按 {keys} 繼續", keys = app.input_key_hint()),
+        None => {}
+    }
+    rehome(app);
+}
+
+/// Add `text` to the draft of `session`, on a new line when there already is one. Returns a note
+/// for the status line when the older draft had to make room.
+pub(crate) fn add(app: &mut App, session: Option<SessionId>, text: String) -> Option<String> {
+    let draft = Draft::new(text, Mode::Prompt);
+    (keep(app, session, draft, true) == Kept::Instead)
+        .then(|| tr!("原有的草稿在輸入紀錄 (按 ↑ 取回)"))
+}
+
+/// Keep `text` that could not be sent.
+pub(crate) fn put_back(app: &mut App, session: Option<SessionId>, text: String, mode: Mode) {
+    let draft = Draft::new(text, mode);
+    if !draft.is_blank() {
+        keep(app, session, draft, false);
     }
 }
 
-/// Add `text` to the draft of `session`, on a new line when there already is one.
-pub(crate) fn add(app: &mut App, session: Option<SessionId>, text: String) {
-    let draft = Draft {
-        cursor: text.chars().count(),
-        text,
-        mode: Mode::Prompt,
-    };
-    keep(app, session, draft);
+fn in_history_note() -> String {
+    tr!("Session 已有草稿，這一行在輸入紀錄 (輸入時按 ↑ 取回)")
 }
 
 /// Bring the input box in line with the selection. Runs after every event and every batch of
@@ -107,84 +160,93 @@ pub(crate) fn sync(app: &mut App) {
     }
     let selected = app.selected_id();
     let previous = app.drafts.owner.replace(selected.clone());
-    let owner = match previous {
-        Some(owner) if owner != selected => owner,
-        _ => return rehome(app),
+    let Some(owner) = previous else {
+        app.drafts.mode = Some(app.mode);
+        return rehome(app);
     };
-    // Text typed before there was a session goes along with the first one.
-    if owner.is_none() && !app.drafts.kept.contains_key(&selected) {
+    // Text typed before there was any session can only be for the first one.
+    if owner == selected || (owner.is_none() && is_only_session(app, &selected)) {
         return rehome(app);
     }
     let mode = app.mode;
     let title = owner.as_deref().and_then(|id| title_of(app, id));
-    if stash(app, owner, mode) {
-        app.status = match title {
-            Some(title) => tr!("草稿留在 {title}", title = title),
-            None => tr!("草稿已保留"),
-        };
-    }
-    rehome(app);
-    load(app, &selected);
-}
-
-/// Take the text out of the input box and keep it for `owner`. Returns whether there was any.
-fn stash(app: &mut App, owner: Option<SessionId>, mode: Mode) -> bool {
-    let draft = Draft {
-        text: std::mem::take(&mut app.input),
-        cursor: std::mem::take(&mut app.input_cursor),
-        mode,
-    };
-    app.input_sel = None;
-    app.prompt_history.reset();
-    if draft.is_blank() {
-        return false;
-    }
-    keep(app, owner, draft);
-    true
-}
-
-/// Put the draft of `session` into the input box, or the text typed without a session.
-fn load(app: &mut App, session: &Option<SessionId>) {
-    app.input_sel = None;
-    app.prompt_history.reset();
-    let kept = &mut app.drafts.kept;
-    match kept.remove(session).or_else(|| kept.remove(&None)) {
-        Some(draft) => {
-            app.input = draft.text;
-            app.input_cursor = draft.cursor;
-            app.mode = draft.mode;
-        }
-        None => {
-            app.input.clear();
-            app.input_cursor = 0;
-        }
-    }
-}
-
-fn keep(app: &mut App, session: Option<SessionId>, new: Draft) {
-    let merged = match app.drafts.kept.remove(&session) {
-        None => new,
-        // Joined with a shell line, a prompt would be run by the shell. The history keeps the
-        // one that has to go.
-        Some(old) if old.is_shell() || new.is_shell() => {
-            let (stays, goes) = if new.is_shell() && !old.is_shell() {
-                (old, new)
-            } else {
-                (new, old)
-            };
-            app.prompt_history.push(&goes.text);
-            stays
-        }
-        Some(old) => {
-            let text = format!("{}\n{}", old.text.trim_end(), new.text);
-            Draft {
-                cursor: text.chars().count(),
-                text,
-                mode: new.mode,
+    match stash(app, owner, mode) {
+        Some(Kept::InHistory) => app.status = in_history_note(),
+        Some(_) => {
+            app.status = match title {
+                Some(title) => tr!("草稿留在 {title}", title = title),
+                None => tr!("草稿已保留，沒有選取 session 時可以繼續"),
             }
         }
+        None => {}
+    }
+    rehome(app);
+    app.mode = load(app, &selected).or(app.drafts.mode).unwrap_or(mode);
+}
+
+/// Take the text out of the input box and keep it for `owner`; `None` when there was none.
+fn stash(app: &mut App, owner: Option<SessionId>, mode: Mode) -> Option<Kept> {
+    let text = std::mem::take(&mut app.input);
+    let cursor = std::mem::take(&mut app.input_cursor);
+    app.input_sel = None;
+    // An old prompt that is only being looked at is no draft; what was typed before it is.
+    let typed = app.prompt_history.take_unsent(&text);
+    app.prompt_history.reset();
+    let draft = match typed {
+        Some(typed) => Draft::new(typed, mode),
+        None => Draft { text, cursor, mode },
     };
-    app.drafts.kept.insert(session, merged);
+    (!draft.is_blank()).then(|| keep(app, owner, draft, false))
+}
+
+/// Put the draft of `session` into the input box and return its mode, or empty the box.
+fn load(app: &mut App, session: &Option<SessionId>) -> Option<Mode> {
+    app.input_sel = None;
+    app.prompt_history.reset();
+    let mut draft = app.drafts.kept.remove(session);
+    if draft.is_none() && is_only_session(app, session) {
+        draft = app.drafts.kept.remove(&None);
+    }
+    let Some(draft) = draft else {
+        app.input.clear();
+        app.input_cursor = 0;
+        return None;
+    };
+    app.input = draft.text;
+    app.input_cursor = draft.cursor;
+    Some(draft.mode)
+}
+
+/// Whether no session but this one exists on any host.
+fn is_only_session(app: &App, session: &Option<SessionId>) -> bool {
+    let states = app.host_states();
+    let mut ids = states.iter().flat_map(|(_, st)| st.sessions.keys());
+    session.is_some() && ids.next() == session.as_ref() && ids.next().is_none()
+}
+
+/// Keep `new` for `session`. Next to an older draft it goes on a new line, unless one of them is
+/// a command or a message to somebody else: joined, the other would become part of it. Then the
+/// prompt history gets the one that has to go, which is the command unless `is_preferred`.
+fn keep(app: &mut App, session: Option<SessionId>, new: Draft, is_preferred: bool) -> Kept {
+    let Some(old) = app.drafts.kept.remove(&session) else {
+        app.drafts.kept.insert(session, new);
+        return Kept::Yes;
+    };
+    let is_old_routed = crate::commands::is_routed(app, &old.text);
+    let is_new_routed = crate::commands::is_routed(app, &new.text);
+    let (stays, goes, outcome) = if !is_old_routed && !is_new_routed {
+        let text = format!("{}\n{}", old.text.trim_end(), new.text);
+        (Draft::new(text, new.mode), None, Kept::Yes)
+    } else if is_preferred || is_old_routed {
+        (new, Some(old), Kept::Instead)
+    } else {
+        (old, Some(new), Kept::InHistory)
+    };
+    if let Some(goes) = goes {
+        app.prompt_history.push_unsent(&goes.text);
+    }
+    app.drafts.kept.insert(session, stays);
+    outcome
 }
 
 /// Move the drafts of sessions that were handed off to their successor, and those of removed
@@ -205,26 +267,25 @@ fn rehome(app: &mut App) {
         match home {
             Some(home) => {
                 let title = title_of(app, &home).unwrap_or_default();
-                keep(app, Some(home), draft);
+                keep(app, Some(home), draft, false);
                 app.status = tr!("草稿已移到接手的 {title}", title = title);
             }
             None => {
-                app.prompt_history.push(&draft.text);
+                app.prompt_history.push_unsent(&draft.text);
                 app.status = tr!("Session 已移除，草稿在輸入紀錄 (輸入時按 ↑ 取回)");
             }
         }
     }
 }
 
-/// Session that the draft of `id` belongs to now; `None` when it is gone.
+/// Session that the draft of `id` belongs to now; `None` when it was removed.
 fn home_of(app: &App, id: &SessionId) -> Option<SessionId> {
     let states = app.host_states();
     let found = states
         .iter()
         .find_map(|(_, st)| st.sessions.get(id).map(|s| (st, s)));
     let Some((state, session)) = found else {
-        // A worker on a host that is not connected yet is only a row in the list.
-        return app.session_ids().contains(id).then(|| id.clone());
+        return (!app.drafts.removed.contains(id)).then(|| id.clone());
     };
     if session.status.is_live() {
         return Some(id.clone());
@@ -236,6 +297,16 @@ fn home_of(app: &App, id: &SessionId) -> Option<SessionId> {
     } else {
         Some(id.clone())
     }
+}
+
+/// Whether a session inside the closed "ended" group has a draft.
+pub(crate) fn is_in_ended_fold(app: &App) -> bool {
+    if app.show_ended || app.drafts.is_empty() {
+        return false;
+    }
+    let shown = app.visible_sessions();
+    let mut all = app.visible_sessions_with(true).into_iter();
+    all.any(|row| app.drafts.text_of(&row.1).is_some() && !shown.contains(&row))
 }
 
 fn title_of(app: &App, id: &str) -> Option<String> {
@@ -280,7 +351,7 @@ mod tests {
     }
 
     fn press(app: &mut App, w: &mut HostRouter, code: KeyCode, modifiers: KeyModifiers) {
-        handle_event(app, w, CtEvent::Key(KeyEvent::new(code, modifiers))).unwrap();
+        handle_event(app, w, CtEvent::Key(KeyEvent::new(code, modifiers)));
     }
 
     fn key(app: &mut App, w: &mut HostRouter, code: KeyCode) {
@@ -300,7 +371,7 @@ mod tests {
             row,
             modifiers: KeyModifiers::NONE,
         };
-        handle_event(app, w, CtEvent::Mouse(event)).unwrap();
+        handle_event(app, w, CtEvent::Mouse(event));
     }
 
     /// Click the row of `id` in the session list.
@@ -392,6 +463,7 @@ mod tests {
 
         key(&mut app, &mut w, KeyCode::Char('i'));
         assert_eq!(app.input, "half a thought");
+        assert!(app.status.contains("繼續草稿"), "{}", app.status);
         press(&mut app, &mut w, KeyCode::Char('u'), KeyModifiers::CONTROL);
         key(&mut app, &mut w, KeyCode::Esc);
         assert!(app.drafts.is_empty());
@@ -588,6 +660,205 @@ mod tests {
     }
 
     #[test]
+    fn text_without_a_session_is_not_handed_to_an_unrelated_one() {
+        let mut app = app3();
+        let (mut w, _peer) = pair_writer();
+        app.selected = usize::MAX;
+        app.start_prompt();
+        type_text(&mut app, &mut w, "build X");
+        select(&mut app, "ses_b");
+        sync(&mut app);
+        assert_eq!((app.mode, app.input.as_str()), (Mode::Prompt, ""));
+        assert!(app.status.contains("草稿已保留"), "{}", app.status);
+        key(&mut app, &mut w, KeyCode::Esc);
+        key(&mut app, &mut w, KeyCode::Char('i'));
+        assert_eq!(app.input, "");
+        app.selected = usize::MAX;
+        sync(&mut app);
+        assert_eq!(app.input, "build X");
+    }
+
+    #[test]
+    fn a_command_is_never_joined_with_a_draft() {
+        for (old, new) in [
+            ("half done", "!ls"),
+            ("!ls", "fix it"),
+            ("/compact", "fix it"),
+            ("fix it", "/compact"),
+            ("@second hi", "fix it"),
+            ("#team hi", "fix it"),
+        ] {
+            let mut app = app3();
+            let (mut w, _peer) = pair_writer();
+            add(&mut app, Some("ses_b".into()), old.into());
+            app.start_prompt();
+            app.input = new.into();
+            press(&mut app, &mut w, KeyCode::Char('t'), KeyModifiers::CONTROL);
+            type_text(&mut app, &mut w, "second");
+            key(&mut app, &mut w, KeyCode::Enter);
+            assert_eq!(
+                (selected(&app).as_str(), app.input.as_str()),
+                ("ses_b", new)
+            );
+            assert!(app.status.contains("原有的草稿"), "{}", app.status);
+            key(&mut app, &mut w, KeyCode::Up);
+            assert_eq!(app.input, old);
+        }
+    }
+
+    #[test]
+    fn looking_at_the_history_does_not_replace_the_draft() {
+        let mut app = app3();
+        let (mut w, _peer) = pair_writer();
+        app.prompt_history.push("old prompt");
+        app.start_prompt();
+        type_text(&mut app, &mut w, "abc");
+        key(&mut app, &mut w, KeyCode::Up);
+        assert_eq!(app.input, "old prompt");
+        // The removal of another session does not end the recall.
+        add(&mut app, Some("ses_c".into()), "other".into());
+        remove(&mut app, "ses_c");
+        assert_eq!(app.prompt_history.newest_first().next(), Some("other"));
+        click(&mut app, &mut w, "ses_b");
+        assert_eq!(app.drafts.text_of("ses_test"), Some("abc"));
+
+        // Nothing typed is no draft, an edited entry is one.
+        key(&mut app, &mut w, KeyCode::Up);
+        key(&mut app, &mut w, KeyCode::Esc);
+        assert_eq!(app.drafts.text_of("ses_b"), None);
+        key(&mut app, &mut w, KeyCode::Char('i'));
+        key(&mut app, &mut w, KeyCode::Up);
+        type_text(&mut app, &mut w, "!");
+        key(&mut app, &mut w, KeyCode::Esc);
+        assert_eq!(app.drafts.text_of("ses_b"), Some("other!"));
+    }
+
+    #[test]
+    fn the_kind_of_input_does_not_leak_to_another_session() {
+        let mut app = app3();
+        let (mut w, _peer) = pair_writer();
+        select(&mut app, "ses_b");
+        key(&mut app, &mut w, KeyCode::Char('m'));
+        type_text(&mut app, &mut w, "note");
+        key(&mut app, &mut w, KeyCode::Esc);
+        select(&mut app, "ses_test");
+        key(&mut app, &mut w, KeyCode::Char('i'));
+        click(&mut app, &mut w, "ses_b");
+        assert_eq!((app.mode, app.input.as_str()), (Mode::Message, "note"));
+        click(&mut app, &mut w, "ses_c");
+        assert_eq!(app.mode, Mode::Prompt);
+
+        // `i` continues a message as a message.
+        key(&mut app, &mut w, KeyCode::Esc);
+        select(&mut app, "ses_b");
+        key(&mut app, &mut w, KeyCode::Char('i'));
+        assert_eq!((app.mode, app.input.as_str()), (Mode::Message, "note"));
+    }
+
+    #[test]
+    fn a_failed_send_keeps_the_text_and_the_tui() {
+        for (open_key, mode) in [('i', Mode::Prompt), ('m', Mode::Message)] {
+            let mut app = app3();
+            let mut w = HostRouter::new();
+            key(&mut app, &mut w, KeyCode::Char(open_key));
+            type_text(&mut app, &mut w, "important");
+            key(&mut app, &mut w, KeyCode::Enter);
+            assert!(app.status.contains("操作失敗"), "{}", app.status);
+            key(&mut app, &mut w, KeyCode::Char('i'));
+            assert_eq!((app.mode, app.input.as_str()), (mode, "important"));
+        }
+        let mut app = app3();
+        let mut w = HostRouter::new();
+        crate::input::start_review_comment(&mut app);
+        type_text(&mut app, &mut w, "comment");
+        key(&mut app, &mut w, KeyCode::Enter);
+        assert_eq!(app.prompt_history.newest_first().next(), Some("comment"));
+
+        let queue = vec!["queued".to_string()];
+        app.state.queues.insert("ses_test".into(), queue.clone());
+        assert!(crate::commands::execute_command(&mut app, &mut w, "unqueue").is_err());
+        assert_eq!(app.state.queues.get("ses_test"), Some(&queue));
+    }
+
+    #[test]
+    fn a_draft_outlives_a_host_that_is_added_again() {
+        let mut app = crate::tests::two_host_app();
+        let remote = app.hosts["remote_box"].state.clone();
+        let id = remote.sessions.keys().next().unwrap().clone();
+        add(&mut app, Some(id.clone()), "remote work".into());
+        app.remove_remote_host("remote_box");
+        app.add_remote_host("remote_box", "addr");
+        sync(&mut app);
+        assert_eq!(app.drafts.text_of(&id), Some("remote work"));
+        let snapshot = |state: &ertangle_core::State| Frame::Snapshot {
+            state: Box::new(state.clone()),
+        };
+        app.apply_host_frame("remote_box", snapshot(&remote));
+        sync(&mut app);
+        assert_eq!(app.drafts.text_of(&id), Some("remote work"));
+
+        // Removed while the connection was down: the next snapshot tells.
+        let mut later = remote.clone();
+        later.sessions.remove(&id);
+        app.apply_host_frame("remote_box", snapshot(&later));
+        sync(&mut app);
+        assert!(app.drafts.is_empty());
+        assert_eq!(
+            app.prompt_history.newest_first().next(),
+            Some("remote work")
+        );
+    }
+
+    #[test]
+    fn a_draft_in_the_closed_ended_group_is_marked() {
+        let mut app = app3();
+        app.show_ended = false;
+        add(&mut app, Some("ses_c".into()), "x".into());
+        assert!(!is_in_ended_fold(&app));
+        app.state.sessions.get_mut("ses_c").unwrap().status = SessionStatus::Exited;
+        assert!(is_in_ended_fold(&app));
+        let (_, screen) = render_size(&mut app, 140, 30);
+        assert!(screen.contains('✎'), "{screen}");
+        app.show_ended = true;
+        assert!(!is_in_ended_fold(&app));
+    }
+
+    #[test]
+    fn a_pasted_file_after_a_draft_stays_a_reference() {
+        let d = crate::tests::temp_dir_with(&[("a.txt", b"x")]);
+        let mut app = app3();
+        let (mut w, _peer) = pair_writer();
+        app.start_prompt();
+        type_text(&mut app, &mut w, "look at");
+        key(&mut app, &mut w, KeyCode::Home);
+        key(&mut app, &mut w, KeyCode::Esc);
+        let path = d.join("a.txt").display().to_string();
+        handle_event(&mut app, &mut w, CtEvent::Paste(path.clone()));
+        assert_eq!(app.input, format!("look at @{path} "));
+    }
+
+    #[test]
+    fn cancelling_the_resume_question_restores_the_prompt_as_typed() {
+        let d = crate::tests::temp_dir_with(&[("a.txt", b"x")]);
+        let mut app = app3();
+        let (mut w, _peer) = pair_writer();
+        let session = app.state.sessions.get_mut("ses_test").unwrap();
+        session.status = SessionStatus::Sleeping;
+        session.cwd = d.display().to_string();
+        select(&mut app, "ses_test");
+        app.start_prompt();
+        app.input = "see @a.txt now".into();
+        app.input_cursor = app.input.chars().count();
+        key(&mut app, &mut w, KeyCode::Enter);
+        assert_eq!(app.mode, Mode::Pick, "{}", app.status);
+        crate::menu::dismiss_picker(&mut app);
+        assert_eq!(
+            (app.mode, app.input.as_str()),
+            (Mode::Prompt, "see @a.txt now")
+        );
+    }
+
+    #[test]
     fn a_menu_entry_adds_to_the_draft() {
         let mut app = app3();
         let (mut w, _peer) = pair_writer();
@@ -626,7 +897,7 @@ mod tests {
         remove(&mut app, "ses_b");
         key(&mut app, &mut w, KeyCode::Enter);
         assert!(sent_requests(&peer).is_empty());
-        assert!(app.status.contains("註解未送出"), "{}", app.status);
+        assert!(app.status.contains("註解在輸入紀錄"), "{}", app.status);
         assert_eq!(app.prompt_history.newest_first().next(), Some("late"));
     }
 

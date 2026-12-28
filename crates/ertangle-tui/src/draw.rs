@@ -2830,12 +2830,13 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     // sessions so the ended ones render below it; when collapsed it closes the session list.
     let ended = app.ended_count();
     let fold_row = app.ended_fold_row(sessions.len());
+    let fold_mark = ended_fold_mark(app);
     if ended > 0 {
         let arrow = if app.show_ended { "▾" } else { "▸" };
         items.insert(
             fold_row.min(items.len()),
             ListItem::new(Line::from(Span::styled(
-                format!("{arrow} {}", tr!("已結束 ({n})", n = ended)),
+                format!("{arrow} {}{fold_mark}", tr!("已結束 ({n})", n = ended)),
                 Style::default().fg(theme.muted),
             ))),
         );
@@ -3082,7 +3083,7 @@ fn draw_grouped_sessions(
                 let arrow = if app.show_ended { "▾" } else { "▸" };
                 let ended_text = tr!("已結束 ({n})", n = ended);
                 Some(ListItem::new(Line::from(Span::styled(
-                    format!("{arrow} {ended_text}"),
+                    format!("{arrow} {ended_text}{}", ended_fold_mark(app)),
                     Style::default().fg(theme.muted),
                 ))))
             }
@@ -4412,6 +4413,16 @@ pub(crate) fn last_component(path: &str) -> String {
 
 /// Marks a session with unsent text in the session list and the tabs.
 const DRAFT_MARK: &str = "✎";
+
+/// The mark behind the closed "ended" group when a session in it has a draft.
+fn ended_fold_mark(app: &App) -> String {
+    if crate::drafts::is_in_ended_fold(app) {
+        format!(" {DRAFT_MARK}")
+    } else {
+        String::new()
+    }
+}
+
 /// Widest draft preview in the empty input line.
 const DRAFT_PREVIEW_WIDTH: usize = 40;
 

@@ -1991,6 +1991,9 @@ impl App {
                 };
                 let prev_host = self.active_host.clone();
                 if let Some(entry) = self.hosts.get_mut(host) {
+                    let known = entry.state.sessions.keys();
+                    let gone = known.filter(|id| !state.sessions.contains_key(*id));
+                    self.drafts.note_removed(gone.cloned());
                     entry.state = *state.clone();
                 }
                 if is_active {
@@ -2019,6 +2022,9 @@ impl App {
                 };
                 if let Some(name) = paired {
                     crate::host_panel::connect_paired_host(self, &name);
+                }
+                if let ertangle_core::Event::SessionRemoved { session } = &record.event {
+                    self.drafts.note_removed([session.clone()]);
                 }
                 if let Some(entry) = self.hosts.get_mut(host) {
                     if let Some(hint) = limit_hint(&entry.state, &record, now) {

@@ -2282,11 +2282,7 @@ pub(crate) fn prefill(app: &mut App, mode: Mode, text: &str) {
     match (mode, text) {
         (Mode::Prompt, "!") => crate::drafts::open_shell(app),
         (Mode::Prompt | Mode::Message, _) => {
-            crate::drafts::open(app, mode);
-            // After a draft, `@` only starts a file reference when it begins a word.
-            if !text.is_empty() && app.input.ends_with(|c: char| !c.is_whitespace()) {
-                app.input.push(' ');
-            }
+            crate::drafts::open_at_end(app, mode);
             app.input.push_str(text);
             app.input_cursor = app.input.chars().count();
         }
@@ -2301,12 +2297,28 @@ pub(crate) fn prefill(app: &mut App, mode: Mode, text: &str) {
 
 /// Close the picker without choosing; a draft it was opened with goes back to the input box.
 pub(crate) fn dismiss_picker(app: &mut App) {
-    app.picker = None;
-    if let Some((text, _)) = app.pending_prompt_draft.take() {
-        restore_prompt_draft(app, text);
+    let stage = app.picker.take().map(|p| p.stage);
+    if let Some(
+        PickStage::ConfirmResumePrompt {
+            text, attachments, ..
+        }
+        | PickStage::NoSessionPrompt {
+            text, attachments, ..
+        },
+    ) = stage
+    {
+        restore_prompt_draft(app, as_typed(text, &attachments));
+    } else if let Some((text, attachments)) = app.pending_prompt_draft.take() {
+        restore_prompt_draft(app, as_typed(text, &attachments));
     } else {
         app.mode = Mode::Normal;
     }
+}
+
+/// The prompt before its `@path` references were turned into `attachments`.
+fn as_typed(text: String, attachments: &[Attachment]) -> String {
+    let typed = attachments.iter().find_map(|a| a.raw_prompt.clone());
+    typed.unwrap_or(text)
 }
 
 /// Restore a cancelled prompt draft back into the input box.
@@ -2907,13 +2919,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
         Some(PickStage::ConfirmResumePrompt { .. } | PickStage::NoSessionPrompt { .. })
     ) && key.code == KeyCode::Esc
     {
-        if let Some(p) = app.picker.take() {
-            match p.stage {
-                PickStage::ConfirmResumePrompt { text, .. }
-                | PickStage::NoSessionPrompt { text, .. } => restore_prompt_draft(app, text),
-                _ => {}
-            }
-        }
+        dismiss_picker(app);
         return Ok(());
     }
     if key.code == KeyCode::Esc {
@@ -3408,7 +3414,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                             send_resume_with_prompt(app, writer, session, text, attachments)?;
                         }
                     } else {
-                        restore_prompt_draft(app, text);
+                        restore_prompt_draft(app, as_typed(text, &attachments));
                     }
                 }
                 PickStage::LimitReached { session } => {
@@ -3431,7 +3437,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                             app.pending_prompt_draft = Some((text, attachments));
                             start_resume_picker(app);
                         }
-                        _ => restore_prompt_draft(app, text),
+                        _ => restore_prompt_draft(app, as_typed(text, &attachments)),
                     }
                 }
                 PickStage::ConfirmStartupProject { root, others, .. } => match chosen.as_deref() {

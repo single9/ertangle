@@ -463,7 +463,7 @@ pub(crate) fn finish(app: &mut App, writer: &mut HostRouter, moved: MovedPrompt,
     } else {
         app.selected_id()
     };
-    crate::drafts::add(app, receiver, moved.text);
+    let displaced = crate::drafts::add(app, receiver, moved.text);
     app.start_prompt();
     let headline = if is_focused {
         tr!("已移到 {title}，按 Enter 送出", title = title)
@@ -476,7 +476,7 @@ pub(crate) fn finish(app: &mut App, writer: &mut HostRouter, moved: MovedPrompt,
     let relative = moved
         .has_relative_refs
         .then(|| tr!("@ 路徑仍相對於原專案，請確認"));
-    let notes: Vec<String> = [Some(headline), undone, lost, relative]
+    let notes: Vec<String> = [Some(headline), displaced, undone, lost, relative]
         .into_iter()
         .flatten()
         .collect();

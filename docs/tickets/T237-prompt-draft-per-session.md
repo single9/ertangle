@@ -1,6 +1,6 @@
 # T237: Keep the prompt draft with its session
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: tui, docs / Depends on: T235
 
@@ -38,3 +38,15 @@ The input box is global. When the selection changes while the user types, the te
 
 - Tests: click and wheel switch, switch back, `Esc` then `i`, a removed session, a spawned session taking the focus, `Enter` after a switch, `!` with a draft, move into a session with a draft, `nothing_to_lose`.
 - TUI-GUIDE (en, zh-TW), help and `CHANGELOG.md` updated. `make pre-commit` and `ertangle check` pass.
+
+## Review outcome
+
+An independent review found 12 issues, all handled:
+
+- Text typed without a session was handed to whatever session was selected next. It now goes along only when that session is the only one there is.
+- Joining applied only `!` as an exception. It now covers `/`, `@peer` and `#channel` too, a moved or unqueued prompt takes the place of the old draft, and the status line says that the history has it.
+- Recalling the history and leaving the box lost what was typed before and kept the old prompt as a draft.
+- The kind of input (prompt or message) leaked from one session to the next, and `i` turned a message into a prompt.
+- Sessions of a host that is not connected or was added again were taken for removed ones. Only a removal reported by the daemon counts.
+- A failed send quit the TUI, which would lose all drafts. It is reported now, and the text is a draft again.
+- A pasted file was glued to the draft, cancelling the resume question lost attachments, and hints were wrong. The closed "ended" group shows the mark.

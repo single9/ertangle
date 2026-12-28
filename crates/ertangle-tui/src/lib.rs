@@ -799,7 +799,7 @@ fn handle_batch(app: &mut App, writer: &mut HostRouter, events: Vec<CtEvent>) ->
                     p.refresh_cell_size(preview::window_cell_size());
                 }
                 dirty = true;
-                handle_event(app, writer, ev)?;
+                handle_event(app, writer, ev);
                 if app.should_quit {
                     break;
                 }
@@ -809,33 +809,36 @@ fn handle_batch(app: &mut App, writer: &mut HostRouter, events: Vec<CtEvent>) ->
     Ok(dirty)
 }
 
-/// Handle a single crossterm event.
-fn handle_event(app: &mut App, writer: &mut HostRouter, ev: CtEvent) -> Result<()> {
-    match ev {
+/// Handle a single crossterm event. A failed action is reported and leaves the TUI running, as
+/// quitting would lose the drafts.
+fn handle_event(app: &mut App, writer: &mut HostRouter, ev: CtEvent) {
+    let result = match ev {
         CtEvent::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
-            if let Err(e) = handle_key(app, writer, key) {
-                // Request send failure when disconnected should not crash the entire TUI.
-                if app.disconnected {
-                    app.status = tr!("連線中斷中，正在重連；請稍候");
-                } else {
-                    return Err(e);
-                }
-            }
+            handle_key(app, writer, key)
         }
-        CtEvent::Mouse(mouse) => {
-            if let Err(e) = handle_mouse(app, writer, mouse) {
-                if !app.disconnected {
-                    return Err(e);
-                }
-            }
+        CtEvent::Mouse(mouse) => handle_mouse(app, writer, mouse),
+        CtEvent::Paste(text) => {
+            handle_paste(app, &text);
+            Ok(())
         }
-        CtEvent::Paste(text) => handle_paste(app, &text),
-        CtEvent::FocusGained => app.notify.focused = true,
-        CtEvent::FocusLost => app.notify.focused = false,
-        _ => {}
+        CtEvent::FocusGained => {
+            app.notify.focused = true;
+            Ok(())
+        }
+        CtEvent::FocusLost => {
+            app.notify.focused = false;
+            Ok(())
+        }
+        _ => Ok(()),
+    };
+    if let Err(e) = result {
+        app.status = if app.disconnected {
+            tr!("連線中斷中，正在重連；請稍候")
+        } else {
+            tr!("操作失敗：{e}", e = e)
+        };
     }
     drafts::sync(app);
-    Ok(())
 }
 
 pub(crate) fn request_selected_diff(app: &mut App, writer: &mut HostRouter) -> Result<()> {

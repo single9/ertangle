@@ -131,7 +131,7 @@ pub(crate) fn paste_clipboard_image(
     match source() {
         Ok(path) => {
             if app.mode == Mode::Normal {
-                app.start_prompt();
+                crate::drafts::open_at_end(app, Mode::Prompt);
             }
             insert_str_input(app, &crate::attach::file_ref(&path.to_string_lossy()));
             app.status = tr!("已貼上剪貼簿圖片");
@@ -780,28 +780,25 @@ pub(crate) fn handle_input_mode(
             match mode {
                 Mode::Prompt => {
                     app.prompt_history.push(&text);
-                    if queue {
-                        crate::commands::queue_prompt(app, writer, &text)?;
+                    let session = app.selected_id();
+                    let sent = if queue {
+                        crate::commands::queue_prompt(app, writer, &text)
                     } else {
-                        submit_prompt_or_route(app, writer, &text)?;
+                        submit_prompt_or_route(app, writer, &text)
+                    };
+                    if sent.is_err() {
+                        crate::drafts::put_back(app, session, text, mode);
                     }
+                    sent?;
                 }
                 Mode::Spawn => submit_spawn(app, writer, &text)?,
                 Mode::Message => {
-                    if let Some(id) = app.selected_id() {
-                        send(
-                            writer,
-                            &Request::BusSend {
-                                from: None,
-                                to: Target::Direct(id),
-                                kind: MsgKind::Chat,
-                                body: text,
-                                reply_to: None,
-                                project: None,
-                            },
-                        )?;
-                        app.status = tr!("已送出訊息");
+                    let session = app.selected_id();
+                    let sent = send_message(app, writer, &text);
+                    if session.is_none() || sent.is_err() {
+                        crate::drafts::put_back(app, session, text, mode);
                     }
+                    sent?;
                 }
                 Mode::Review => send_review_comment(app, writer, text)?,
                 Mode::PairCode => crate::xhost::submit_code(app, writer, &text)?,
@@ -1130,7 +1127,7 @@ pub(crate) fn handle_paste_with(
     // Switch directly into input mode when pasting in `Normal` mode; otherwise text would go into the hidden
     // input box and look unresponsive.
     if app.mode == Mode::Normal && !text.trim().is_empty() {
-        app.start_prompt();
+        crate::drafts::open_at_end(app, Mode::Prompt);
         app.status = tr!("已切換到輸入模式 (Enter 送出 · Esc 離開並保留草稿)");
     }
     // Dropping a file into the terminal pastes its path: convert to an `@path` attachment reference.
@@ -1224,22 +1221,44 @@ pub(crate) fn start_review_comment(app: &mut App) {
     app.status = tr!("對 `{loc}` 留下審查註解 (Enter 送回 agent)", loc = loc);
 }
 
-/// Send the comment to the session and line it was opened for, whatever is selected now.
+/// Send the comment to the session and line it was opened for, whatever is selected now. The input
+/// history keeps a comment that cannot be sent.
 fn send_review_comment(app: &mut App, writer: &mut HostRouter, comment: String) -> Result<()> {
-    let Some((session, location)) = app.review_target.take() else {
+    let target = app.review_target.take();
+    let Some((session, location)) = target.filter(|(id, _)| app.session_host(id).is_some()) else {
+        app.prompt_history.push_unsent(&comment);
+        app.status = tr!("沒有 session 可以收，註解在輸入紀錄 (輸入 prompt 時按 ↑ 取回)");
         return Ok(());
     };
-    if app.session_host(&session).is_none() {
-        app.prompt_history.push(&comment);
-        app.status = tr!("Session 已移除，註解未送出，內容在輸入紀錄 (輸入 prompt 時按 ↑ 取回)");
-        return Ok(());
+    let request = Request::ReviewComment {
+        session,
+        location,
+        comment: comment.clone(),
+    };
+    let sent = send(writer, &request);
+    if sent.is_err() {
+        app.prompt_history.push_unsent(&comment);
     }
+    sent
+}
+
+/// Send `text` to the selected session as a bus message.
+fn send_message(app: &mut App, writer: &mut HostRouter, text: &str) -> Result<()> {
+    let Some(id) = app.selected_id() else {
+        app.status = tr!("沒有選取的 session");
+        return Ok(());
+    };
     send(
         writer,
-        &Request::ReviewComment {
-            session,
-            location,
-            comment,
+        &Request::BusSend {
+            from: None,
+            to: Target::Direct(id),
+            kind: MsgKind::Chat,
+            body: text.to_string(),
+            reply_to: None,
+            project: None,
         },
-    )
+    )?;
+    app.status = tr!("已送出訊息");
+    Ok(())
 }

@@ -228,9 +228,11 @@ The title of the input box starts with `→ project · session`, the one that re
 
 Each session has its own draft. When you select another session while typing, the text stays with the session it was typed for, and the input box shows the draft of the new one.
 
-- **Leave and come back**: `Esc` leaves the input box, `i` continues where you stopped. `✎` marks the sessions with a draft.
+- **Leave and come back**: `Esc` leaves the input box, `i` continues where you stopped, as a prompt or as a message (`m`). `✎` marks the sessions with a draft, and the closed "ended" group when one of them is in it.
 - **Discard**: `Ctrl-U` deletes the text before the cursor on the current line. An empty input box leaves no draft.
-- **Messages** (`m`) share the draft with prompts. A `!` line is not kept when the session already has a draft; `↑` brings it back.
+- **One draft per session**: text that is added to a draft goes on a new line. Agent commands (`/`), shell lines (`!`) and lines for `@session` or `#channel` are never joined with other text. The one that has to go is in the input history, press `↑` to get it, and the status line says so.
+- **No session selected**: the text waits until no session is selected again, or goes along with the first session you create.
+- **Sending failed**: the text becomes the draft again.
 - **The session is gone**: the draft of a removed session goes to the input history, press `↑` to get it. After a handoff the draft moves to the new session.
 
 Drafts are lost when you quit the TUI.

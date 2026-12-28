@@ -9367,7 +9367,7 @@ fn multiline_arrow_keys_move_rows_in_all_multiline_modes() {
     app.input_cursor = 12;
     let mut repeat_up = kev(KeyCode::Up);
     repeat_up.kind = crossterm::event::KeyEventKind::Repeat;
-    handle_event(&mut app, &mut w, CtEvent::Key(repeat_up)).unwrap();
+    handle_event(&mut app, &mut w, CtEvent::Key(repeat_up));
     assert_eq!(app.input_cursor, 5);
 }
 

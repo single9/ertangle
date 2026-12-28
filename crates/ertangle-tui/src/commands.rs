@@ -214,6 +214,13 @@ fn is_routed_bus_message(trimmed: &str, root: &std::path::Path) -> bool {
     }
 }
 
+/// Whether `text` is more than a prompt for the selected session: an agent command, a shell line,
+/// or a message to a peer or channel.
+pub(crate) fn is_routed(app: &App, text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.starts_with(['/', '!']) || is_routed_bus_message(trimmed, &app.search_root())
+}
+
 /// The `@peer` or `#channel` that gets the text in the input box, when it does not go to the
 /// selected session.
 pub(crate) fn bus_target_of_input(app: &App) -> Option<&str> {
@@ -326,6 +333,15 @@ fn unqueue(app: &mut App, writer: &mut HostRouter) -> Result<()> {
     let Some(id) = app.selected_id() else {
         return Ok(());
     };
+    let has_queue = app.state.queues.get(&id).is_some_and(|q| !q.is_empty());
+    if has_queue {
+        send(
+            writer,
+            &Request::QueuePop {
+                session: id.clone(),
+            },
+        )?;
+    }
     let popped = {
         let item = app.state.queues.get_mut(&id).and_then(|q| q.pop());
         if app.state.queues.get(&id).is_some_and(|q| q.is_empty()) {
@@ -335,13 +351,16 @@ fn unqueue(app: &mut App, writer: &mut HostRouter) -> Result<()> {
     };
     match popped {
         Some(text) => {
-            send(writer, &Request::QueuePop { session: id })?;
             app.taken_back = Some(text.clone());
             // Restore to input box for easy editing and re-queuing.
             let session = app.selected_id();
-            crate::drafts::add(app, session, text);
+            let note = crate::drafts::add(app, session, text);
             app.start_prompt();
-            app.status = tr!("已取消最後一則排隊，內容放回輸入框");
+            let headline = tr!("已取消最後一則排隊，內容放回輸入框");
+            app.status = match note {
+                Some(note) => format!("{headline} · {note}"),
+                None => headline,
+            };
         }
         None => {
             app.status = tr!("沒有排隊中的 prompt");

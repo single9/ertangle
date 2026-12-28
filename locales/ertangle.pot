@@ -4303,7 +4303,7 @@ msgstr ""
 msgid "已送出 prompt"
 msgstr ""
 
-#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/ps.rs
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/input.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/ps.rs
 msgid "沒有選取的 session"
 msgstr ""
 
@@ -5280,7 +5280,19 @@ msgid "沒有更多 hunk"
 msgstr ""
 
 #: crates/ertangle-tui/src/drafts.rs
+msgid "繼續草稿，清空輸入框即可捨棄"
+msgstr ""
+
+#: crates/ertangle-tui/src/drafts.rs
 msgid "草稿已保留，按 {keys} 繼續"
+msgstr ""
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "原有的草稿在輸入紀錄 (按 ↑ 取回)"
+msgstr ""
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "Session 已有草稿，這一行在輸入紀錄 (輸入時按 ↑ 取回)"
 msgstr ""
 
 #: crates/ertangle-tui/src/drafts.rs
@@ -5288,7 +5300,7 @@ msgid "草稿留在 {title}"
 msgstr ""
 
 #: crates/ertangle-tui/src/drafts.rs
-msgid "草稿已保留"
+msgid "草稿已保留，沒有選取 session 時可以繼續"
 msgstr ""
 
 #: crates/ertangle-tui/src/drafts.rs
@@ -6008,7 +6020,7 @@ msgid "(輸入 prompt 時)把草稿移到另一個 session；沒有草稿時移�
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(輸入 prompt 時)離開並保留草稿 (session 旁顯示 ✎)，i 繼續，Ctrl-U 清除整行"
+msgid "(輸入 prompt 時)離開並保留草稿 (session 旁顯示 ✎)，i 繼續，清空文字即捨棄"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6452,7 +6464,7 @@ msgid "對 `{loc}` 留下審查註解 (Enter 送回 agent)"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
-msgid "Session 已移除，註解未送出，內容在輸入紀錄 (輸入 prompt 時按 ↑ 取回)"
+msgid "沒有 session 可以收，註解在輸入紀錄 (輸入 prompt 時按 ↑ 取回)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -9085,4 +9097,8 @@ msgstr ""
 
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
+msgstr ""
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "操作失敗：{e}"
 msgstr ""

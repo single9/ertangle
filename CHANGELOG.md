@@ -21,6 +21,8 @@ All notable changes to this project will be documented in this file.
 - *(tui)* Keep the status line after taking a prompt out of the queue (T235)
 - *(tui)* Stop sending a prompt to a neighbouring or newly started session when the selection changes while typing (T237)
 - *(tui)* Send a review comment to the session and line it was opened on, even when the selection has changed since (T237)
+- *(tui)* Keep running and keep the text when something cannot be sent, for example to a disconnected host. The TUI quit before (T237)
+- *(tui)* Restore the prompt with its `@file` references when sending it to a stopped session is cancelled (T237)
 
 ## [1.18.0] - 2026-12-28
 
