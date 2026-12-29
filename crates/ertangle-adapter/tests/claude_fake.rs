@@ -113,6 +113,27 @@ fn claude_reports_commands_before_the_first_prompt() {
 }
 
 #[test]
+fn turn_started_by_a_background_task_reports_busy() {
+    let (tx, rx) = mpsc::channel();
+    let mut spec = fake_spec(None);
+    spec.initial_prompt = Some("run a bgtask".into());
+    let ctl = spawn(spec, tx).expect("啟動假 claude");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut statuses, mut out) = (Vec::new(), String::new());
+    while Instant::now() < deadline && !(out.contains("task finished") && statuses.len() >= 4) {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(AgentEvent::Status(s)) => statuses.push(s),
+            Ok(AgentEvent::Output(t)) => out.push_str(&t),
+            _ => {}
+        }
+    }
+    ctl.kill().unwrap();
+    use ertangle_core::SessionStatus::{Busy, Idle};
+    // The prompt's turn reports Busy once, and the turn Claude starts by itself is Busy too.
+    assert_eq!(statuses, [Busy, Idle, Busy, Idle], "output: {out:?}");
+}
+
+#[test]
 fn resume_is_rejected_for_pty_and_custom_agents() {
     let (tx, _rx) = mpsc::channel();
     let mut spec = fake_spec(Some("x"));

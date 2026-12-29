@@ -135,6 +135,8 @@ struct Conn {
     turn_queue: Mutex<TurnQueueState>,
     /// Whether the turn in progress was started by a `/command`, so a synthetic reply is its output.
     command_turn: AtomicBool,
+    /// Whether the last reported status is `Busy`, so a turn Claude starts by itself is noticed.
+    in_turn: AtomicBool,
     /// Input tokens (including cache reads and writes) summed over every `result` of this process.
     input_total: AtomicU64,
     /// Output tokens summed over every `result` of this process.
@@ -150,6 +152,13 @@ impl Conn {
     fn emit(&self, ev: AgentEvent) {
         // Write failure means the receiver channel is closed; nothing to do.
         let _ = self.tx.send(ev);
+    }
+
+    /// Reports `status` and remembers whether a turn is running.
+    fn set_status(&self, status: SessionStatus) {
+        self.in_turn
+            .store(status == SessionStatus::Busy, Ordering::SeqCst);
+        self.emit(AgentEvent::Status(status));
     }
 
     fn send_raw(&self, v: &Value) -> Result<()> {
@@ -218,8 +227,12 @@ impl Conn {
             if let Some(id) = msg["session_id"].as_str().filter(|s| !s.is_empty()) {
                 self.emit(AgentEvent::NativeId(id.to_string()));
             }
-            // Status is set to Idle by the daemon upon startup completion and restored to Idle by `result` at turn end;
-            // do not emit Idle here, otherwise the UI would appear idle while the initial prompt is still being processed.
+            // Every turn opens with `init`, also one Claude starts by itself without a prompt (a
+            // background task finished), so report it as busy. Never Idle here: the daemon sets
+            // Idle once startup completes and `result` restores it at the end of the turn.
+            if !self.in_turn.load(Ordering::SeqCst) {
+                self.set_status(SessionStatus::Busy);
+            }
         }
     }
 
@@ -393,7 +406,7 @@ impl Conn {
                 } else {
                     self.emit(AgentEvent::PromptTaken(text));
                 }
-                self.emit(AgentEvent::Status(SessionStatus::Busy));
+                self.set_status(SessionStatus::Busy);
             }
             UserLine::ToolResults => self.on_tool_results(msg),
             UserLine::Ignore => {}
@@ -475,7 +488,7 @@ impl Conn {
         if is_interrupt {
             // A user interrupt makes Claude report an errored result; the session itself is still healthy.
             if emit_idle {
-                self.emit(AgentEvent::Status(SessionStatus::Idle));
+                self.set_status(SessionStatus::Idle);
             }
         } else if is_error {
             let detail = msg["result"].as_str().unwrap_or("").to_string();
@@ -486,9 +499,9 @@ impl Conn {
                 self.emit(AgentEvent::Output(format!("⚠ {note}\n")));
                 self.emit(AgentEvent::Note(note));
             }
-            self.emit(AgentEvent::Status(SessionStatus::Failed));
+            self.set_status(SessionStatus::Failed);
         } else if emit_idle {
-            self.emit(AgentEvent::Status(SessionStatus::Idle));
+            self.set_status(SessionStatus::Idle);
         }
     }
 }
@@ -735,7 +748,7 @@ impl AgentControl for ClaudeControl {
     }
 
     fn send_input_with(&self, text: &str, atts: &[ertangle_core::Attachment]) -> Result<()> {
-        self.conn.emit(AgentEvent::Status(SessionStatus::Busy));
+        self.conn.set_status(SessionStatus::Busy);
         self.conn
             .command_turn
             .store(is_slash_command(text), Ordering::SeqCst);
@@ -994,6 +1007,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         interrupted: AtomicBool::new(false),
         turn_queue: Mutex::new(TurnQueueState::default()),
         command_turn: AtomicBool::new(false),
+        in_turn: AtomicBool::new(false),
         input_total: AtomicU64::new(0),
         output_total: AtomicU64::new(0),
         cache_write_total: AtomicU64::new(0),

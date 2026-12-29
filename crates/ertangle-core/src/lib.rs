@@ -2350,6 +2350,10 @@ impl State {
                     if *status != SessionStatus::Busy && *status != SessionStatus::WaitingApproval {
                         s.active_tools.clear();
                     }
+                    if !status.is_live() {
+                        // Ended sessions are no longer scanned, so the list would stay stale.
+                        s.bg_procs.clear();
+                    }
                 }
             }
             Event::InboxRead { session, msg } => {
@@ -5493,6 +5497,16 @@ pub(crate) mod tests {
         ));
         assert_eq!(st.sessions["s1"].bg_procs.len(), 1);
         assert_eq!(st.sessions["s1"].bg_procs[0].pid, 1234);
+
+        // Ending (Failed) stops the scan, so the old list must not stay behind.
+        st.apply(&rec(
+            7,
+            Event::SessionStatus {
+                session: "s1".into(),
+                status: SessionStatus::Failed,
+            },
+        ));
+        assert!(st.sessions["s1"].bg_procs.is_empty());
     }
 
     #[test]

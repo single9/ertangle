@@ -21,4 +21,14 @@ while IFS= read -r line; do
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"'"$sid"'","model":"fake-model","tools":[]}'
   printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"'"$resumed"'pong from fake\n"}}}'
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.25,"usage":{"input_tokens":3,"output_tokens":4}}'
+  case "$line" in
+    *bgtask*)
+      # A background task finished after the turn: Claude starts a turn by itself, without a prompt.
+      sleep 0.3
+      printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"t1","status":"completed"}'
+      printf '%s\n' '{"type":"system","subtype":"init","session_id":"'"$sid"'","model":"fake-model","tools":[]}'
+      printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"task finished\n"}}}'
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.5,"usage":{"input_tokens":6,"output_tokens":8}}'
+      ;;
+  esac
 done
