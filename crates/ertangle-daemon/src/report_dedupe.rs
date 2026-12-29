@@ -65,6 +65,19 @@ pub(crate) fn forget(wakes: &mut ReportWakes, task: &str) {
     wakes.retain(|k, _| k.task != task);
 }
 
+/// `recipient` wrote to `reporter` after its reports (e.g. asked for a follow-up by chat): the
+/// next report answers that message, so it is not a copy and wakes again.
+pub(crate) fn on_message_to_reporter(
+    wakes: &mut ReportWakes,
+    state: &State,
+    reporter: &str,
+    recipient: &str,
+) {
+    wakes.retain(|k, r| {
+        k.from != reporter || (r != recipient && state.successor_of(r) != recipient)
+    });
+}
+
 /// Forgets reports made stale by a task change: it left the reported state (reopened) or got
 /// an amendment.
 pub(crate) fn on_task_changed(wakes: &mut ReportWakes, prev: &Task, next: &Task) {

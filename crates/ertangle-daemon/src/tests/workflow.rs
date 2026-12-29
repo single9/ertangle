@@ -174,6 +174,35 @@ fn a_reopened_or_amended_task_wakes_again() {
 }
 
 #[test]
+fn a_report_answering_a_follow_up_by_chat_wakes_again() {
+    let (shared, boss) = boss_with_task();
+    send(&shared, "ses_boss", "TASK_DONE task_1 abc");
+    let ask = shared
+        .deliver_message(
+            Some("ses_boss".into()),
+            Target::Direct("ses_w".into()),
+            MsgKind::Chat,
+            "please also fix the typo".into(),
+            None,
+        )
+        .unwrap();
+    shared
+        .deliver_message(
+            Some("ses_w".into()),
+            Target::Direct("ses_boss".into()),
+            MsgKind::Chat,
+            "TASK_DONE task_1 def".into(),
+            Some(ask),
+        )
+        .unwrap();
+    assert_eq!(boss.inputs().len(), 2, "the follow-up report wakes");
+
+    // A copy of the follow-up report, with nothing asked in between, stays quiet.
+    send(&shared, "ses_boss", "TASK_DONE task_1 def");
+    assert_eq!(boss.inputs().len(), 2);
+}
+
+#[test]
 fn a_report_sent_before_the_status_change_is_not_repeated() {
     let (shared, boss) = boss_with_task();
     set_task_status(&shared, "task_1", TaskStatus::Doing);

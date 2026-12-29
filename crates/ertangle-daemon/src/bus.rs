@@ -385,6 +385,7 @@ impl Shared {
             )?;
             let mut quiet = false;
             let report = ReportKey::parse(&from_sid, &original);
+            let is_report = report.is_some();
             if let Target::Direct(to_sid) = &resolved_to {
                 quiet = report
                     .as_ref()
@@ -409,6 +410,17 @@ impl Shared {
                 if kind_wakes_recipient(kind) {
                     inner.report_wakes.insert(key, to_sid.clone());
                 }
+            }
+            if let (false, true, Target::Direct(to_sid)) =
+                (is_report, kind_wakes_recipient(kind), &resolved_to)
+            {
+                let inner = &mut *inner;
+                crate::report_dedupe::on_message_to_reporter(
+                    &mut inner.report_wakes,
+                    &inner.state,
+                    to_sid,
+                    &from_sid,
+                );
             }
             (from_sid, resolved_to, stamped_project_root, quiet)
         };
