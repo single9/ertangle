@@ -4,11 +4,11 @@
 //! request has a stream to itself while it waits, so nothing has to be matched up, and finished
 //! streams are reused. [`HostConn`] keeps the link to one host's listener, owned by a manager
 //! thread that connects, serves the streams the host opens and reconnects with exponential
-//! backoff. An offline host fails immediately (no queue); a disconnect fails every in-flight
-//! request at once.
+//! backoff, more slowly while the host refuses us. An offline host fails immediately (no queue);
+//! a disconnect fails every in-flight request at once.
 
 use crate::async_net::wire::{WINDOW_BULK, WINDOW_CONTROL};
-use crate::async_net::{self, Incoming, LinkHandle, NetRuntime};
+use crate::async_net::{self, Incoming, LinkHandle, NetError, NetRuntime};
 use crate::client::ConnStream;
 use crate::noise::{derive_psk, StaticKey};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
@@ -45,6 +45,8 @@ pub(crate) struct Timing {
     pub(crate) backoff_base: Duration,
     /// Reconnect delay ceiling.
     pub(crate) backoff_max: Duration,
+    /// Reconnect delay ceiling while the host refuses the handshake (e.g. it disabled us).
+    pub(crate) refused_max: Duration,
 }
 
 impl Default for Timing {
@@ -56,13 +58,49 @@ impl Default for Timing {
             heartbeat_timeout: Duration::from_secs(10),
             backoff_base: Duration::from_secs(1),
             backoff_max: Duration::from_secs(30),
+            refused_max: Duration::from_secs(600),
         }
     }
 }
 
-/// Doubles `prev`, capped at `t.backoff_max`.
-pub(crate) fn next_backoff(prev: Duration, t: &Timing) -> Duration {
-    prev.saturating_mul(2).min(t.backoff_max)
+/// Doubles `prev`, capped at `t.refused_max` when the host `refused` us, else `t.backoff_max`.
+pub(crate) fn next_backoff(prev: Duration, refused: bool, t: &Timing) -> Duration {
+    let max = if refused {
+        t.refused_max
+    } else {
+        t.backoff_max
+    };
+    prev.saturating_mul(2).min(max)
+}
+
+/// Why a connection attempt failed.
+struct ConnectError {
+    reason: String,
+    /// The host answered but did not accept the handshake, so retrying soon will not help.
+    refused: bool,
+}
+
+impl From<String> for ConnectError {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            refused: false,
+        }
+    }
+}
+
+impl From<NetError> for ConnectError {
+    fn from(e: NetError) -> Self {
+        let reason = if e == NetError::Handshake("closed") {
+            tr!("對端拒絕連線，請在對端的 :hosts 確認本機仍在清單中且未停用")
+        } else {
+            tr!("加密交握失敗：{e}", e = e)
+        };
+        Self {
+            reason,
+            refused: matches!(e, NetError::Handshake(_)),
+        }
+    }
 }
 
 /// The failure of a request that was in flight when the link to `host` dropped.
@@ -310,7 +348,12 @@ pub(crate) struct LinkAuth {
 enum Phase {
     Connecting,
     Up(Arc<Requests>),
-    Down { retry_at: Instant, reason: String },
+    Down {
+        retry_at: Instant,
+        /// From when on a request may bring the retry forward; `None`: nothing retries.
+        wake_at: Option<Instant>,
+        reason: String,
+    },
 }
 
 struct State {
@@ -370,6 +413,7 @@ impl HostConn {
         if let Err(e) = spawned {
             lock(&inner.state).phase = Phase::Down {
                 retry_at: Instant::now() + timing.backoff_max,
+                wake_at: None,
                 reason: e.to_string(),
             };
         }
@@ -449,6 +493,12 @@ impl Inner {
     fn ready(&self) -> Result<Arc<Requests>, String> {
         let deadline = Instant::now() + self.timing.io + Duration::from_secs(1);
         let mut state = lock(&self.state);
+        let now = Instant::now();
+        if matches!(state.phase, Phase::Down { wake_at: Some(at), .. } if at <= now) {
+            // The host may have accepted us again since the last, long delayed attempt.
+            state.phase = Phase::Connecting;
+            self.cv.notify_all();
+        }
         while matches!(state.phase, Phase::Connecting) && !state.closed {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -463,7 +513,9 @@ impl Inner {
         match &state.phase {
             Phase::Up(requests) => Ok(Arc::clone(requests)),
             Phase::Connecting => Err(unreachable_host(&self.host, &"connect timed out")),
-            Phase::Down { retry_at, reason } => {
+            Phase::Down {
+                retry_at, reason, ..
+            } => {
                 let wait = retry_at.saturating_duration_since(Instant::now()).as_secs();
                 let why = tr!("{r}；約 {s} 秒後重試連線", r = reason, s = wait);
                 Err(unreachable_host(&self.host, &why))
@@ -494,8 +546,8 @@ impl Inner {
                     (self.on_down)(&dropped(&self.host, &reason));
                 }
                 Err(e) => {
-                    self.go_down(&e, delay);
-                    delay = next_backoff(delay, &self.timing);
+                    self.go_down(&e.reason, delay);
+                    delay = next_backoff(delay, e.refused, &self.timing);
                 }
             }
             self.sleep_until_retry();
@@ -523,13 +575,14 @@ impl Inner {
         }
     }
 
-    fn connect(&self) -> Result<Incoming, String> {
+    fn connect(&self) -> Result<Incoming, ConnectError> {
         let auth = &self.auth;
         // Host links only ever run between paired hosts: the pinned key is the pairing.
         let Some(pinned) = auth.remote_key else {
             return Err(tr!(
                 "not_paired: 尚未與對端主機配對，請先執行 ertangle xhost pair 完成配對"
-            ));
+            )
+            .into());
         };
         let token = auth
             .token
@@ -559,14 +612,12 @@ impl Inner {
             heartbeat_timeout: t.heartbeat_timeout,
             ..async_net::Timing::default()
         };
-        let (link, incoming) = net
-            .connect(sock, &link_auth, timing)
-            .map_err(|e| tr!("加密交握失敗：{e}", e = e))?;
+        let (link, incoming) = net.connect(sock, &link_auth, timing)?;
         let requests = Arc::new(Requests::new(&self.host, link, true, &t));
         requests.greet_now()?;
         let mut state = lock(&self.state);
         if state.closed {
-            return Err("closed".into());
+            return Err("closed".to_string().into());
         }
         state.phase = Phase::Up(requests);
         state.connects = state.connects.saturating_add(1);
@@ -600,8 +651,10 @@ impl Inner {
     /// Marks the link down and wakes everyone waiting on it.
     fn go_down(&self, reason: &str, delay: Duration) {
         self.drop_link();
+        let now = Instant::now();
         lock(&self.state).phase = Phase::Down {
-            retry_at: Instant::now() + delay,
+            retry_at: now + delay,
+            wake_at: Some(now + delay.min(self.timing.backoff_max)),
             reason: reason.to_string(),
         };
         self.cv.notify_all();

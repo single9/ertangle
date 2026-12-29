@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- *(xhost)* Retry a host that refuses the connection, for example because it disabled this one, every 10 minutes at most instead of every 30 seconds, and say so in the error. The refusing host now records which host it was, once per hour
 - *(bus)* Remind a session of messages that arrived while it was starting, waiting for its user, over its budget, out of quota or had queued prompts, or just before a failed turn or a quota wait. They were never announced before (T236)
 - *(daemon)* Keep control of a session that was resumed or cleared just as its previous process ended. It showed as busy but could no longer be stopped or prompted
 - *(bus)* Wake a paused session that has queued prompts when a message arrives (T236)

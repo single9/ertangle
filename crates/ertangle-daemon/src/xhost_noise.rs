@@ -3,7 +3,7 @@
 
 use std::io;
 use std::net::TcpStream;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use std::collections::BTreeMap;
@@ -72,14 +72,23 @@ fn is_link_preamble(tcp: &TcpStream) -> io::Result<bool> {
     Ok(found)
 }
 
+/// How long repeats of one failure of a known host are left out of the audit log.
+const FAILURE_AUDIT_INTERVAL: Duration = Duration::from_secs(3600);
+
 type Lookup = Result<(noise::Psk, Identity), &'static str>;
 
-/// The paired host pinned to `key`, with the PSK its IKpsk2 handshake must use.
-fn peer_by_key(hosts: &BTreeMap<String, HostCfg>, key: &[u8; 32]) -> Lookup {
+/// The paired host pinned to `key`, with the PSK its IKpsk2 handshake must use. `known` is set
+/// to the host's name even when it is refused.
+fn peer_by_key(
+    hosts: &BTreeMap<String, HostCfg>,
+    key: &[u8; 32],
+    known: &OnceLock<String>,
+) -> Lookup {
     let (host, peer) = hosts
         .iter()
         .find(|(_, p)| p.public_key.as_deref().and_then(decode_public_key).as_ref() == Some(key))
         .ok_or("unknown_key")?;
+    known.get_or_init(|| host.clone());
     if !peer.enabled {
         return Err("disabled");
     }
@@ -141,12 +150,13 @@ impl Shared {
             return Ok(Some(Accepted::Conn(ConnStream::Tcp(tcp), None)));
         }
         if Some(first[0]) != noise::MAGIC.first().copied() {
-            self.audit_noise_failure("unknown_protocol");
+            self.audit_noise_failure("unknown_protocol", None);
             return Ok(None);
         }
         let key = self.noise_key()?;
         let hosts = self.xhost_config().hosts;
-        let lookup = |remote: &[u8; 32]| peer_by_key(&hosts, remote);
+        let known = OnceLock::new();
+        let lookup = |remote: &[u8; 32]| peer_by_key(&hosts, remote, &known);
         let accepted = if is_link_preamble(&tcp)? {
             self.net_runtime()?
                 .accept(tcp, &key, lookup, Timing::default())
@@ -170,10 +180,11 @@ impl Shared {
         match accepted {
             Ok(accepted) => Ok(Some(accepted)),
             Err(e) => {
-                self.audit_noise_failure(match e {
+                let reason = match e {
                     HandshakeError::Failed(reason) => reason,
                     HandshakeError::Io(_) | HandshakeError::Legacy => "io",
-                });
+                };
+                self.audit_noise_failure(reason, known.get().map(String::as_str));
                 // Same delay as a rejected token; nothing is sent.
                 std::thread::sleep(AUTH_FAIL_DELAY);
                 Ok(None)
@@ -201,8 +212,20 @@ impl Shared {
         self.audit(audit_entry(op, result, &clip_reason(host), "", detail));
     }
 
-    pub(crate) fn audit_noise_failure(&self, reason: &str) {
-        let mut entry = audit_entry("noise_failed", "rejected", "", "", "");
+    /// Audits a refused connection. A known `host` keeps retrying by itself, so the same
+    /// failure is recorded once per [`FAILURE_AUDIT_INTERVAL`].
+    pub(crate) fn audit_noise_failure(&self, reason: &'static str, host: Option<&str>) {
+        if let Some(host) = host {
+            let now = Instant::now();
+            let mut rt = lock(&self.xhost);
+            let last = rt.noise_failures.get(&(host.to_string(), reason));
+            if last.is_some_and(|at| now.duration_since(*at) < FAILURE_AUDIT_INTERVAL) {
+                return;
+            }
+            rt.noise_failures.insert((host.to_string(), reason), now);
+        }
+        let host = clip_reason(host.unwrap_or_default());
+        let mut entry = audit_entry("noise_failed", "rejected", &host, "", "");
         entry.reason = Some(reason.to_string());
         self.audit(entry);
     }

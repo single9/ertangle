@@ -160,6 +160,30 @@ fn bad_keys_and_tokens_are_refused_and_audited() {
     }
 }
 
+#[test]
+fn a_disabled_host_is_named_in_the_audit_and_not_repeated() {
+    let p = xhost_pair(None, None);
+    edit_cfg(&p.receiver, |c| {
+        c.hosts.get_mut("laptop").unwrap().enabled = false
+    });
+    xsend(&p.sender, "api@gpu", "peer", None);
+    assert!(noise_failure_audited(&p, "disabled"));
+    p.receiver.audit_noise_failure("disabled", Some("laptop"));
+    let named = |host: &str| {
+        xaudits_op(&p.receiver, "noise_failed")
+            .iter()
+            .filter(|a| a.host == host)
+            .count()
+    };
+    assert_eq!(named("laptop"), 1);
+    // Another reason or host is news, and unknown peers are never merged.
+    p.receiver.audit_noise_failure("no_token", Some("laptop"));
+    p.receiver.audit_noise_failure("disabled", Some("desktop"));
+    p.receiver.audit_noise_failure("unknown_key", None);
+    p.receiver.audit_noise_failure("unknown_key", None);
+    assert_eq!((named("laptop"), named("desktop"), named("")), (2, 1, 2));
+}
+
 /// Dials the receiver with `token` over NN (no pinned keys) and asks for a snapshot.
 fn snapshot_over_nn(p: &XHostPair, token: &str) -> Option<Frame> {
     let addr = receiver_addr(p);

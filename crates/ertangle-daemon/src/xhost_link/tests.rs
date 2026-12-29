@@ -52,6 +52,7 @@ fn fast() -> Timing {
         heartbeat_timeout: Duration::from_secs(5),
         backoff_base: Duration::from_millis(40),
         backoff_max: Duration::from_millis(160),
+        refused_max: Duration::from_secs(60),
     }
 }
 
@@ -145,10 +146,49 @@ fn serve_with(
 #[test]
 fn backoff_doubles_and_caps() {
     let t = fast();
-    let d1 = next_backoff(t.backoff_base, &t);
+    let d1 = next_backoff(t.backoff_base, false, &t);
     assert_eq!(d1, Duration::from_millis(80));
-    assert_eq!(next_backoff(d1, &t), Duration::from_millis(160));
-    assert_eq!(next_backoff(Duration::from_millis(160), &t), t.backoff_max);
+    assert_eq!(next_backoff(d1, false, &t), Duration::from_millis(160));
+    assert_eq!(next_backoff(t.backoff_max, false, &t), t.backoff_max);
+}
+
+#[test]
+fn backoff_grows_further_while_refused_and_recovers() {
+    let t = fast();
+    assert_eq!(
+        next_backoff(t.backoff_max, true, &t),
+        t.backoff_max.saturating_mul(2)
+    );
+    assert_eq!(next_backoff(t.refused_max, true, &t), t.refused_max);
+    assert_eq!(next_backoff(t.refused_max, false, &t), t.backoff_max);
+}
+
+#[test]
+fn a_refusing_host_is_retried_slowly_but_a_request_retries_at_once() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?.to_string();
+    let attempts = Arc::new(AtomicU64::new(0));
+    let seen = attempts.clone();
+    std::thread::spawn(move || {
+        // Closes every connection unanswered, like a host that disabled us.
+        for _ in listener.incoming().flatten() {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let c = spawn(
+        &addr,
+        Timing {
+            backoff_base: Duration::from_secs(30),
+            backoff_max: Duration::from_millis(50),
+            ..fast()
+        },
+    )?;
+    assert!(c.request(ping).is_err_and(|e| e.contains(":hosts")));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert!(c.request(ping).is_err_and(|e| e.contains(":hosts")));
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    Ok(())
 }
 
 #[test]

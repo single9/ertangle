@@ -823,7 +823,7 @@ impl Shared {
                 }
                 Err(Attempt::Retry(_)) => {
                     std::thread::sleep(delay);
-                    delay = crate::xhost_link::next_backoff(delay, &timing);
+                    delay = crate::xhost_link::next_backoff(delay, false, &timing);
                 }
             }
         }

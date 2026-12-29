@@ -102,7 +102,7 @@ fn serve_link(shared: &Arc<Shared>, inbound: InboundLink) {
     }
     // IKpsk2 proves the token only with the first record: none opened means a wrong one.
     if !confirmed && !link.as_ref().is_some_and(LinkHandle::is_confirmed) {
-        shared.audit_noise_failure("unconfirmed");
+        shared.audit_noise_failure("unconfirmed", None);
     }
     drop(route);
 }
@@ -175,7 +175,7 @@ pub(crate) fn serve_conn(
         // A link's stream only exists once the link proved the token.
         let unproven = noise.as_ref().is_some_and(|s| s.pattern != Pattern::IkLink);
         if !authenticated && unproven && !matches!(read, Ok(n) if n > 0) {
-            shared.audit_noise_failure("unconfirmed");
+            shared.audit_noise_failure("unconfirmed", None);
         }
         if read? == 0 {
             break;
@@ -224,7 +224,7 @@ pub(crate) fn serve_conn(
                     if let Request::Hello { ref token, .. } = req {
                         let plaintext = require_auth && noise.is_none();
                         if plaintext {
-                            shared.audit_noise_failure("plaintext_refused");
+                            shared.audit_noise_failure("plaintext_refused", None);
                             std::thread::sleep(AUTH_FAIL_DELAY);
                             let _ = tx.send(Frame::error(tr!("本主機要求加密連線，請升級用戶端")));
                             break;

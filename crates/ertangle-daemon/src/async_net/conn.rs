@@ -66,7 +66,13 @@ async fn initiate(mut tcp: TcpStream, auth: &LinkAuth) -> Result<Conn, Handshake
     let mut wire = preamble;
     wire.extend_from_slice(&first);
     tcp.write_all(&wire).await?;
-    let reply = read_frame(&mut tcp).await?;
+    // A peer that does not accept us closes the connection without an answer.
+    let reply = read_frame(&mut tcp).await.map_err(|e| match e.kind() {
+        io::ErrorKind::UnexpectedEof
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted => HandshakeError::Failed("closed"),
+        _ => HandshakeError::Io(e),
+    })?;
     read_message(&mut hs, &reply)?;
     Conn::new(tcp, hs)
 }

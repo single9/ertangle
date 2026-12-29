@@ -3582,6 +3582,10 @@ msgid "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ert
 msgstr "not_paired: source host \"{h}\" is not paired with this machine; run ertangle hosts pair first"
 
 #: crates/ertangle-daemon/src/xhost_link.rs
+msgid "對端拒絕連線，請在對端的 :hosts 確認本機仍在清單中且未停用"
+msgstr "the host refused the connection; check in :hosts there that this machine is still listed and not disabled"
+
+#: crates/ertangle-daemon/src/xhost_link.rs
 msgid "主機「{h}」已斷線 (timed_out，不自動重試): {r}"
 msgstr "Host '{h}' disconnected (timed_out, no automatic retry): {r}"
 

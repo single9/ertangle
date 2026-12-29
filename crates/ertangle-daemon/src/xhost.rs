@@ -268,6 +268,8 @@ pub(crate) struct Runtime {
     pub(crate) workers_path: Option<std::path::PathBuf>,
     /// The one unauthenticated PAKE pairing awaiting confirmation on this daemon (T162).
     pub(crate) pending_pake: Option<crate::xhost_pake::PendingPake>,
+    /// When a failure of a known host was last audited, by host and reason.
+    pub(crate) noise_failures: HashMap<(String, &'static str), std::time::Instant>,
     /// Recent `PairInit` times per source IP, for rate limiting (T162).
     pub(crate) pair_inits: HashMap<std::net::IpAddr, Vec<u64>>,
     /// Pairings this daemon initiated that await the user's code: pair id -> session (T162).

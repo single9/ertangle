@@ -3546,6 +3546,10 @@ msgid "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ert
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_link.rs
+msgid "對端拒絕連線，請在對端的 :hosts 確認本機仍在清單中且未停用"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_link.rs
 msgid "主機「{h}」已斷線 (timed_out，不自動重試): {r}"
 msgstr ""
 
