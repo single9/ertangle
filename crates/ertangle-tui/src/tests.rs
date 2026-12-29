@@ -2638,15 +2638,6 @@ fn tab_cycles_through_tasks_view_and_clears_click_area() {
         &[],
     );
     let (mut w, _peer) = pair_writer();
-    for expect in [
-        CenterView::Diff,
-        CenterView::Worktrees,
-        CenterView::Tasks,
-        CenterView::Transcript,
-    ] {
-        key(&mut app, &mut w, KeyCode::Tab);
-        assert_eq!(app.view, expect);
-    }
     execute_command(&mut app, &mut w, "tasks").unwrap();
     assert_eq!(app.view, CenterView::Tasks);
     let _ = render_size(&mut app, 120, 40);
@@ -7296,20 +7287,26 @@ fn flow_esc_returns_and_enter_goes_to_transcript() {
 }
 
 #[test]
-fn flow_tab_goes_to_transcript_and_cycle_is_unchanged() {
+fn tab_switches_overview_and_flow_and_leaves_the_other_views() {
     let mut app = sample_app(&[]);
     let (mut w, _peer) = pair_writer();
     app.view = CenterView::Flow;
     key(&mut app, &mut w, KeyCode::Tab);
     assert_eq!(app.view, CenterView::Transcript);
     key(&mut app, &mut w, KeyCode::Tab);
-    assert_eq!(app.view, CenterView::Diff);
-    key(&mut app, &mut w, KeyCode::Tab);
-    assert_eq!(app.view, CenterView::Worktrees);
-    key(&mut app, &mut w, KeyCode::Tab);
-    assert_eq!(app.view, CenterView::Tasks);
-    key(&mut app, &mut w, KeyCode::Tab);
+    assert_eq!(app.view, CenterView::Flow);
+    key(&mut app, &mut w, KeyCode::Esc);
     assert_eq!(app.view, CenterView::Transcript);
+    for view in [
+        CenterView::Diff,
+        CenterView::Worktrees,
+        CenterView::Tasks,
+        CenterView::Grid,
+    ] {
+        app.view = view;
+        key(&mut app, &mut w, KeyCode::Tab);
+        assert_eq!(app.view, CenterView::Transcript, "from {view:?}");
+    }
 }
 
 #[test]
@@ -8217,10 +8214,8 @@ fn header_is_two_rows_with_and_without_the_strip() {
         "{scope}"
     );
     let views = row_text(&term, 1);
-    assert!(
-        views.starts_with(" Overview   Diff   Worktrees   Tasks   Flow "),
-        "{views}"
-    );
+    assert!(views.starts_with(" Overview   Flow "), "{views}");
+    assert!(!views.contains("Diff"), "opened on demand: {views}");
     let header = header_rows(&term);
     assert!(!header.contains("ertangle"), "no product badge: {header}");
     assert_eq!(header.matches("p01").count(), 1, "{header}");
@@ -8337,6 +8332,8 @@ fn header_quota_sits_in_the_summary_and_drops_first() {
 fn header_view_tabs_shorten_before_extras_are_cut() {
     let mut app = sample_app(&[]);
     app.raw_md = true;
+    // A view opened on demand has a tab while it is shown.
+    app.view = CenterView::Worktrees;
     let (term, _) = render_size(&mut app, 120, 30);
     let views = row_text(&term, 1);
     assert!(
@@ -8344,24 +8341,20 @@ fn header_view_tabs_shorten_before_extras_are_cut() {
         "{views}"
     );
 
-    let (term, _) = render_size(&mut app, 50, 30);
+    let (term, _) = render_size(&mut app, 32, 30);
     let views = row_text(&term, 1);
-    assert!(views.starts_with(" O   D   W   T   F "), "{views}");
+    assert!(views.starts_with(" O   F   W "), "{views}");
     assert!(views.contains("[raw]"), "{views}");
-    assert_eq!(app.view_tab_areas.len(), 5);
+    assert_eq!(app.view_tab_areas.len(), 3);
 }
 
 #[test]
 fn header_view_tab_clicks_switch_the_view() {
     let mut app = sample_app(&[]);
     let (mut w, _peer) = pair_writer();
-    for view in [
-        CenterView::Diff,
-        CenterView::Tasks,
-        CenterView::Flow,
-        CenterView::Worktrees,
-        CenterView::Transcript,
-    ] {
+    // From an on-demand view, whose own tab goes away with it.
+    app.view = CenterView::Diff;
+    for view in [CenterView::Flow, CenterView::Transcript] {
         let _ = render_size(&mut app, 120, 30);
         let (area, _) = *app.view_tab_areas.iter().find(|(_, v)| *v == view).unwrap();
         handle_mouse(&mut app, &mut w, click_at(area.x + 1, area.y)).unwrap();

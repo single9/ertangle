@@ -6004,16 +6004,24 @@ msgid "檢視"
 msgstr "View"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換 Overview／Diff／Worktrees／Tasks"
-msgstr "Switch Overview / Diff / Worktrees / Tasks"
+msgid "切換 Overview／Flow，在其他視圖時回到 Overview"
+msgstr "Switch Overview / Flow; from another view, return to Overview"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "Worktrees 視圖 (同 :worktrees)"
+msgstr "Worktrees view (same as :worktrees)"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "Tasks 視圖 (同 :tasks)"
+msgstr "Tasks view (same as :tasks)"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "(Tasks 視圖)選任務／跳到負責人的 session"
 msgstr "(Tasks view) select task / jump to the assignee's session"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "Diff 檢視"
-msgstr "Diff view"
+msgid "Diff 檢視 (再按一次返回)"
+msgstr "Diff view (press again to return)"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "切換版面：三欄 (Sessions／中央／Project)／兩欄／分頁"
@@ -9163,6 +9171,12 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid "切換 Overview／Diff／Worktrees／Tasks"
+#~ msgstr "Switch Overview / Diff / Worktrees / Tasks"
+
+#~ msgid "Diff 檢視"
+#~ msgstr "Diff view"
 
 #~ msgid "草稿已保留"
 #~ msgstr "Draft kept"

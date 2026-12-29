@@ -517,7 +517,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 | 滑鼠滾輪 | 捲動逐字稿 (Diff 視圖則移動 diff 游標) |
 | `F2` | 切換滑鼠擷取 (預設開啟；關閉後可用終端機原生拖曳選取，`Shift`+拖曳在開啟時也可原生選取) |
 | `[` / `]` | 在任何視圖切換上一個 / 下一個 session |
-| `Tab` / `g` | 切換中央視圖 (Overview → Diff → Worktrees → Tasks) |
+| `Tab` / `g` | 切換 Overview 與 Flow (在其他視圖時回到 Overview) / 開關 Diff。Worktrees 與 Tasks 由 `Space` 選單或命令開啟 |
 | `t` | 切換逐字稿顯示：Markdown 渲染 ↔ 原始文字 |
 | `T` (或 `/thoughts`) | 顯示 / 隱藏 agent 的思考行 (`💭`；預設隱藏以減少渲染量) |
 | `Y` 或 `/copy` | 用 OSC 52 複製中央主要區塊 (逐字稿 / diff / worktrees)，不含側欄與邊框 |

@@ -368,12 +368,11 @@ fn click_view_tab(app: &mut App, writer: &mut HostRouter, view: CenterView) -> R
     }
     let command = match view {
         CenterView::Transcript => "overview",
-        CenterView::Diff => "diff",
-        CenterView::Worktrees => "worktrees",
-        CenterView::Tasks => "tasks",
         CenterView::Flow => "flow",
-        // Grid is only listed while it is the current view.
-        CenterView::Grid => return Ok(()),
+        // The others are only listed while they are the current view.
+        CenterView::Diff | CenterView::Worktrees | CenterView::Tasks | CenterView::Grid => {
+            return Ok(())
+        }
     };
     crate::commands::execute_command(app, writer, command)
 }

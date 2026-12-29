@@ -106,7 +106,7 @@ ertangle   # 或短別名：ert
 
 常駐 Daemon 會自動在背景啟動。進入 TUI 後：
 - 按 **`n`** 建立新 Agent (或執行 **`:playbook coord-review <目標>`** 直接啟動多 Agent 團隊)。
-- 按 **`Tab`** 切換 **Overview**、**Diff**、**Worktrees**、**Tasks** 與 **Flow** (`F`) 視圖。
+- 按 **`Tab`** 切換 **Overview** 與 **Flow** 視圖，按 **`g`** 開啟 **Diff**。
 - 按 **`Space`** 開啟 Helix 風格快捷選單，按 **`:`** 開啟 ertangle 命令列，或按 **`/`** 執行所選 Agent 自己的斜線指令 (兩者都支援 `Tab` 自動完成)。
 
 | 快速鍵 | 功能 |
@@ -115,7 +115,8 @@ ertangle   # 或短別名：ert
 | `i` / `Enter` | 送出 prompt (支援 `@檔名` 附加檔案、`!<指令>` 執行 shell、`Alt-Enter` 排隊) |
 | `S` | 中斷目前回合並立即送出等待中的 prompt |
 | `a` / `A` / `d` | 核准請求：允許這一次 / 這個 session 內不再詢問 / 拒絕 (內容過長時按 `v` 展開) |
-| `Tab` / `F` | 切換視圖 (Overview / Diff / Worktrees / Tasks / Flow) |
+| `Tab` / `g` | 切換 Overview 與 Flow / 開啟 Diff |
+| `Space g w` / `Space v k` | 開啟 Worktrees / Tasks 視圖 |
 | `c` / `M` / `G` | (Diff 視圖) 行內審查評論 / 安全合併回主分支 / 清理已合併 worktree |
 | `Space s m` | 開啟 Model 選擇器 (執行中切換模型) |
 | `,` / `.` / `Space 1`–`9` | 切換到專案列的上一個／下一個專案 / 直接切換到該編號的專案 |

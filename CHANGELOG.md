@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 - *(tui)* Keep an unsent prompt or message with its session. Selecting another session shows that session's own draft, `Esc` leaves the input box without losing the text, and `✎` marks the sessions with a draft (T237)
 - *(bus)* Tell the sender of a direct message whether the recipient was woken, is busy, waits for its user or is being resumed (T236)
 
+### 🚜 Refactor
+
+- *(tui)* `Tab` and the header tabs now cover only Overview and Flow. Open Diff with `g`, Worktrees with `Space g w` and Tasks with `Space v k`; `Tab` returns from them to Overview
+
 ### 🐛 Bug Fixes
 
 - *(xhost)* Retry a host that refuses the connection, for example because it disabled this one, every 10 minutes at most instead of every 30 seconds, and say so in the error. The refusing host now records which host it was, once per hour

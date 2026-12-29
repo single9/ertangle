@@ -208,18 +208,13 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         }
         KeyCode::Tab => {
             app.selection = None;
-            app.view = match app.view {
-                CenterView::Transcript => {
-                    request_selected_diff(app, writer)?;
-                    CenterView::Diff
-                }
-                CenterView::Diff => {
-                    send(writer, &Request::WorktreeList)?;
-                    CenterView::Worktrees
-                }
-                CenterView::Worktrees => CenterView::Tasks,
-                CenterView::Tasks | CenterView::Grid | CenterView::Flow => CenterView::Transcript,
-            };
+            // Only the everyday views; Diff, Worktrees and Tasks are opened by key, menu or
+            // command, and `Tab` leaves them.
+            if app.view == CenterView::Transcript {
+                crate::app::toggle_flow(app);
+            } else {
+                app.view = CenterView::Transcript;
+            }
         }
         KeyCode::Char('g') => {
             app.selection = None;

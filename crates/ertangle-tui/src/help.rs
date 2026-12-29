@@ -76,9 +76,11 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         tr_noop!("檢視"),
         &[
-            ("Tab", tr_noop!("切換 Overview／Diff／Worktrees／Tasks")),
+            ("Tab", tr_noop!("切換 Overview／Flow，在其他視圖時回到 Overview")),
+            ("Space g w", tr_noop!("Worktrees 視圖 (同 :worktrees)")),
+            ("Space v k", tr_noop!("Tasks 視圖 (同 :tasks)")),
             ("j k / Enter", tr_noop!("(Tasks 視圖)選任務／跳到負責人的 session")),
-            ("g", tr_noop!("Diff 檢視")),
+            ("g", tr_noop!("Diff 檢視 (再按一次返回)")),
             ("L", tr_noop!("切換版面：三欄 (Sessions／中央／Project)／兩欄／分頁")),
             ("V", tr_noop!("網格檢視：一次看 4 個 session (Enter 返回)")),
             ("b", tr_noop!("顯示／隱藏 Bus (三欄時取代右欄的 Project)")),

@@ -2468,18 +2468,21 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
     }
 }
 
-/// Views listed in the header, in tab order. Grid is listed only while it is shown.
+/// Views listed in the header, in tab order. The views opened on demand are listed only while
+/// they are shown.
 fn header_views(current: CenterView) -> Vec<(CenterView, &'static str)> {
     let mut views = vec![
         (CenterView::Transcript, "Overview"),
-        (CenterView::Diff, "Diff"),
-        (CenterView::Worktrees, "Worktrees"),
-        (CenterView::Tasks, "Tasks"),
         (CenterView::Flow, "Flow"),
     ];
-    if current == CenterView::Grid {
-        views.push((CenterView::Grid, "Grid"));
-    }
+    let on_demand = match current {
+        CenterView::Transcript | CenterView::Flow => None,
+        CenterView::Diff => Some("Diff"),
+        CenterView::Worktrees => Some("Worktrees"),
+        CenterView::Tasks => Some("Tasks"),
+        CenterView::Grid => Some("Grid"),
+    };
+    views.extend(on_demand.map(|label| (current, label)));
     views
 }
 

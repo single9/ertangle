@@ -5952,7 +5952,15 @@ msgid "檢視"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換 Overview／Diff／Worktrees／Tasks"
+msgid "切換 Overview／Flow，在其他視圖時回到 Overview"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "Worktrees 視圖 (同 :worktrees)"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "Tasks 視圖 (同 :tasks)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -5960,7 +5968,7 @@ msgid "(Tasks 視圖)選任務／跳到負責人的 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "Diff 檢視"
+msgid "Diff 檢視 (再按一次返回)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs

@@ -106,7 +106,7 @@ ertangle   # or short alias: ert
 
 The resident daemon starts automatically in the background. Inside the TUI:
 - Press **`n`** to spawn an agent (or run **`:playbook coord-review <goal>`** to launch a multi-agent team).
-- Press **`Tab`** to switch between **Overview**, **Diff**, **Worktrees**, **Tasks**, and **Flow** (`F`).
+- Press **`Tab`** to switch between **Overview** and **Flow**, and **`g`** to open **Diff**.
 - Press **`Space`** for the Helix-style which-key menu, **`:`** for ertangle commands, or **`/`** for the selected agent's own slash commands (`Tab` completion on both).
 
 | Key | Action |
@@ -115,7 +115,8 @@ The resident daemon starts automatically in the background. Inside the TUI:
 | `i` / `Enter` | Send a prompt (supports `@file` fuzzy attach, `!<cmd>` shell exec, `Alt-Enter` queue) |
 | `S` | Interrupt the current turn and deliver pending prompts now |
 | `a` / `A` / `d` | Approval request: allow once / don't ask again in this session / deny (`v` expands a long request) |
-| `Tab` / `F` | Cycle views (Overview / Diff / Worktrees / Tasks / Flow) |
+| `Tab` / `g` | Switch between Overview and Flow / open Diff |
+| `Space g w` / `Space v k` | Open the Worktrees / Tasks view |
 | `c` / `M` / `G` | (Diff) Inline review comment / Safe merge to main / GC merged worktrees |
 | `Space s m` | Fuzzy model switcher for the active session |
 | `,` / `.` / `Space 1`–`9` | Previous / next project of the project strip / Switch straight to the project with that number |
