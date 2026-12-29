@@ -3099,6 +3099,8 @@
     function handleFrame(frame) {
       const op = frame.ev;
       if (op === "ready") {
+        // The stored token was accepted: the pairing link is not needed.
+        pairSecret = "";
         daemonEpoch = frame.epoch;
         if (typeof frame.cold_hint_min_tokens === "number") {
           coldHintMinTokens = frame.cold_hint_min_tokens;
@@ -3131,10 +3133,15 @@
         if (frame.note) showToast(frame.note);
       } else if (op === "error") {
         resyncInFlight = false;
-        showToast(frame.message, true);
-        if (frame.message.includes("Token") || frame.message.includes("token") || frame.message.includes("認證")) {
-          openTokenAuthSheet();
+        const authFailed = frame.message.includes("Token") || frame.message.includes("token") || frame.message.includes("認證");
+        if (authFailed && pairSecret) {
+          // The stored token no longer works (e.g. revoked): pair with the link instead.
+          if (ws) ws.onclose = null;
+          openPairSheet();
+          return;
         }
+        showToast(frame.message, true);
+        if (authFailed) openTokenAuthSheet();
       }
     }
 
@@ -6915,7 +6922,9 @@
       addImageFiles((e.dataTransfer && e.dataTransfer.files) || []);
     });
 
-    if (pairSecret) openPairSheet();
+    // A device paired before keeps its token: rescanning a link (e.g. for another project) tries
+    // it first and pairs only when the daemon rejects it, so one phone is not paired repeatedly.
+    if (pairSecret && !token) openPairSheet();
     else connect();
   </script>
 </body>

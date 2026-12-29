@@ -1375,6 +1375,18 @@ mod tests {
     }
 
     #[test]
+    fn a_paired_browser_tries_its_token_before_pairing_again() {
+        assert!(INDEX_HTML.contains("if (pairSecret && !token) openPairSheet();"));
+        // Pairing is the fallback when the daemon rejects the stored token.
+        let error = INDEX_HTML.find("op === \"error\"").expect("error frame");
+        assert!(INDEX_HTML[error..].contains("if (authFailed && pairSecret) {"));
+        // Once the token is accepted the link is dropped.
+        let ready = INDEX_HTML.find("op === \"ready\"").expect("ready frame");
+        let next = INDEX_HTML[ready..].find("} else if").expect("next frame") + ready;
+        assert!(INDEX_HTML[ready..next].contains("pairSecret = \"\";"));
+    }
+
+    #[test]
     fn question_banner_is_outside_tab_views() {
         let main_start = INDEX_HTML.find("<main>").expect("main element");
         let banner = INDEX_HTML
