@@ -1597,11 +1597,22 @@ impl Shared {
     /// Probes descendant background processes for a single session and emits `Event::SessionBgProcs` on change.
     pub(crate) fn scan_bg_procs_for_session(&self, sid: &SessionId) {
         let (root_pid, is_busy, old_procs) = {
-            let inner = lock(&self.inner);
+            let mut inner = lock(&self.inner);
             let Some(s) = inner.state.sessions.get(sid) else {
                 return;
             };
             if !s.status.is_live() {
+                // Ended before the list was cleared on end (an older state): nothing to scan.
+                if !s.bg_procs.is_empty() {
+                    let session = sid.clone();
+                    self.emit_locked(
+                        &mut inner,
+                        Event::SessionBgProcs {
+                            session,
+                            procs: Vec::new(),
+                        },
+                    );
+                }
                 return;
             }
             let is_busy = s.status == SessionStatus::Busy;
@@ -1631,7 +1642,7 @@ impl Shared {
                 .state
                 .sessions
                 .iter()
-                .filter(|(_, s)| s.status.is_live())
+                .filter(|(_, s)| s.status.is_live() || !s.bg_procs.is_empty())
                 .map(|(sid, _)| sid.clone())
                 .collect()
         };

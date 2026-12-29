@@ -266,3 +266,29 @@ fn unread_reminder_skips_messages_already_read() {
     shared.nudge_unread_if_idle(&"ses_boss".to_string());
     assert!(boss.inputs().is_empty(), "{:?}", boss.inputs());
 }
+
+#[test]
+fn a_scan_clears_background_processes_left_on_an_ended_session() {
+    let shared = test_shared();
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_old",
+        "old",
+        SessionStatus::Failed,
+        ctl.as_ctl(),
+        &temp_cwd(),
+    );
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses_old") {
+        s.bg_procs = vec![ertangle_core::BgProc {
+            pid: 1,
+            name: "gone".into(),
+            cmdline: "gone".into(),
+            elapsed_secs: 0,
+        }];
+    }
+    shared.scan_all_bg_procs();
+    assert!(lock(&shared.inner).state.sessions["ses_old"]
+        .bg_procs
+        .is_empty());
+}
