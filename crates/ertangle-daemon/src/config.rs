@@ -283,6 +283,8 @@ pub struct TuiCfg {
     pub notify_command: Option<String>,
     /// Suppress "done" notifications for turns shorter than this many seconds (default 10).
     pub notify_min_turn_secs: Option<u64>,
+    /// Show when each prompt was sent and how long its turn took (default on).
+    pub prompt_times: Option<bool>,
     /// List of frequently used project roots (global config only).
     pub projects: Vec<String>,
     /// Last active project root (global config only). Deprecated: no longer written or used at
@@ -921,9 +923,16 @@ pub struct SessionsCfg {
     pub archive_max: Option<usize>,
     /// Archived sessions older than this many days (since they ended) are dropped (default 30).
     pub archive_max_days: Option<u64>,
+    /// Name sessions after their first prompt (default `true`).
+    pub auto_title: Option<bool>,
 }
 
 impl SessionsCfg {
+    /// Whether unnamed sessions get a title.
+    pub fn auto_title(&self) -> bool {
+        self.auto_title.unwrap_or(true)
+    }
+
     /// Effective archive count limit.
     pub fn archive_max(&self) -> usize {
         self.archive_max
@@ -1543,6 +1552,9 @@ impl Config {
         // `notify_command` is global-only: repo config is untrusted and must not choose commands to execute.
         if local.tui.notify_min_turn_secs.is_some() {
             out.tui.notify_min_turn_secs = local.tui.notify_min_turn_secs;
+        }
+        if local.tui.prompt_times.is_some() {
+            out.tui.prompt_times = local.tui.prompt_times;
         }
         if local.agent_spawn.shared_cargo_target.is_some() {
             out.agent_spawn.shared_cargo_target = local.agent_spawn.shared_cargo_target;
@@ -3027,6 +3039,7 @@ pub fn config_keys() -> Vec<String> {
             notify,
             notify_command,
             notify_min_turn_secs,
+            prompt_times,
             projects,
             last_project,
             hidden_projects
@@ -3047,7 +3060,7 @@ pub fn config_keys() -> Vec<String> {
         out,
         SessionsCfg,
         "sessions",
-        [archive_max, archive_max_days]
+        [archive_max, archive_max_days, auto_title]
     );
     keys!(
         out,
@@ -3421,6 +3434,11 @@ notify_min_turn_secs = 30
         let c = Config::layered(g.clone(), l);
         assert_eq!(c.tui.notify, Some(vec![]));
         assert_eq!(c.tui.notify_min_turn_secs, Some(5));
+        let off = Config::parse("[tui]\nprompt_times = false\n").unwrap();
+        assert_eq!(
+            Config::layered(c.clone(), off).tui.prompt_times,
+            Some(false)
+        );
         assert!(c.tui.notify_command.is_some());
         assert_eq!(c.tui.layout.as_deref(), Some("two"));
 

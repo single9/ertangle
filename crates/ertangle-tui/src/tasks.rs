@@ -65,6 +65,11 @@ pub(crate) fn in_scope(app: &App, t: &Task) -> bool {
     t.assignee.is_none() && t.created_by.is_none()
 }
 
+/// Whether the project scope leaves some tasks out of the list.
+pub(crate) fn scope_hides_tasks(app: &App) -> bool {
+    app.state.tasks.values().any(|t| !in_scope(app, t))
+}
+
 fn sorted_task_ids(app: &App, mut pred: impl FnMut(&Task) -> bool) -> Vec<TaskId> {
     let mut v: Vec<&Task> = app
         .state
@@ -92,15 +97,6 @@ pub(crate) fn active_bus_task_ids(app: &App) -> Vec<TaskId> {
             TaskStatus::Doing | TaskStatus::Review | TaskStatus::Blocked
         )
     })
-}
-
-/// Task count in the title bar: only counts unfinished in-scope tasks.
-pub(crate) fn open_task_count(app: &App) -> usize {
-    app.state
-        .tasks
-        .values()
-        .filter(|t| in_scope(app, t) && t.status != TaskStatus::Done)
-        .count()
 }
 
 pub(crate) fn selected_task(app: &App) -> Option<TaskId> {
@@ -208,7 +204,7 @@ fn session_label(app: &App, id: &str) -> String {
     app.state
         .sessions
         .get(id)
-        .map_or_else(|| short(id), |s| s.label.clone())
+        .map_or_else(|| short(id), |s| s.display_name().to_string())
 }
 
 /// Compact relative-time formatting.
@@ -279,7 +275,7 @@ fn dep_spans(app: &App, t: &Task) -> Vec<Span<'static>> {
                 .add_modifier(Modifier::BOLD)
         };
         spans.push(Span::styled(
-            format!("{}{}", if i == 0 { " ⧗" } else { "," }, short(id)),
+            format!("{}{}", if i == 0 { "  ⧗ " } else { "," }, short(id)),
             style,
         ));
     }
@@ -294,7 +290,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
         format!(" Tasks ({total}) ")
     } else {
         tr!(
-            " Tasks ({n}/{total} · 本專案，P 顯示全部) ",
+            " Tasks ({n}/{total} · 本專案) ",
             n = ids.len(),
             total = total
         )
@@ -414,8 +410,9 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 
     // Scroll so the cursor is visible; when on the first row of a group, also keep the group header visible.
-    // The title takes the first row.
-    let viewport = list_area.height.saturating_sub(1) as usize;
+    // The title and its gap take the first rows.
+    let head = crate::draw::view_head(app);
+    let viewport = usize::from(list_area.height.saturating_sub(head));
     let cursor_row = rows
         .iter()
         .position(|r| *r == Some(app.task_cursor))
@@ -443,7 +440,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
 /// The task list panel: no box, its title focused like the other center views.
 fn tasks_block(app: &App, title: String) -> Block<'static> {
-    crate::draw::panel_block(&app.theme, false).title(Line::styled(
+    crate::draw::view_block(&app.theme, crate::draw::view_gap(app)).title(Line::styled(
         title,
         crate::draw::panel_title_style(&app.theme, app.sidebar_focus.is_none()),
     ))
@@ -458,16 +455,11 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
             .map_or_else(|| "-".to_string(), |a| session_label(app, a))
     };
     let mut lines = vec![
-        Line::from(vec![
-            Span::styled(
-                format!("[{}] ", t.status.id()),
-                Style::default().fg(status_color(t.status, &app.theme)),
-            ),
-            Span::styled(
-                t.title.clone(),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        // The status is the heading of the group the task is listed in.
+        Line::styled(
+            t.title.clone(),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
         Line::styled(
             tr!(
                 "{id} · 負責人 {assignee} · 建立者 {creator}",
@@ -505,13 +497,7 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
                 Style::default().fg(app.theme.muted),
             ),
             Some(d) => (
-                format!(
-                    "  ⧗ {} {} [{}] {}",
-                    short(dep),
-                    d.title,
-                    d.status.id(),
-                    who(&d.assignee)
-                ),
+                format!("  ⧗ {} {} {}", short(dep), d.title, who(&d.assignee)),
                 Style::default().fg(app.theme.warn),
             ),
             None => (
@@ -537,7 +523,7 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
                 .border_style(Style::default().fg(app.theme.border))
                 .padding(ratatui::widgets::Padding::left(1))
                 .title(Line::styled(
-                    tr!(" 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "),
+                    tr!(" 任務說明 "),
                     crate::draw::panel_title_style(&app.theme, false),
                 )),
         )
@@ -551,8 +537,9 @@ pub(crate) fn click_task(app: &mut App, column: u16, row: u16) -> bool {
     if area.width == 0 || !area.contains(ratatui::layout::Position::new(column, row)) {
         return false;
     }
-    let rel = row.saturating_sub(area.y + 1) as usize;
-    if row > area.y {
+    let top = area.y.saturating_add(crate::draw::view_head(app));
+    let rel = usize::from(row.saturating_sub(top));
+    if row >= top {
         if let Some(Some(idx)) = app.task_rows.get(rel) {
             app.task_cursor = *idx;
         }

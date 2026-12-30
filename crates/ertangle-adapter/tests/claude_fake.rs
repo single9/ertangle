@@ -109,7 +109,11 @@ fn claude_reports_commands_before_the_first_prompt() {
         }
     }
     ctl.kill().unwrap();
-    assert_eq!(commands.expect("應收到指令清單"), ["compact", "context"]);
+    let commands = commands.expect("應收到指令清單");
+    let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["compact", "context"]);
+    assert_eq!(commands[0].description, "Summarize the conversation");
+    assert_eq!(commands[0].hint, "<focus>");
 }
 
 #[test]
@@ -144,4 +148,45 @@ fn resume_is_rejected_for_pty_and_custom_agents() {
     spec.kind = AgentKind::Custom("mytool".into());
     spec.transport = Transport::Auto;
     assert!(spawn(spec, tx).is_err(), "自訂 agent 不能接續");
+}
+
+/// Titles received before the turn started by `ping` ends and a short while after it.
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test helper: a failure here fails the test"
+)]
+fn titles_after(description: &str) -> (Vec<String>, String) {
+    let (tx, rx) = mpsc::channel();
+    let ctl = spawn(fake_spec(None), tx).expect("啟動假 claude");
+    ctl.request_title(description).expect("送出標題要求");
+    ctl.send_input("after").expect("送出 prompt");
+    let (mut titles, mut out, mut costs) = (Vec::new(), String::new(), 0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // The fake answers in order, so both turns ending means any title has arrived.
+    while Instant::now() < deadline && costs < 2 {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(AgentEvent::Title(t)) => titles.push(t),
+            Ok(AgentEvent::Output(t)) => out.push_str(&t),
+            Ok(AgentEvent::Cost(_)) => costs += 1,
+            _ => {}
+        }
+    }
+    ctl.kill().unwrap();
+    assert_eq!(costs, 2, "{out:?}");
+    (titles, out)
+}
+
+#[test]
+fn claude_answers_a_title_request() {
+    assert_eq!(titles_after("fix the login flow").0, ["Fake title"]);
+}
+
+#[test]
+fn a_title_error_or_no_answer_does_not_touch_the_turn() {
+    for description in ["title-error please", "title-silent please"] {
+        let (titles, out) = titles_after(description);
+        assert!(titles.is_empty(), "{description}: {titles:?}");
+        assert!(!out.contains("Unsupported"), "{out:?}");
+    }
 }

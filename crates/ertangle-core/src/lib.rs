@@ -262,7 +262,7 @@ impl SessionStatus {
             SessionStatus::Starting => "◌",
             SessionStatus::Idle => "○",
             SessionStatus::Busy => "●",
-            SessionStatus::WaitingApproval => "⏸",
+            SessionStatus::WaitingApproval => "◆",
             SessionStatus::Sleeping => "☾",
             SessionStatus::Exited => "✓",
             SessionStatus::Failed => "✗",
@@ -513,6 +513,47 @@ pub fn parse_tokens(text: &str) -> Option<u64> {
     (n.is_finite() && n >= 0.0).then_some((n * unit).round() as u64)
 }
 
+/// Longest command description and argument hint kept, in characters.
+const COMMAND_DESCRIPTION_MAX: usize = 200;
+const COMMAND_HINT_MAX: usize = 60;
+
+/// What an agent says about one of its slash commands. The text is the agent's: it is not
+/// translated, and it is not passed on to other agents.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandInfo {
+    /// Name without `/`, as in `Session::slash_commands`.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Arguments the command takes, e.g. `<file>`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+}
+
+impl CommandInfo {
+    /// Makes agent text safe to show on one line of bounded length.
+    pub fn new(name: &str, description: &str, hint: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            description: one_line(description, COMMAND_DESCRIPTION_MAX),
+            hint: one_line(hint, COMMAND_HINT_MAX),
+        }
+    }
+
+    /// Whether there is anything besides the name.
+    pub fn is_described(&self) -> bool {
+        !self.description.is_empty() || !self.hint.is_empty()
+    }
+}
+
+fn one_line(text: &str, max: usize) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.join(" ").chars().take(max).collect()
+}
+
 /// A running instance of an agent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
@@ -520,6 +561,10 @@ pub struct Session {
     pub kind: AgentKind,
     /// Human-readable label, e.g. `worker/eu-zip`.
     pub label: String,
+    /// Summary of what the session is about, shown to people while the label is the generated
+    /// one. Never an address: see [`Session::display_name`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Working directory (may be a worktree path).
     pub cwd: String,
     /// Records branch name if within a worktree.
@@ -573,6 +618,9 @@ pub struct Session {
     /// Native slash commands reported by agent (without `/`; Claude `slash_commands`, ACP `available_commands_update`).
     #[serde(default)]
     pub slash_commands: Vec<String>,
+    /// Descriptions of `slash_commands`, for the ones the agent described.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_info: Vec<CommandInfo>,
     /// Currently executing tools or subagents.
     #[serde(default)]
     pub active_tools: Vec<ActiveTool>,
@@ -605,6 +653,52 @@ pub struct Session {
     /// Kept from the first limit until a turn finishes, across the resumes in between.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_streak: Option<QuotaStreak>,
+}
+
+/// The label a session gets when nobody names it.
+pub fn default_label(role: &Role, id: &str) -> String {
+    format!("{}/{}", role.id(), id.get(4..8).unwrap_or(id))
+}
+
+/// Whether `label` is a generated one carried over by a handoff, e.g. `worker/1a2b→codex`.
+fn is_handed_over_label(label: &str) -> bool {
+    let Some((source, _)) = label.split_once('→') else {
+        return false;
+    };
+    source.split_once('/').is_some_and(|(role, suffix)| {
+        !role.is_empty() && suffix.len() == 4 && suffix.chars().all(|c| c.is_ascii_hexdigit())
+    })
+}
+
+impl Session {
+    /// Whether nobody chose the label, so a title may stand in for it.
+    pub fn has_generated_label(&self) -> bool {
+        self.label == default_label(&self.role, &self.id) || is_handed_over_label(&self.label)
+    }
+
+    /// The display name, followed by the label when they differ so it can still be typed.
+    pub fn name_with_label(&self) -> std::borrow::Cow<'_, str> {
+        let name = self.display_name();
+        if name == self.label {
+            name.into()
+        } else {
+            format!("{name} ({})", self.label).into()
+        }
+    }
+
+    fn shown_title(&self) -> Option<&str> {
+        self.title.as_deref().filter(|_| self.has_generated_label())
+    }
+
+    /// Whether [`Self::display_name`] is a title instead of the label.
+    pub fn has_title(&self) -> bool {
+        self.shown_title().is_some()
+    }
+
+    /// The name to show to people. Commands, mentions and the agent bus use `label`.
+    pub fn display_name(&self) -> &str {
+        self.shown_title().unwrap_or(&self.label)
+    }
 }
 
 /// A session waiting for its quota to reset.
@@ -1563,6 +1657,9 @@ pub enum Event {
     SessionCommands {
         session: SessionId,
         commands: Vec<String>,
+        /// Descriptions, when the agent sends them; absent in older logs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        details: Vec<CommandInfo>,
     },
     /// Reasoning effort switched at runtime (or configured at startup).
     SessionEffort {
@@ -1582,6 +1679,10 @@ pub enum Event {
     SessionLabel {
         session: SessionId,
         label: String,
+    },
+    SessionTitle {
+        session: SessionId,
+        title: String,
     },
     /// Short status note updated by agent via `ertangle_status`.
     SessionNote {
@@ -1610,12 +1711,25 @@ pub enum Event {
         /// until the agent takes it ([`Event::PromptDelivered`]) or its turn ends.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pending: bool,
+        /// When it was sent, for a prompt that waited in the daemon; otherwise the record's time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sent_ms: Option<u64>,
+        /// The user's own shell command (`!`), which the agent does not run.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shell: bool,
     },
     /// The agent took a pending prompt (its own echo of the message; `text` is what it echoed).
     /// Moves the pending prompts up to the first one matching `text` into the transcript.
     PromptDelivered {
         session: SessionId,
         text: String,
+        /// The agent finished its earlier turn before taking this one, and stayed busy.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new_turn: bool,
+    },
+    /// The daemon lost track of a running turn (it restarted): when it ended is unknown.
+    TurnLost {
+        session: SessionId,
     },
     /// Text output from agent (streaming chunk or complete line).
     Output {
@@ -1918,6 +2032,106 @@ pub struct State {
     /// They reach the transcript once taken (see [`Event::PromptDelivered`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pending_prompts: BTreeMap<SessionId, Vec<PendingPrompt>>,
+    /// When the prompts in each transcript were sent and how long their turns took.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prompt_logs: BTreeMap<SessionId, PromptLog>,
+}
+
+/// The times of the prompts in one transcript, kept beside its lines.
+///
+/// Lines are numbered from the first one the transcript ever held, so a number stays with its
+/// line when older lines are dropped from the front.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptLog {
+    /// Lines dropped from the front of the transcript: the number of its first line.
+    #[serde(default)]
+    pub dropped: u64,
+    /// Oldest first, only for lines still in the transcript.
+    #[serde(default)]
+    pub entries: VecDeque<PromptTime>,
+    /// The prompt whose turn is running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<OpenTurn>,
+    /// The line of a prompt that the agent had not taken when its turn ended. It starts the
+    /// next turn if the agent goes back to work without being sent anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
+}
+
+impl PromptLog {
+    /// The prompt on line number `line`.
+    pub fn get(&self, line: u64) -> Option<&PromptTime> {
+        let at = self.entries.binary_search_by_key(&line, |e| e.line).ok()?;
+        self.entries.get(at)
+    }
+
+    /// Notes the prompt on line `line`, the first one since the last turn ended opening a turn.
+    fn record(&mut self, line: u64, arrival: Arrival) {
+        self.next = None;
+        // A turn left open by a prompt the agent never ran.
+        if !arrival.in_turn {
+            self.open = None;
+        }
+        let starts_turn = arrival.started_ms.is_some() && self.open.is_none();
+        if let Some(started_ms) = arrival.started_ms.filter(|_| starts_turn) {
+            self.open = Some(OpenTurn { line, started_ms });
+        }
+        self.entries.push_back(PromptTime {
+            line,
+            sent_ms: arrival.sent_ms,
+            starts_turn,
+            took_ms: None,
+        });
+    }
+
+    /// Forgets the running turn: its end is unknown, so its prompt gets no duration.
+    fn abandon_turn(&mut self) {
+        self.open = None;
+        self.next = None;
+    }
+
+    /// Ends the running turn at `now_ms`.
+    fn end_turn(&mut self, now_ms: u64) {
+        let Some(open) = self.open.take() else {
+            return;
+        };
+        if let Ok(at) = self.entries.binary_search_by_key(&open.line, |e| e.line) {
+            if let Some(entry) = self.entries.get_mut(at) {
+                entry.took_ms = Some(now_ms.saturating_sub(open.started_ms));
+            }
+        }
+    }
+}
+
+/// How a prompt reached the transcript.
+struct Arrival {
+    sent_ms: u64,
+    /// When the agent started on it; `None` when it is not starting on it.
+    started_ms: Option<u64>,
+    /// Whether the session is in a turn, or starting one.
+    in_turn: bool,
+}
+
+/// When a prompt was sent, and how long the turn it started took.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptTime {
+    /// Number of the prompt's first line (see [`PromptLog`]).
+    pub line: u64,
+    pub sent_ms: u64,
+    /// Whether this prompt started a turn: only such a prompt gets a duration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starts_turn: bool,
+    /// From when the agent started on the prompt to the end of the turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took_ms: Option<u64>,
+}
+
+/// A turn that has not ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenTurn {
+    /// Number of the line of the prompt that started it.
+    pub line: u64,
+    pub started_ms: u64,
 }
 
 /// A prompt the agent has not taken yet ([`Event::UserPrompt`] with `pending`).
@@ -1926,6 +2140,9 @@ pub struct PendingPrompt {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// When it was sent; unknown in state written by an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_ms: Option<u64>,
 }
 
 impl PendingPrompt {
@@ -1970,6 +2187,7 @@ impl Default for State {
             registered_projects: Vec::new(),
             hidden_projects: Vec::new(),
             pending_prompts: BTreeMap::new(),
+            prompt_logs: BTreeMap::new(),
         }
     }
 }
@@ -2032,6 +2250,7 @@ impl State {
             registered_projects,
             hidden_projects,
             pending_prompts,
+            prompt_logs: _,
         } = self;
         State {
             seq: *seq,
@@ -2055,6 +2274,7 @@ impl State {
             registered_projects: registered_projects.clone(),
             hidden_projects: hidden_projects.clone(),
             pending_prompts: pending_prompts.clone(),
+            prompt_logs: BTreeMap::new(),
         }
     }
 
@@ -2143,21 +2363,141 @@ impl State {
             .collect()
     }
 
-    /// Appends a prompt to the transcript (see [`Self::prompt_lines`]).
-    fn push_user_prompt(&mut self, session: &str, text: &str, from: Option<&str>) {
+    /// Appends a prompt to the transcript (see [`Self::prompt_lines`]). `sent_ms` is when it was
+    /// sent, `started_ms` when the agent started on it, if it is starting on it now.
+    fn push_user_prompt(
+        &mut self,
+        session: &str,
+        text: &str,
+        from: Option<&str>,
+        sent_ms: Option<u64>,
+        started_ms: Option<u64>,
+    ) {
         if let Some(s) = self.sessions.get_mut(session) {
             s.active_tools.retain(|t| !t.launched);
         }
         let lines = self.prompt_lines(session, text, from);
+        if lines.is_empty() {
+            return;
+        }
+        if let Some(sent_ms) = sent_ms {
+            self.record_prompt_time(session, sent_ms, started_ms);
+        }
         let buf = self.transcripts.entry(session.to_string()).or_default();
         buf.extend(lines);
-        while buf.len() > TRANSCRIPT_CAP {
-            buf.pop_front();
+        self.trim_transcript(session, TRANSCRIPT_CAP);
+    }
+
+    /// Records the times of the prompt about to be appended to a transcript.
+    fn record_prompt_time(&mut self, session: &str, sent_ms: u64, started_ms: Option<u64>) {
+        let status = self.sessions.get(session).map(|s| s.status);
+        let in_turn = matches!(
+            status,
+            Some(SessionStatus::Busy | SessionStatus::WaitingApproval | SessionStatus::Starting)
+        );
+        // An exited session runs nothing until it is resumed. A failed one still takes prompts:
+        // a failed turn leaves the agent process running.
+        let is_over = status == Some(SessionStatus::Exited);
+        let line = self.next_line(session);
+        let arrival = Arrival {
+            sent_ms,
+            started_ms: started_ms.filter(|_| !is_over),
+            in_turn,
+        };
+        self.prompt_logs
+            .entry(session.to_string())
+            .or_default()
+            .record(line, arrival);
+    }
+
+    /// Forgets the running turn of `session` (see [`PromptLog::abandon_turn`]).
+    fn abandon_turn(&mut self, session: &str) {
+        if let Some(log) = self.prompt_logs.get_mut(session) {
+            log.abandon_turn();
+        }
+    }
+
+    /// Drops lines from the front of a transcript down to `cap`, with the times of their prompts.
+    /// Returns whether anything was dropped.
+    fn trim_transcript(&mut self, session: &str, cap: usize) -> bool {
+        let Some(buf) = self.transcripts.get_mut(session) else {
+            return false;
+        };
+        let excess = buf.len().saturating_sub(cap);
+        if excess == 0 {
+            return false;
+        }
+        buf.drain(..excess);
+        if let Some(log) = self.prompt_logs.get_mut(session) {
+            log.dropped = log.dropped.saturating_add(excess as u64);
+            while log.entries.front().is_some_and(|e| e.line < log.dropped) {
+                log.entries.pop_front();
+            }
+        }
+        true
+    }
+
+    /// Removes a session's transcript with everything kept beside it.
+    pub fn remove_transcript(&mut self, session: &str) {
+        self.transcripts.remove(session);
+        self.prompt_logs.remove(session);
+    }
+
+    /// The line number the next line of a transcript gets.
+    fn next_line(&self, session: &str) -> u64 {
+        let dropped = self.prompt_logs.get(session).map_or(0, |log| log.dropped);
+        let len = self.transcripts.get(session).map_or(0, VecDeque::len);
+        dropped.saturating_add(len as u64)
+    }
+
+    /// The turn ended with prompts the agent had not taken, the first of them on line `from` or
+    /// later: an agent that now turns to them says nothing more than that it is busy again.
+    fn await_untaken_prompt(&mut self, session: &str, from: u64) {
+        let Some(log) = self.prompt_logs.get_mut(session) else {
+            return;
+        };
+        let at = log.entries.partition_point(|e| e.line < from);
+        if let Some(entry) = log.entries.get_mut(at) {
+            entry.starts_turn = true;
+            log.next = Some(entry.line);
+        }
+    }
+
+    /// Starts the turn of the prompt that waited for the agent to get back to work.
+    fn start_awaited_turn(&mut self, session: &str, now_ms: u64) {
+        if let Some(log) = self.prompt_logs.get_mut(session) {
+            if let Some(line) = log.next.take().filter(|_| log.open.is_none()) {
+                log.open = Some(OpenTurn {
+                    line,
+                    started_ms: now_ms,
+                });
+            }
+        }
+    }
+
+    /// Ends the running turn of `session`, giving its prompt a duration.
+    fn end_turn(&mut self, session: &str, now_ms: u64) {
+        if let Some(log) = self.prompt_logs.get_mut(session) {
+            log.end_turn(now_ms);
+        }
+    }
+
+    /// Ends the turn if `session` is in one: it is about to stop being busy.
+    fn end_running_turn(&mut self, session: &str, now_ms: u64) {
+        let is_running = self.sessions.get(session).is_some_and(|s| {
+            matches!(
+                s.status,
+                SessionStatus::Busy | SessionStatus::WaitingApproval
+            )
+        });
+        if is_running {
+            self.end_turn(session, now_ms);
         }
     }
 
     /// Moves the oldest `n` pending prompts of `session` into the transcript, in order.
-    fn flush_pending_prompts(&mut self, session: &str, n: usize) {
+    /// `taken_ms` is when the agent took them; `None` when its turn ended without saying so.
+    fn flush_pending_prompts(&mut self, session: &str, n: usize, taken_ms: Option<u64>) {
         let Some(list) = self.pending_prompts.get_mut(session) else {
             return;
         };
@@ -2166,14 +2506,14 @@ impl State {
             self.pending_prompts.remove(session);
         }
         for p in taken {
-            self.push_user_prompt(session, &p.text, p.from.as_deref());
+            self.push_user_prompt(session, &p.text, p.from.as_deref(), p.sent_ms, taken_ms);
         }
     }
 
     /// The agent's turn is over (or it stopped): whatever it was sent has been taken or never will be,
     /// so every pending prompt goes to the transcript rather than being lost.
     fn flush_all_pending_prompts(&mut self, session: &str) {
-        self.flush_pending_prompts(session, usize::MAX);
+        self.flush_pending_prompts(session, usize::MAX, None);
     }
 
     fn is_waiting_for_quota(&self, session: &str) -> bool {
@@ -2221,9 +2561,7 @@ impl State {
     fn push_transcript_line(&mut self, session: &str, line: String) {
         let buf = self.transcripts.entry(session.to_string()).or_default();
         buf.push_back(line);
-        while buf.len() > TRANSCRIPT_CAP {
-            buf.pop_front();
-        }
+        self.trim_transcript(session, TRANSCRIPT_CAP);
     }
 
     /// Moves terminated session from active list; archives to `archived_sessions` if possessing `native_id` for future resumption.
@@ -2251,18 +2589,16 @@ impl State {
                         }
                     }
                 }
+                self.trim_transcript(session, ARCHIVED_TRANSCRIPT_CAP);
                 if let Some(buf) = self.transcripts.get_mut(session) {
-                    while buf.len() > ARCHIVED_TRANSCRIPT_CAP {
-                        buf.pop_front();
-                    }
                     buf.shrink_to_fit();
                 }
                 self.archived_sessions.insert(session.to_string(), s);
             } else {
-                self.transcripts.remove(session);
+                self.remove_transcript(session);
             }
         } else {
-            self.transcripts.remove(session);
+            self.remove_transcript(session);
         }
         self.queues.remove(session);
         self.pending_permissions.retain(|_, p| p.session != session);
@@ -2273,18 +2609,21 @@ impl State {
     /// `ARCHIVED_TRANSCRIPT_CAP` and shrinks their buffers. Returns the number
     /// of sessions trimmed.
     pub fn trim_stale_ended_transcripts(&mut self, now_ms: u64, ttl_ms: u64) -> usize {
+        let stale: Vec<SessionId> = self
+            .sessions
+            .values()
+            .filter(|s| {
+                !s.status.is_live() && now_ms.saturating_sub(s.ended_or_created_ms()) >= ttl_ms
+            })
+            .map(|s| s.id.clone())
+            .collect();
         let mut trimmed = 0;
-        for s in self.sessions.values() {
-            if !s.status.is_live() && now_ms.saturating_sub(s.ended_or_created_ms()) >= ttl_ms {
-                if let Some(buf) = self.transcripts.get_mut(&s.id) {
-                    if buf.len() > ARCHIVED_TRANSCRIPT_CAP {
-                        while buf.len() > ARCHIVED_TRANSCRIPT_CAP {
-                            buf.pop_front();
-                        }
-                        buf.shrink_to_fit();
-                        trimmed += 1;
-                    }
+        for id in stale {
+            if self.trim_transcript(&id, ARCHIVED_TRANSCRIPT_CAP) {
+                if let Some(buf) = self.transcripts.get_mut(&id) {
+                    buf.shrink_to_fit();
                 }
+                trimmed += 1;
             }
         }
         trimmed
@@ -2331,13 +2670,33 @@ impl State {
                 self.sessions.insert(session.id.clone(), session);
             }
             Event::SessionStatus { session, status } => {
+                if !matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval) {
+                    self.end_running_turn(session, rec.ts);
+                }
                 if !matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval)
                     && !self.is_waiting_for_quota(session)
                 {
+                    let from = self.next_line(session);
                     self.flush_all_pending_prompts(session);
+                    if *status == SessionStatus::Idle {
+                        self.await_untaken_prompt(session, from);
+                    }
+                }
+                let was_idle = self
+                    .sessions
+                    .get(session)
+                    .is_some_and(|s| s.status == SessionStatus::Idle);
+                if was_idle && *status == SessionStatus::Busy {
+                    self.start_awaited_turn(session, rec.ts);
                 }
                 if !status.is_live() {
                     self.remove_session_requests(session);
+                }
+                if matches!(
+                    status,
+                    SessionStatus::Failed | SessionStatus::Exited | SessionStatus::Sleeping
+                ) {
+                    self.abandon_turn(session);
                 }
                 if let Some(s) = self.sessions.get_mut(session) {
                     if s.status == SessionStatus::Busy && *status == SessionStatus::Idle {
@@ -2453,6 +2812,8 @@ impl State {
                 detail,
                 wait,
             } => {
+                self.end_running_turn(session, rec.ts);
+                self.abandon_turn(session);
                 if *wait {
                     self.start_quota_wait(session, rec.ts);
                 } else {
@@ -2467,13 +2828,14 @@ impl State {
                 }
             }
             Event::SessionRemoved { session } => {
+                self.end_running_turn(session, rec.ts);
                 self.flush_all_pending_prompts(session);
                 self.archive_session(session);
             }
             Event::ArchivePruned { sessions } => {
                 for id in sessions {
                     self.archived_sessions.remove(id);
-                    self.transcripts.remove(id);
+                    self.remove_transcript(id);
                 }
             }
             Event::SessionModel { session, model } => {
@@ -2481,9 +2843,19 @@ impl State {
                     s.model = Some(model.clone());
                 }
             }
-            Event::SessionCommands { session, commands } => {
+            Event::SessionCommands {
+                session,
+                commands,
+                details,
+            } => {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.slash_commands = commands.clone();
+                    // A later report of names only keeps what was already described.
+                    if details.is_empty() {
+                        s.command_info.retain(|i| commands.contains(&i.name));
+                    } else {
+                        s.command_info = details.clone();
+                    }
                 }
                 // The command list can arrive after a prompt was echoed, so re-mark what is already there.
                 if let Some(buf) = self.transcripts.get_mut(session) {
@@ -2512,13 +2884,15 @@ impl State {
                 self.remove_session_questions(session);
                 self.pending_permissions
                     .retain(|_, p| p.session != *session);
-                self.transcripts.remove(session);
+                self.remove_transcript(session);
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.native_id = None;
+                    s.title = None;
                     s.cost = Cost::default();
                     s.context = None;
                     s.status_note = None;
                     s.slash_commands.clear();
+                    s.command_info.clear();
                     s.active_tools.clear();
                     s.bg_procs.clear();
                     s.tool_calls = 0;
@@ -2533,6 +2907,13 @@ impl State {
                     s.label = label.clone();
                 } else if let Some(s) = self.archived_sessions.get_mut(session) {
                     s.label = label.clone();
+                }
+            }
+            Event::SessionTitle { session, title } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.title = Some(title.clone());
+                } else if let Some(s) = self.archived_sessions.get_mut(session) {
+                    s.title = Some(title.clone());
                 }
             }
             Event::SessionNote { session, note } => {
@@ -2563,7 +2944,10 @@ impl State {
                 text,
                 from,
                 pending,
+                sent_ms,
+                shell,
             } => {
+                let sent_ms = sent_ms.unwrap_or(rec.ts);
                 if *pending {
                     self.pending_prompts
                         .entry(session.clone())
@@ -2571,18 +2955,32 @@ impl State {
                         .push(PendingPrompt {
                             text: text.clone(),
                             from: from.clone(),
+                            sent_ms: Some(sent_ms),
                         });
                 } else {
-                    self.push_user_prompt(session, text, from.as_deref());
+                    self.push_user_prompt(
+                        session,
+                        text,
+                        from.as_deref(),
+                        Some(sent_ms),
+                        (!shell).then_some(rec.ts),
+                    );
                 }
             }
-            Event::PromptDelivered { session, text } => {
+            Event::PromptDelivered {
+                session,
+                text,
+                new_turn,
+            } => {
                 let upto = self
                     .pending_prompts
                     .get(session)
                     .and_then(|list| list.iter().position(|p| p.matches(text)));
                 if let Some(n) = upto {
-                    self.flush_pending_prompts(session, n.saturating_add(1));
+                    if *new_turn {
+                        self.end_turn(session, rec.ts);
+                    }
+                    self.flush_pending_prompts(session, n.saturating_add(1), Some(rec.ts));
                 }
             }
             Event::Output { session, text } => {
@@ -2595,9 +2993,7 @@ impl State {
                 for line in parts {
                     buf.push_back(line.to_string());
                 }
-                while buf.len() > TRANSCRIPT_CAP {
-                    buf.pop_front();
-                }
+                self.trim_transcript(session, TRANSCRIPT_CAP);
             }
             Event::OutputAppend { session, text } => {
                 let buf = self.transcripts.entry(session.clone()).or_default();
@@ -2617,9 +3013,7 @@ impl State {
                 for line in rest {
                     buf.push_back((*line).to_string());
                 }
-                while buf.len() > TRANSCRIPT_CAP {
-                    buf.pop_front();
-                }
+                self.trim_transcript(session, TRANSCRIPT_CAP);
             }
             Event::ToolCall {
                 session,
@@ -2732,7 +3126,10 @@ impl State {
                     self.reviews.remove(0);
                 }
             }
+            Event::TurnLost { session } => self.abandon_turn(session),
             Event::SessionExited { session, .. } => {
+                self.end_running_turn(session, rec.ts);
+                self.abandon_turn(session);
                 if !self.is_waiting_for_quota(session) {
                     self.flush_all_pending_prompts(session);
                 }
@@ -4325,6 +4722,8 @@ pub(crate) mod tests {
             text: text.into(),
             from: None,
             pending,
+            sent_ms: None,
+            shell: false,
         }
     }
 
@@ -4346,6 +4745,7 @@ pub(crate) mod tests {
         Event::PromptDelivered {
             session: "s1".into(),
             text: text.into(),
+            new_turn: false,
         }
     }
 
@@ -4419,6 +4819,7 @@ pub(crate) mod tests {
         let p = |t: &str| PendingPrompt {
             text: t.into(),
             from: None,
+            sent_ms: None,
         };
         assert!(p("ok").matches("ok"));
         assert!(p("  ok\n").matches("ok "));
@@ -4494,6 +4895,57 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_title_stands_in_only_for_a_generated_label() {
+        let mut s = busy_session().sessions.remove("s1").unwrap();
+        s.id = "ses_1a2bcdef".into();
+        s.role = Role::Worker;
+        s.label = default_label(&s.role, &s.id);
+        assert_eq!(s.label, "worker/1a2b");
+        assert_eq!(s.display_name(), "worker/1a2b");
+        assert_eq!(s.name_with_label(), "worker/1a2b");
+
+        s.title = Some("修正登入".into());
+        assert_eq!(s.display_name(), "修正登入");
+        assert_eq!(s.name_with_label(), "修正登入 (worker/1a2b)");
+
+        s.label = "worker/9f9f→codex".into();
+        assert_eq!(s.display_name(), "修正登入", "handed over");
+
+        for explicit in ["reviewer/task_1", "backend", "worker/9f9f", "api→codex"] {
+            s.label = explicit.into();
+            assert_eq!(s.display_name(), explicit);
+        }
+    }
+
+    #[test]
+    fn a_title_is_set_by_its_event_cleared_with_the_conversation_and_absent_in_old_logs() {
+        let mut st = busy_session();
+        let old = serde_json::to_string(&st.sessions["s1"]).unwrap();
+        assert!(!old.contains("title"), "{old}");
+        assert_eq!(serde_json::from_str::<Session>(&old).unwrap().title, None);
+
+        st.apply(&rec(
+            1,
+            Event::SessionTitle {
+                session: "s1".into(),
+                title: "修正登入".into(),
+            },
+        ));
+        assert_eq!(st.sessions["s1"].title.as_deref(), Some("修正登入"));
+        let label = st.sessions["s1"].label.clone();
+        assert_eq!(st.resolve_session_id(&label).as_deref(), Some("s1"));
+        assert_eq!(st.resolve_session_id("修正登入"), None, "not an address");
+
+        st.apply(&rec(
+            2,
+            Event::SessionCleared {
+                session: "s1".into(),
+            },
+        ));
+        assert_eq!(st.sessions["s1"].title, None);
+    }
+
+    #[test]
     fn pending_prompts_survive_a_snapshot_and_old_logs_read_as_sent() {
         let mut st = busy_session();
         st.apply(&rec(10, prompt("second", true)));
@@ -4526,6 +4978,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sample_session(id: &str) -> Session {
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -4556,6 +5009,7 @@ pub(crate) mod tests {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -5209,6 +5663,8 @@ pub(crate) mod tests {
                 text: "do it".into(),
                 from: Some("ghost".into()),
                 pending: false,
+                sent_ms: None,
+                shell: false,
             },
         ));
         st.apply(&rec(
@@ -5218,6 +5674,8 @@ pub(crate) mod tests {
                 text: "提醒\n第二行".into(),
                 from: Some(PROMPT_FROM_ERTANGLE.into()),
                 pending: false,
+                sent_ms: None,
+                shell: false,
             },
         ));
         st.apply(&rec(
@@ -5227,6 +5685,8 @@ pub(crate) mod tests {
                 text: "mine".into(),
                 from: None,
                 pending: false,
+                sent_ms: None,
+                shell: false,
             },
         ));
         let t: Vec<&str> = st.transcripts["w"].iter().map(String::as_str).collect();
@@ -5380,6 +5840,8 @@ pub(crate) mod tests {
                 text: "next".into(),
                 from: None,
                 pending: false,
+                sent_ms: None,
+                shell: false,
             },
         ] {
             let mut st = launched_subagent_state();
@@ -5578,6 +6040,8 @@ pub(crate) mod tests {
                 text: "API key: sk-1234567890abcdefghijklmnop".into(),
                 from: None,
                 pending: false,
+                sent_ms: None,
+                shell: false,
             },
         ));
         st.apply(&rec(
@@ -6078,6 +6542,8 @@ mod attachment_tests {
                 text: "請幫我檢查這份報表".into(),
                 from: None,
                 pending: false,
+                sent_ms: None,
+                shell: false,
             },
         });
         st.apply(&Record {
@@ -7116,5 +7582,426 @@ mod quota_wait_tests {
         );
         let s = &st.sessions["s1"];
         assert_eq!((s.quota_wait.clone(), s.quota_streak), (None, None));
+    }
+
+    #[test]
+    fn command_text_is_one_bounded_line_without_control_characters() {
+        let info = CommandInfo::new("x", " first\nsecond\t\u{1b}[31m ", &"h".repeat(100));
+        assert_eq!(info.description, "first second [31m");
+        assert_eq!(info.hint.len(), COMMAND_HINT_MAX);
+        let long = CommandInfo::new("x", &"說".repeat(500), "");
+        assert_eq!(long.description.chars().count(), COMMAND_DESCRIPTION_MAX);
+        assert!(!CommandInfo::new("x", " \n ", "").is_described());
+    }
+
+    #[test]
+    fn command_descriptions_survive_a_names_only_report_and_old_logs_read() {
+        let mut st = State::default();
+        st.sessions.insert("s1".into(), tests::sample_session("s1"));
+        let report = |st: &mut State, event: Event| {
+            st.apply(&Record {
+                seq: 1,
+                ts: 1,
+                event,
+            })
+        };
+        let described = vec![CommandInfo::new("compact", "Summarize", "")];
+        report(
+            &mut st,
+            Event::SessionCommands {
+                session: "s1".into(),
+                commands: vec!["compact".into(), "gone".into()],
+                details: described.clone(),
+            },
+        );
+        report(
+            &mut st,
+            Event::SessionCommands {
+                session: "s1".into(),
+                commands: vec!["compact".into()],
+                details: Vec::new(),
+            },
+        );
+        assert_eq!(st.sessions["s1"].command_info, described);
+        report(
+            &mut st,
+            Event::SessionCommands {
+                session: "s1".into(),
+                commands: vec!["clear".into()],
+                details: Vec::new(),
+            },
+        );
+        assert!(st.sessions["s1"].command_info.is_empty());
+
+        // A record written before descriptions existed.
+        let old = serde_json::to_string(&Event::SessionCommands {
+            session: "s1".into(),
+            commands: vec!["compact".into()],
+            details: Vec::new(),
+        })
+        .unwrap();
+        assert!(!old.contains("details"), "{old}");
+        assert!(serde_json::from_str::<Event>(&old).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod prompt_time_tests {
+    use super::*;
+
+    const S: &str = "s1";
+
+    fn apply(st: &mut State, ts: u64, event: Event) {
+        let seq = st.seq + 1;
+        st.apply(&Record { seq, ts, event });
+    }
+
+    fn started() -> State {
+        let mut st = State::new();
+        let session = crate::tests::sample_session(S);
+        apply(&mut st, 0, Event::SessionStarted { session });
+        status(&mut st, 0, SessionStatus::Idle);
+        st
+    }
+
+    fn prompt(st: &mut State, ts: u64, text: &str, pending: bool) {
+        let event = Event::UserPrompt {
+            session: S.into(),
+            text: text.into(),
+            from: None,
+            pending,
+            sent_ms: None,
+            shell: false,
+        };
+        apply(st, ts, event);
+    }
+
+    fn status(st: &mut State, ts: u64, status: SessionStatus) {
+        let session = S.into();
+        apply(st, ts, Event::SessionStatus { session, status });
+    }
+
+    fn delivered(st: &mut State, ts: u64, text: &str, new_turn: bool) {
+        let event = Event::PromptDelivered {
+            session: S.into(),
+            text: text.into(),
+            new_turn,
+        };
+        apply(st, ts, event);
+    }
+
+    /// `(line of the transcript, sent, took)` of every prompt with a time.
+    fn times(st: &State) -> Vec<(String, u64, Option<u64>)> {
+        let Some(log) = st.prompt_logs.get(S) else {
+            return Vec::new();
+        };
+        log.entries
+            .iter()
+            .map(|e| {
+                let at = usize::try_from(e.line - log.dropped).unwrap();
+                (st.transcripts[S][at].clone(), e.sent_ms, e.took_ms)
+            })
+            .collect()
+    }
+
+    fn time(text: &str, sent: u64, took: Option<u64>) -> (String, u64, Option<u64>) {
+        (text.to_string(), sent, took)
+    }
+
+    #[test]
+    fn a_turn_is_timed_from_the_prompt_to_its_end_including_approval_waits() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        assert_eq!(times(&st), [time("❯ a", 1_000, None)]);
+        status(&mut st, 5_000, SessionStatus::WaitingApproval);
+        status(&mut st, 9_000, SessionStatus::Busy);
+        status(&mut st, 11_000, SessionStatus::Idle);
+        assert_eq!(times(&st), [time("❯ a", 1_000, Some(10_000))]);
+        status(&mut st, 50_000, SessionStatus::Idle);
+        assert_eq!(times(&st), [time("❯ a", 1_000, Some(10_000))]);
+    }
+
+    #[test]
+    fn a_prompt_taken_within_a_turn_has_only_its_time() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        prompt(&mut st, 2_000, "b", true);
+        delivered(&mut st, 4_000, "b", false);
+        status(&mut st, 8_000, SessionStatus::Idle);
+        assert_eq!(
+            times(&st),
+            [time("❯ a", 1_000, Some(7_000)), time("❯ b", 2_000, None)]
+        );
+    }
+
+    #[test]
+    fn a_queued_prompt_that_starts_a_turn_is_timed_from_delivery() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        prompt(&mut st, 2_000, "b", true);
+        delivered(&mut st, 6_000, "b", true);
+        status(&mut st, 10_000, SessionStatus::Idle);
+        assert_eq!(
+            times(&st),
+            [
+                time("❯ a", 1_000, Some(5_000)),
+                time("❯ b", 2_000, Some(4_000))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_prompt_still_pending_at_the_end_of_the_turn_gets_no_duration() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        prompt(&mut st, 2_000, "b", true);
+        status(&mut st, 3_000, SessionStatus::Idle);
+        prompt(&mut st, 4_000, "c", false);
+        status(&mut st, 4_000, SessionStatus::Busy);
+        status(&mut st, 9_000, SessionStatus::Idle);
+        assert_eq!(
+            times(&st),
+            [
+                time("❯ a", 1_000, Some(2_000)),
+                time("❯ b", 2_000, None),
+                time("❯ c", 4_000, Some(5_000)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_prompt_the_agent_turns_to_after_the_turn_is_timed_from_then() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        prompt(&mut st, 2_000, "b", true);
+        status(&mut st, 3_000, SessionStatus::Idle);
+        status(&mut st, 4_000, SessionStatus::Busy);
+        status(&mut st, 9_000, SessionStatus::Idle);
+        assert_eq!(
+            times(&st),
+            [
+                time("❯ a", 1_000, Some(2_000)),
+                time("❯ b", 2_000, Some(5_000))
+            ]
+        );
+    }
+
+    #[test]
+    fn an_exit_or_a_failure_ends_the_turn() {
+        for end in [
+            Event::SessionExited {
+                session: S.into(),
+                code: Some(1),
+            },
+            Event::SessionStatus {
+                session: S.into(),
+                status: SessionStatus::Failed,
+            },
+            Event::SessionLimited {
+                session: S.into(),
+                detail: "limit".into(),
+                wait: false,
+            },
+            Event::SessionRemoved { session: S.into() },
+        ] {
+            let mut st = started();
+            st.sessions.get_mut(S).unwrap().native_id = Some("n".into());
+            prompt(&mut st, 1_000, "a", false);
+            status(&mut st, 1_000, SessionStatus::Busy);
+            apply(&mut st, 3_000, end);
+            assert_eq!(times(&st), [time("❯ a", 1_000, Some(2_000))]);
+        }
+    }
+
+    #[test]
+    fn a_clock_behind_never_underflows() {
+        let mut st = started();
+        prompt(&mut st, 5_000, "a", false);
+        status(&mut st, 5_000, SessionStatus::Busy);
+        status(&mut st, 1_000, SessionStatus::Idle);
+        assert_eq!(times(&st), [time("❯ a", 5_000, Some(0))]);
+    }
+
+    #[test]
+    fn a_shell_command_or_a_prompt_never_run_does_not_take_the_next_turn() {
+        let mut st = started();
+        let shell = Event::UserPrompt {
+            session: S.into(),
+            text: "! ls".into(),
+            from: None,
+            pending: false,
+            sent_ms: None,
+            shell: true,
+        };
+        apply(&mut st, 1_000, shell);
+        prompt(&mut st, 2_000, "lost", false);
+        prompt(&mut st, 3_000, "a", false);
+        status(&mut st, 3_000, SessionStatus::Busy);
+        status(&mut st, 5_000, SessionStatus::Idle);
+        assert_eq!(
+            times(&st),
+            [
+                time("❯ ! ls", 1_000, None),
+                time("❯ lost", 2_000, None),
+                time("❯ a", 3_000, Some(2_000)),
+            ]
+        );
+    }
+
+    /// A prompt that waited in the daemon since `sent_ms`.
+    fn from_queue(st: &mut State, ts: u64, text: &str, sent_ms: u64, pending: bool) {
+        let event = Event::UserPrompt {
+            session: S.into(),
+            text: text.into(),
+            from: None,
+            pending,
+            sent_ms: Some(sent_ms),
+            shell: false,
+        };
+        apply(st, ts, event);
+    }
+
+    #[test]
+    fn a_prompt_from_the_queue_keeps_the_time_it_was_queued() {
+        let mut st = started();
+        apply(&mut st, 1_000, Event::SessionCleared { session: S.into() });
+        from_queue(&mut st, 7_000, "a", 1_000, false);
+        status(&mut st, 7_000, SessionStatus::Busy);
+        from_queue(&mut st, 8_000, "b", 2_000, true);
+        // The same text sent directly keeps its own time.
+        prompt(&mut st, 8_500, "b", false);
+        delivered(&mut st, 9_000, "b", false);
+        assert_eq!(
+            times(&st),
+            [
+                time("❯ a", 1_000, None),
+                time("❯ b", 8_500, None),
+                time("❯ b", 2_000, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_shell_command_is_told_by_its_flag_not_its_text() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "!important", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        status(&mut st, 3_000, SessionStatus::Idle);
+        assert_eq!(times(&st), [time("❯ !important", 1_000, Some(2_000))]);
+    }
+
+    #[test]
+    fn a_turn_the_daemon_lost_has_no_duration() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        apply(&mut st, 9_000_000, Event::TurnLost { session: S.into() });
+        status(&mut st, 9_000_000, SessionStatus::Failed);
+        assert_eq!(times(&st), [time("❯ a", 1_000, None)]);
+    }
+
+    #[test]
+    fn a_prompt_after_a_failed_turn_is_timed() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        status(&mut st, 2_000, SessionStatus::Failed);
+        prompt(&mut st, 10_000, "retry", false);
+        status(&mut st, 10_000, SessionStatus::Busy);
+        status(&mut st, 190_000, SessionStatus::Idle);
+        assert_eq!(
+            times(&st).last(),
+            Some(&time("❯ retry", 10_000, Some(180_000)))
+        );
+    }
+
+    #[test]
+    fn a_failure_before_the_turn_runs_leaves_nothing_for_the_resume() {
+        for end in [SessionStatus::Failed, SessionStatus::Exited] {
+            let mut st = started();
+            status(&mut st, 0, SessionStatus::Starting);
+            prompt(&mut st, 1_000, "x", false);
+            status(&mut st, 2_000, end);
+            status(&mut st, 50_000, SessionStatus::Starting);
+            prompt(&mut st, 60_000, "y", false);
+            status(&mut st, 60_000, SessionStatus::Busy);
+            status(&mut st, 63_000, SessionStatus::Idle);
+            assert_eq!(
+                times(&st),
+                [time("❯ x", 1_000, None), time("❯ y", 60_000, Some(3_000))]
+            );
+        }
+    }
+
+    #[test]
+    fn times_follow_their_lines_through_caps_and_trims() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "old", false);
+        prompt(&mut st, 2_000, "new\nmore", false);
+        let output = |n: usize| Event::Output {
+            session: S.into(),
+            text: "x\n".repeat(n),
+        };
+        apply(&mut st, 3_000, output(TRANSCRIPT_CAP - 2));
+        assert_eq!(times(&st), [time("❯ new", 2_000, None)]);
+        let append = Event::OutputAppend {
+            session: S.into(),
+            text: "y\nz".into(),
+        };
+        apply(&mut st, 3_000, append);
+        assert!(times(&st).is_empty());
+
+        prompt(&mut st, 4_000, "kept", false);
+        st.sessions.get_mut(S).unwrap().status = SessionStatus::Exited;
+        assert_eq!(st.trim_stale_ended_transcripts(u64::MAX, 0), 1);
+        assert_eq!(times(&st), [time("❯ kept", 4_000, None)]);
+        st.sessions.get_mut(S).unwrap().native_id = Some("n".into());
+        st.archive_session(S);
+        assert_eq!(times(&st), [time("❯ kept", 4_000, None)]);
+        st.remove_transcript(S);
+        assert!(st.prompt_logs.is_empty());
+    }
+
+    #[test]
+    fn clearing_a_session_drops_its_times() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        apply(&mut st, 2_000, Event::SessionCleared { session: S.into() });
+        assert!(st.prompt_logs.is_empty());
+    }
+
+    #[test]
+    fn times_survive_a_snapshot_and_old_snapshots_have_none() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        prompt(&mut st, 1_500, "b", true);
+        let json = serde_json::to_value(&st).unwrap();
+        let mut restored: State = serde_json::from_value(json.clone()).unwrap();
+        status(&mut restored, 4_000, SessionStatus::Idle);
+        assert_eq!(
+            times(&restored),
+            [time("❯ a", 1_000, Some(3_000)), time("❯ b", 1_500, None)]
+        );
+
+        let mut old = json;
+        old.as_object_mut().unwrap().remove("prompt_logs");
+        old["pending_prompts"][S][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("sent_ms");
+        let mut old: State = serde_json::from_value(old).unwrap();
+        status(&mut old, 4_000, SessionStatus::Idle);
+        assert_eq!(transcript_len(&old), 2);
+        assert!(times(&old).is_empty());
+    }
+
+    fn transcript_len(st: &State) -> usize {
+        st.transcripts[S].len()
     }
 }

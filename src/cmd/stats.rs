@@ -744,6 +744,7 @@ mod tests {
         created_ms: u64,
     ) -> Session {
         Session {
+            title: None,
             remote_parent: None,
             id: id.into(),
             kind,
@@ -771,6 +772,7 @@ mod tests {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -1292,6 +1294,8 @@ mod tests {
                     text: "resume".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             ),
             rec_line(

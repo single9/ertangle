@@ -52,6 +52,7 @@ const ANSI: [&str; 16] = [
 
 pub(crate) fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: &str) -> Session {
     Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -82,6 +83,7 @@ pub(crate) fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: 
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -248,7 +250,7 @@ pub(crate) fn demo_app() -> App {
     app
 }
 
-/// An app with no sessions, scoped to `acme-api`, in the `Three` layout.
+/// An app with no sessions, scoped to `acme-api`, in the default layout.
 pub(crate) fn base_app() -> App {
     let mut app = App::new();
     app.hidden_projects.clear();
@@ -258,9 +260,7 @@ pub(crate) fn base_app() -> App {
     app.startup_project_check = None;
     app.home_project = ROOT.into();
     app.scope_here = true;
-    app.set_layout(LayoutMode::Three);
-    app.right_bus = true;
-    app.status = format!("local · v{}", env!("CARGO_PKG_VERSION"));
+    app.status.clear();
     app.bus_baselined = true;
     app
 }

@@ -17,6 +17,7 @@
 use crate::stream::StreamBuf;
 use crate::{AgentControl, AgentEvent, SessionSpec};
 use anyhow::{bail, Context, Result};
+use ertangle_core::CommandInfo;
 use ertangle_core::{Cost, Decision, SessionStatus};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -42,6 +43,8 @@ struct TurnQueueState {
     send_now_active: bool,
     /// An interrupt was requested and the turn it ends has not reported its `result` yet.
     interrupting: bool,
+    /// A turn ended with messages still unread: the next one taken starts a turn of its own.
+    next_opens_turn: bool,
 }
 
 impl TurnQueueState {
@@ -82,6 +85,7 @@ impl TurnQueueState {
     }
 
     fn on_cancel(&mut self) {
+        self.next_opens_turn = false;
         self.unread.clear();
         self.send_now_active = false;
         self.interrupting = true;
@@ -100,6 +104,12 @@ impl TurnQueueState {
 
     /// A turn ended. Returns whether the session is idle now.
     fn on_result(&mut self, is_interrupt: bool, is_error: bool) -> bool {
+        let is_idle = self.end_turn(is_interrupt, is_error);
+        self.next_opens_turn = !is_idle && !self.unread.is_empty();
+        is_idle
+    }
+
+    fn end_turn(&mut self, is_interrupt: bool, is_error: bool) -> bool {
         self.interrupting = false;
         if is_error && !is_interrupt {
             self.unread.clear();
@@ -221,7 +231,8 @@ impl Conn {
                 self.emit(AgentEvent::Model(model.to_string()));
             }
             if let Some(cmds) = msg["slash_commands"].as_array() {
-                self.emit_commands(cmds.iter().filter_map(Value::as_str));
+                let names = cmds.iter().filter_map(Value::as_str);
+                self.emit_commands(names.map(|n| CommandInfo::new(n, "", "")));
             }
             // Send every time: after resuming the ID may change; the latest takes precedence.
             if let Some(id) = msg["session_id"].as_str().filter(|s| !s.is_empty()) {
@@ -236,21 +247,39 @@ impl Conn {
         }
     }
 
-    /// Replies to our control requests; only `initialize` carries something we use.
+    /// Replies to our control requests; only `initialize` and the title carry something we use.
     fn on_control_response(&self, msg: &Value) {
-        if msg.pointer("/response/request_id").and_then(Value::as_str) != Some(INIT_REQUEST_ID) {
+        let request_id = msg.pointer("/response/request_id").and_then(Value::as_str);
+        if request_id.is_some_and(|id| id.starts_with(TITLE_REQUEST_PREFIX)) {
+            // Errors (e.g. an older CLI without the subtype) carry no title and are ignored.
+            if let Some(title) = msg.pointer("/response/response/title") {
+                if let Some(title) = title.as_str().filter(|t| !t.trim().is_empty()) {
+                    self.emit(AgentEvent::Title(title.to_string()));
+                }
+            }
+            return;
+        }
+        if request_id != Some(INIT_REQUEST_ID) {
             return;
         }
         let commands = msg.pointer("/response/response/commands");
         if let Some(cmds) = commands.and_then(Value::as_array) {
-            self.emit_commands(cmds.iter().filter_map(|c| c.get("name")?.as_str()));
+            self.emit_commands(cmds.iter().filter_map(|c| {
+                let text = |key| c.get(key).and_then(Value::as_str).unwrap_or_default();
+                let name = c.get("name")?.as_str()?;
+                Some(CommandInfo::new(
+                    name,
+                    text("description"),
+                    text("argumentHint"),
+                ))
+            }));
         }
     }
 
-    fn emit_commands<'a>(&self, names: impl Iterator<Item = &'a str>) {
-        let names: Vec<String> = names.map(str::to_string).collect();
-        if !names.is_empty() {
-            self.emit(AgentEvent::Commands(names));
+    fn emit_commands(&self, commands: impl Iterator<Item = CommandInfo>) {
+        let commands: Vec<CommandInfo> = commands.collect();
+        if !commands.is_empty() {
+            self.emit(AgentEvent::Commands(commands));
         }
     }
 
@@ -393,18 +422,20 @@ impl Conn {
                 self.emit_command_output(&out);
             }
             UserLine::Taken(text) => {
-                let taken = self
-                    .turn_queue
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .on_taken(&text);
+                let (mut taken, mut opens_turn) = {
+                    let mut queue = self.turn_queue.lock().unwrap_or_else(|e| e.into_inner());
+                    let taken = queue.on_taken(&text);
+                    (taken, std::mem::take(&mut queue.next_opens_turn))
+                };
                 // One event per prompt: a replay that joins several must settle every pending row.
-                if taken.len() > 1 {
-                    for t in taken {
-                        self.emit(AgentEvent::PromptTaken(t));
-                    }
-                } else {
-                    self.emit(AgentEvent::PromptTaken(text));
+                if taken.len() <= 1 {
+                    taken = vec![text];
+                }
+                for t in taken {
+                    self.emit(AgentEvent::PromptTaken {
+                        text: t,
+                        new_turn: std::mem::take(&mut opens_turn),
+                    });
                 }
                 self.set_status(SessionStatus::Busy);
             }
@@ -706,6 +737,21 @@ fn truncate(s: &str, max: usize) -> String {
 
 const INIT_REQUEST_ID: &str = "ertangle-init";
 
+const TITLE_REQUEST_PREFIX: &str = "ertangle-title-";
+
+/// Control message asking for a title of `description`, without adding it to the conversation.
+fn title_request(description: &str) -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": format!("{TITLE_REQUEST_PREFIX}{}", std::process::id()),
+        "request": {
+            "subtype": "generate_session_title",
+            "description": description,
+            "persist": false
+        }
+    })
+}
+
 /// Control message whose reply lists the slash commands. `system/init` lists them too, but only
 /// arrives after the first prompt.
 fn initialize_request() -> Value {
@@ -743,6 +789,10 @@ impl ClaudeControl {
 }
 
 impl AgentControl for ClaudeControl {
+    fn request_title(&self, description: &str) -> Result<()> {
+        self.conn.send_raw(&title_request(description))
+    }
+
     fn send_input(&self, text: &str) -> Result<()> {
         self.send_input_with(text, &[])
     }
@@ -1068,6 +1118,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
 
     #[test]
     fn command_output_comes_from_synthetic_and_tagged_messages() {
@@ -1512,6 +1563,88 @@ mod tests {
         assert!(!q.on_result(true, true));
         q.on_taken("a");
         assert!(q.on_send_now(), "b can still be hurried later");
+    }
+
+    #[test]
+    fn a_message_left_unread_by_a_turn_starts_the_next_one() {
+        let mut q = TurnQueueState::default();
+        q.on_send("a");
+        assert_eq!(q.on_taken("a"), ["a"]);
+        assert!(!q.next_opens_turn);
+        q.on_send("b");
+        assert!(q.on_send_now());
+        assert!(!q.on_result(true, false));
+        assert!(q.next_opens_turn);
+        q.next_opens_turn = false;
+        assert_eq!(q.on_taken("b"), ["b"]);
+        assert!(q.on_result(false, false));
+        assert!(!q.next_opens_turn);
+    }
+
+    /// A `Conn` writing to `cat`, which only has to swallow what is sent.
+    fn conn() -> (Conn, mpsc::Receiver<AgentEvent>, std::process::Child) {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let conn = Conn {
+            stdin: Mutex::new(stdin),
+            stream: Mutex::new(StreamBuf::default()),
+            saw_delta: AtomicBool::new(false),
+            interrupted: AtomicBool::new(false),
+            turn_queue: Mutex::new(TurnQueueState::default()),
+            command_turn: AtomicBool::new(false),
+            in_turn: AtomicBool::new(false),
+            input_total: AtomicU64::new(0),
+            output_total: AtomicU64::new(0),
+            cache_write_total: AtomicU64::new(0),
+            cache_read_total: AtomicU64::new(0),
+            tx,
+        };
+        (conn, rx, child)
+    }
+
+    fn taken(rx: &mpsc::Receiver<AgentEvent>) -> Vec<(String, bool)> {
+        rx.try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::PromptTaken { text, new_turn } => Some((text, new_turn)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_first_of_joined_prompts_opens_the_next_turn() {
+        let (conn, rx, mut child) = conn();
+        {
+            let mut q = conn.turn_queue.lock().unwrap();
+            q.on_send("a");
+            q.on_send("b");
+            q.on_send("c");
+        }
+        let replay = |text: &str| {
+            let line = json!({"type":"user","isReplay":true,
+                "message":{"role":"user","content":text}});
+            conn.on_line(&line.to_string());
+        };
+        replay("a");
+        assert_eq!(taken(&rx), [("a".to_string(), false)]);
+        assert!(conn.turn_queue.lock().unwrap().on_send_now());
+        conn.interrupted.store(true, Ordering::SeqCst);
+        conn.on_line(
+            &json!({"type":"result","subtype":"error_during_execution","is_error":true})
+                .to_string(),
+        );
+        replay("b\nc");
+        assert_eq!(
+            taken(&rx),
+            [("b".to_string(), true), ("c".to_string(), false)]
+        );
+        drop(conn);
+        child.wait().unwrap();
     }
 
     #[test]

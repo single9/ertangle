@@ -44,10 +44,11 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
         [] => (
             "SPC",
             vec![
-                it('s', "session ▸", Act::Menu),
-                it('g', "git / worktree ▸", Act::Menu),
-                it('v', "view ▸", Act::Menu),
-                it('m', "message ▸", Act::Menu),
+                it('s', ertangle_core::tr_noop!("session 管理 ▸"), Act::Menu),
+                it('g', ertangle_core::tr_noop!("git 與 worktree ▸"), Act::Menu),
+                it('v', ertangle_core::tr_noop!("檢視 ▸"), Act::Menu),
+                it('m', ertangle_core::tr_noop!("訊息 ▸"), Act::Menu),
+                it('d', ertangle_core::tr_noop!("系統 ▸"), Act::Menu),
                 it(
                     '#',
                     ertangle_core::tr_noop!("按 0-9 切換到專案列上該編號的專案"),
@@ -84,21 +85,6 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
                     Act::Cmd("stop"),
                 ),
                 it(
-                    'Q',
-                    ertangle_core::tr_noop!("關閉共用 daemon 並離開"),
-                    Act::Cmd("shutdown"),
-                ),
-                it(
-                    'R',
-                    ertangle_core::tr_noop!("重啟共用 daemon (自動重連)"),
-                    Act::Cmd("restart"),
-                ),
-                it(
-                    'U',
-                    ertangle_core::tr_noop!("更新本機的 ertangle 到最新版本"),
-                    Act::Cmd("update"),
-                ),
-                it(
                     'P',
                     ertangle_core::tr_noop!("切換專案 (已知專案清單)"),
                     Act::Cmd("project open"),
@@ -111,7 +97,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
             ],
         ),
         ['s'] => (
-            "SPC s · session",
+            ertangle_core::tr_noop!("SPC s · session 管理"),
             vec![
                 it(
                     'n',
@@ -178,7 +164,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
             ],
         ),
         ['g'] => (
-            "SPC g · git / worktree",
+            ertangle_core::tr_noop!("SPC g · git 與 worktree"),
             vec![
                 it('d', "diff", Act::Cmd("diff")),
                 it('w', "worktrees", Act::Cmd("worktrees")),
@@ -210,7 +196,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
             ],
         ),
         ['v'] => (
-            "SPC v · view",
+            ertangle_core::tr_noop!("SPC v · 檢視"),
             vec![
                 it('o', "overview", Act::Cmd("overview")),
                 it('k', ertangle_core::tr_noop!("任務視圖"), Act::Cmd("tasks")),
@@ -248,7 +234,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
             ],
         ),
         ['m'] => (
-            "SPC m · message",
+            ertangle_core::tr_noop!("SPC m · 訊息"),
             vec![
                 it(
                     'm',
@@ -279,6 +265,26 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
                     'e',
                     ertangle_core::tr_noop!("Shell 命令 (在 session 工作目錄執行)"),
                     Act::Prefill(Mode::Prompt, "!"),
+                ),
+            ],
+        ),
+        ['d'] => (
+            ertangle_core::tr_noop!("SPC d · 系統"),
+            vec![
+                it(
+                    'Q',
+                    ertangle_core::tr_noop!("關閉共用 daemon 並離開"),
+                    Act::Cmd("shutdown"),
+                ),
+                it(
+                    'R',
+                    ertangle_core::tr_noop!("重啟共用 daemon (自動重連)"),
+                    Act::Cmd("restart"),
+                ),
+                it(
+                    'U',
+                    ertangle_core::tr_noop!("更新本機的 ertangle 到最新版本"),
+                    Act::Cmd("update"),
                 ),
             ],
         ),
@@ -318,7 +324,7 @@ pub(crate) fn handle_menu_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 return Ok(());
             };
             let Some(item) = items.iter().find(|i| i.key == c).copied() else {
-                app.status = tr!("選單沒有 `{c}`(Backspace 返回、Esc 關閉)", c = c);
+                app.status = tr!("選單沒有 `{c}`", c = c);
                 return Ok(());
             };
             match item.act {
@@ -727,23 +733,76 @@ impl Picker {
         }
     }
 
-    /// Keybinding hint shown at the bottom-right of the picker (currently used only by the folder browser).
-    pub(crate) fn hint(&self) -> Option<String> {
+    /// Keys of the picker for the status line, most important first.
+    pub(crate) fn hints(&self) -> Vec<String> {
+        let esc = || tr!("Esc 取消");
         match &self.stage {
-            PickStage::Directory { .. } => Some(tr!("Enter 開啟 · Tab 進入 · Esc 取消")),
-            PickStage::Project => Some(tr!(
-                "Enter 開啟 · Ctrl-D/Del 移除 · Ctrl-B 瀏覽資料夾 · Esc 取消"
-            )),
-            PickStage::ConfirmStartupProject { .. } => Some(tr!("Enter 選擇 · Esc 全部專案")),
-            PickStage::SwitchModel { .. } => Some(tr!("Enter 切換 · Esc 取消")),
-            PickStage::MovePrompt(_) => Some(tr!("Enter 移過去 · Esc 取消")),
+            PickStage::Directory { .. } => {
+                let back = if self.filter.is_empty() {
+                    esc()
+                } else {
+                    tr!("Esc 清除過濾")
+                };
+                vec![tr!("Enter 開啟"), back, tr!("Tab 進入")]
+            }
+            PickStage::Project => vec![
+                tr!("Enter 開啟"),
+                esc(),
+                tr!("Ctrl-B 瀏覽資料夾"),
+                tr!("Ctrl-D/Del 移除"),
+            ],
+            PickStage::ConfirmStartupProject { .. } => {
+                vec![tr!("Enter 選擇"), tr!("Esc 全部專案")]
+            }
+            PickStage::SwitchModel { .. } => vec![tr!("Enter 切換"), esc()],
+            PickStage::MovePrompt(_) => vec![tr!("Enter 移過去"), esc()],
             PickStage::SkillTarget { action, .. } => {
-                Some(tr!("Enter {action} · Esc 取消", action = action))
+                vec![tr!("Enter {action}", action = action), esc()]
             }
             PickStage::ConfirmResumePrompt { .. }
             | PickStage::LimitReached { .. }
-            | PickStage::NoSessionPrompt { .. } => Some(tr!("Enter 選擇 · Esc 取消")),
-            _ => None,
+            | PickStage::NoSessionPrompt { .. } => vec![tr!("Enter 選擇"), esc()],
+            PickStage::Resume => vec![tr!("Enter 確認"), esc(), tr!("Tab 切換專案範圍")],
+            PickStage::Question {
+                multi_select,
+                questions,
+                index,
+                custom_mode,
+                ..
+            } => {
+                let free_text = questions.get(*index).is_some_and(|q| q.options.is_empty());
+                let mut hints = if *custom_mode {
+                    // Without options there is nothing to return to: Esc leaves the question.
+                    let back = if free_text {
+                        tr!("Esc 稍後回答")
+                    } else {
+                        tr!("Esc 返回選項")
+                    };
+                    vec![tr!("Enter 送出"), back]
+                } else if *multi_select {
+                    vec![
+                        tr!("Enter 送出"),
+                        tr!("1-9/Space 勾選"),
+                        tr!("Esc 稍後回答"),
+                        tr!("↑↓ 移動"),
+                    ]
+                } else {
+                    vec![
+                        tr!("Enter 選擇"),
+                        tr!("1-9 直接選擇"),
+                        tr!("Esc 稍後回答"),
+                        tr!("↑↓ 移動"),
+                    ]
+                };
+                if questions.len() > 1 && !*custom_mode {
+                    hints.push(tr!("Ctrl+S 跳過此題"));
+                } else if questions.len() > 1 && free_text {
+                    hints.push(tr!("留空 Enter 跳過此題"));
+                }
+                hints
+            }
+            PickStage::Model(_) => vec![tr!("Enter 確認"), esc(), tr!("打字過濾")],
+            _ => vec![tr!("Enter 確認"), esc()],
         }
     }
 
@@ -1977,7 +2036,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
             .values()
             .chain(h.state.archived_sessions.values())
         {
-            parent_map.insert(s.id.clone(), s.label.clone());
+            parent_map.insert(s.id.clone(), s.display_name().to_string());
         }
     }
     for s in app
@@ -1986,7 +2045,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
         .values()
         .chain(app.state.archived_sessions.values())
     {
-        parent_map.insert(s.id.clone(), s.label.clone());
+        parent_map.insert(s.id.clone(), s.display_name().to_string());
     }
 
     // Single-host labels keep path-based disambiguation of identical directory names.
@@ -2052,7 +2111,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
             let label = format!(
                 "{proj_prefix}{} {}{tag_part}  {}  {}  {}{parent_suffix}{summary_suffix}",
                 s.glyph(),
-                s.label,
+                s.name_with_label(),
                 kind_model,
                 age,
                 resumable_glyph
@@ -2093,7 +2152,7 @@ pub(crate) fn start_resume_picker(app: &mut App) {
     app.picker = Some(Picker {
         stage: PickStage::Resume,
         resume_scope,
-        title: tr!("接續 session (Tab 切換專案範圍 · Enter 確認 · Esc 取消)"),
+        title: tr!("接續 session"),
         items,
         base_items: Vec::new(),
         search_root: PathBuf::new(),
@@ -2186,7 +2245,10 @@ pub(crate) fn start_limit_picker(app: &mut App) -> bool {
         .selected_id()
         .and_then(|id| app.state.sessions.get(&id))
         .filter(|s| s.is_stopped_at_limit())
-        .and_then(|s| s.limit_hit.map(|hit| (s.id.clone(), s.label.clone(), hit)))
+        .and_then(|s| {
+            s.limit_hit
+                .map(|hit| (s.id.clone(), s.display_name().to_string(), hit))
+        })
     else {
         return false;
     };
@@ -2280,7 +2342,8 @@ fn apply_limit_choice(
 /// Open the input box in `mode` with `text` typed.
 pub(crate) fn prefill(app: &mut App, mode: Mode, text: &str) {
     match (mode, text) {
-        (Mode::Prompt, "!") => crate::drafts::open_shell(app),
+        (Mode::Prompt, "!") => crate::drafts::open_line(app, '!'),
+        (Mode::Command, _) => app.open_command_line(text.to_string()),
         (Mode::Prompt | Mode::Message, _) => {
             crate::drafts::open_at_end(app, mode);
             app.input.push_str(text);
@@ -2288,7 +2351,6 @@ pub(crate) fn prefill(app: &mut App, mode: Mode, text: &str) {
         }
         _ => {
             app.mode = mode;
-            app.command_slash = false;
             app.input = text.to_string();
             app.input_cursor = text.chars().count();
         }
@@ -2872,21 +2934,8 @@ pub(crate) fn finish_picker(
         app.spawn_variants.clear();
         return Ok(());
     }
-    app.status = tr!(
-        "spawn → {target}：輸入 prompt 後 Enter (可留空)，Ctrl-R 切換角色，Shift-Tab 切換權限，Ctrl-F 切換 effort",
-        target = format!(
-            "{}{}{}",
-            kind.id(),
-            model
-                .as_deref()
-                .map(|m| format!(":{m}"))
-                .unwrap_or_default(),
-            effort
-                .as_deref()
-                .map(|e| format!(" effort={e}"))
-                .unwrap_or_default(),
-        )
-    );
+    // The box names the target and the status line lists the keys.
+    app.status.clear();
     app.spawn_target = Some((kind, model));
     app.spawn_effort = effort;
     app.mode = Mode::Spawn;
@@ -3109,10 +3158,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         app.status = tr!("沒有符合的 agent");
                         return Ok(());
                     };
-                    p.title = tr!(
-                        "{agent} 的 model (輸入可過濾；無符合時 Enter 使用輸入值)",
-                        agent = kind.id()
-                    );
+                    p.title = tr!("{agent} 的 model", agent = kind.id());
                     p.items = model_choices(&kind);
                     p.filter.clear();
                     p.filter_cursor = 0;
@@ -3179,7 +3225,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                             };
                             items.push((label, r.id().to_string()));
                         }
-                        p.title = tr!("交接後的角色 (Enter 確認 · Esc 取消)");
+                        p.title = tr!("交接後的角色");
                         p.items = items;
                         p.filter.clear();
                         p.filter_cursor = 0;
@@ -3287,10 +3333,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         return Ok(());
                     };
                     app.picker = None;
-                    app.mode = Mode::Command;
-                    app.command_slash = false;
-                    app.input = format!("playbook {name} ");
-                    app.input_cursor = app.input.chars().count();
+                    app.open_command_line(format!("playbook {name} "));
                     app.status = tr!("輸入目標需求後按 Enter 啟動 playbook {name}", name = name);
                 }
                 PickStage::Resume => {
@@ -3312,7 +3355,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         })
                         .cloned();
                     if let Some(s) = found {
-                        let label = s.label.clone();
+                        let label = s.display_name().to_string();
                         if !s.status.is_live() && s.native_id.is_some() {
                             if let Some((text, attachments)) = app.pending_prompt_draft.take() {
                                 send_resume_with_prompt(app, writer, id, text, attachments)?;

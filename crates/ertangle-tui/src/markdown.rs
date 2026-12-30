@@ -4,7 +4,8 @@
 //! headings, bold/italic/strikethrough, inline code, links, unordered/ordered/task lists,
 //! blockquotes, horizontal rules, fenced code blocks (with language tag and background), and GFM tables.
 //!
-//! Also recognizes semantic prefixes added by ertangle in transcripts: `❯ ` (user prompt),
+//! Also recognizes semantic prefixes added by ertangle in transcripts: `❯ ` (user prompt, drawn
+//! behind a bar instead of the mark, like `» ` and `⌘ `),
 //! `⋯ ` (thought, also compatible with legacy `💭 `), `▸ ` (tool call), and `💬 ` (review comment),
 //! each rendered in a distinct color.
 //!
@@ -19,6 +20,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::highlighting::{CodeRef, Lang, Source, MAX_BLOCK_LINES};
 use crate::theme::Theme;
+use crate::ui::COLUMN_GAP;
 
 /// Clickable link in transcript (line index, display-column range, and target URL).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +44,123 @@ pub struct WrapRowMeta {
     pub content_col_end: Option<usize>,
     /// Cells of a Markdown table row. Empty for every other row.
     pub cells: Vec<TableCell>,
+    /// Drawn behind the bar of a prompt in this colour. The wrapper adds the bar to every row.
+    pub(crate) bar: Option<Color>,
+    /// Set on the first row of a prompt whose time is shown.
+    pub(crate) time_slot: Option<crate::prompt_time::TimeSlot>,
+    /// Row added for spacing. It is not part of the transcript and is never copied.
+    pub(crate) spacer: bool,
+    /// The transcript line this row was drawn from, shared by all of its rows.
+    pub(crate) source: Option<Arc<SourceLine>>,
+}
+
+/// A transcript line as received, for copying it as Markdown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SourceLine {
+    /// Without the marks that ertangle adds to stored lines.
+    pub(crate) text: String,
+    pub(crate) kind: SourceKind,
+    /// Opening fence above this line that has no row of its own.
+    pub(crate) opens: Option<String>,
+    /// Closing fence below this line, which never has a row of its own.
+    pub(crate) closes: Option<String>,
+    /// Fences of empty unnamed blocks below this line, which have no rows at all.
+    pub(crate) empty_after: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SourceKind {
+    #[default]
+    Text,
+    /// A fence that names its language, which is drawn as the header of the block.
+    Fence,
+    /// A line inside a fenced block.
+    Code,
+}
+
+impl SourceLine {
+    /// `raw` keeps its tabs. A line with other control characters is copied as it is shown.
+    pub(crate) fn new(raw: &str, kind: SourceKind) -> Self {
+        Self {
+            text: safe_text(raw),
+            kind,
+            ..Self::default()
+        }
+    }
+}
+
+/// `raw` as it may be copied: with its tabs, unless it has other control characters.
+fn safe_text(raw: &str) -> String {
+    if raw.chars().any(|c| c.is_control() && c != '\t') {
+        crate::sanitize_display_text(raw).into_owned()
+    } else {
+        raw.to_string()
+    }
+}
+
+/// What a source line adds to the drawn rows.
+enum Step {
+    /// Its rows are drawn from this line.
+    Rows(SourceLine),
+    /// A fence that opens a block and draws nothing.
+    Opens(String),
+    /// A fence that closes a block and draws nothing.
+    Closes(String),
+    /// Its rows name their source themselves.
+    Done,
+}
+
+/// Name the source line of every row. `steps` are the lines in order, each with the index of its
+/// first row.
+fn attach_sources(rows: &mut [LineWithLinksAndMeta], steps: Vec<(usize, Step)>) {
+    let mut lines: Vec<(usize, Option<SourceLine>)> = Vec::with_capacity(steps.len());
+    let mut opens: Option<String> = None;
+    // Empty unnamed blocks, each with the index of the row that follows it.
+    let mut empty: Vec<(usize, [String; 2])> = Vec::new();
+    for (start, step) in steps {
+        match step {
+            Step::Rows(mut line) => {
+                line.opens = opens.take();
+                lines.push((start, Some(line)));
+            }
+            Step::Opens(fence) => opens = Some(fence),
+            Step::Closes(fence) => match (opens.take(), lines.last_mut()) {
+                (Some(open), _) => empty.push((start, [open, fence])),
+                (None, Some((_, Some(line)))) => line.closes = Some(fence),
+                (None, _) => {}
+            },
+            Step::Done => lines.push((start, None)),
+        }
+    }
+    let mut lines = lines.into_iter().peekable();
+    while let Some((start, line)) = lines.next() {
+        let end = lines.peek().map_or(rows.len(), |(next, _)| *next);
+        let Some(line) = line.map(Arc::new) else {
+            continue;
+        };
+        for (_, _, meta) in rows.get_mut(start..end).into_iter().flatten() {
+            meta.source = Some(Arc::clone(&line));
+        }
+    }
+    for (next, fences) in empty {
+        add_empty_block(rows, next, fences);
+    }
+}
+
+/// Keep the fences of an empty block with the line of the row above `next`, whatever drew it.
+fn add_empty_block(rows: &mut [LineWithLinksAndMeta], next: usize, fences: [String; 2]) {
+    let above = next.checked_sub(1).and_then(|row| rows.get(row));
+    let Some(old) = above.and_then(|(_, _, meta)| meta.source.clone()) else {
+        return;
+    };
+    let mut line = SourceLine::clone(&old);
+    line.empty_after.extend(fences);
+    let line = Arc::new(line);
+    for (_, _, meta) in rows {
+        if meta.source.as_ref().is_some_and(|s| Arc::ptr_eq(s, &old)) {
+            meta.source = Some(Arc::clone(&line));
+        }
+    }
 }
 
 /// The part of one table cell that is shown on a visual row, with the whole cell text so a link
@@ -77,7 +196,11 @@ pub struct Renderer {
     code: Option<(Arc<Source>, usize)>,
     /// Display column the source starts at (command output is indented).
     start_col: usize,
+    /// Rendering what a command printed.
+    in_output: bool,
     theme: Theme,
+    /// The time of each source line that is the first line of a prompt with one.
+    pub(crate) slots: Vec<Option<crate::prompt_time::TimeSlot>>,
 }
 
 impl Renderer {
@@ -87,7 +210,9 @@ impl Renderer {
             fence: None,
             code: None,
             start_col: 0,
+            in_output: false,
             theme: Theme::default(),
+            slots: Vec::new(),
         }
     }
 
@@ -97,7 +222,9 @@ impl Renderer {
             fence: None,
             code: None,
             start_col: 0,
+            in_output: false,
             theme: theme.clone(),
+            slots: Vec::new(),
         }
     }
 
@@ -163,20 +290,21 @@ impl Renderer {
         let theme = &self.theme;
         let mut prompt_color: Option<Color> = None;
         let mut out = Vec::with_capacity(sanitized.len());
+        let mut steps: Vec<(usize, Step)> = Vec::with_capacity(sanitized.len());
         let mut i = 0usize;
         while i < sanitized.len() {
             let Some(line) = sanitized.get(i).map(|s| s.as_ref()) else {
                 break;
             };
+            let original = raw.get(i).copied().unwrap_or(line);
+            let from = |text: &str, kind| Step::Rows(SourceLine::new(text, kind));
 
             if let Some(color) = prompt_color {
                 if let Some(rest) = line.strip_prefix("  ") {
-                    if rest.trim().is_empty() {
-                        out.push((Line::raw(String::new()), Vec::new(), WrapRowMeta::default()));
-                    } else {
-                        let (l, links) = prefixed_with_links("  ", rest, color, false, theme);
-                        out.push((l, links, WrapRowMeta::default()));
-                    }
+                    let text = original.strip_prefix("  ").unwrap_or(rest);
+                    steps.push((out.len(), from(text, SourceKind::Text)));
+                    let (spans, links) = inline_with_links(rest.trim_end(), prompt_body(), theme);
+                    out.push((Line::from(spans), links, prompt_row(color)));
                     i += 1;
                     continue;
                 }
@@ -195,21 +323,19 @@ impl Renderer {
                     })
                     .unzip();
                 i += shown.len();
+                steps.push((out.len(), Step::Done));
                 out.extend(command_output_lines(&shown, &originals, width, theme));
                 continue;
             }
 
-            if self.fence.is_none() {
-                if let Some((from, _)) = ertangle_core::parse_prompt_line(line) {
-                    prompt_color = Some(if line.starts_with(ertangle_core::COMMAND_PROMPT_MARK) {
-                        theme.accent
-                    } else if from.is_none() {
-                        theme.user_prompt_color()
-                    } else {
-                        theme.peer_prompt_color()
-                    });
-                    let (l, links) = render_line_with_links(line, width, theme);
-                    out.push((l, links, WrapRowMeta::default()));
+            // What a command printed is not a prompt, whatever it starts with.
+            if self.fence.is_none() && !self.in_output {
+                if let Some(((l, links), color)) = prompt_line(line, theme) {
+                    prompt_color = Some(color);
+                    steps.push((out.len(), from(&prompt_text(original), SourceKind::Text)));
+                    let mut row = prompt_row(color);
+                    row.time_slot = self.slots.get(i).copied().flatten();
+                    out.push((l, links, row));
                     i += 1;
                     continue;
                 }
@@ -219,7 +345,9 @@ impl Renderer {
                 // The bar and the tint already mark the block: the closing fence draws nothing.
                 if is_closing_fence(line, open) {
                     self.fence = None;
+                    steps.push((out.len(), Step::Closes(safe_text(original))));
                 } else {
+                    steps.push((out.len(), from(original, SourceKind::Code)));
                     let at = self.code.as_mut().map(|(source, next)| {
                         let at = (Arc::clone(source), *next);
                         *next += 1;
@@ -252,8 +380,8 @@ impl Renderer {
                                 soft_wrap: idx > 0,
                                 content_col_start: 4,
                                 content_col_end: Some(4 + content_w),
-                                cells: Vec::new(),
                                 code,
+                                ..WrapRowMeta::default()
                             },
                         ));
                     }
@@ -269,19 +397,20 @@ impl Renderer {
                     (fence_source(body, open, &lang, self.start_col), 0)
                 });
                 // Only a named language gets a header row; the fence itself is never drawn.
-                if !lang.is_empty() {
+                if lang.is_empty() {
+                    steps.push((out.len(), Step::Opens(safe_text(original))));
+                } else {
+                    steps.push((out.len(), from(original, SourceKind::Fence)));
                     out.push((
                         Line::from(vec![
-                            Span::styled("  ▌ ", Style::default().fg(theme.accent)),
-                            Span::styled(
-                                lang,
-                                Style::default()
-                                    .fg(theme.accent)
-                                    .add_modifier(Modifier::BOLD),
-                            ),
+                            Span::styled("  ▌ ", Style::default().fg(theme.rule)),
+                            Span::styled(lang, crate::ui::meta(theme)),
                         ]),
                         Vec::new(),
-                        WrapRowMeta::default(),
+                        WrapRowMeta {
+                            content_col_start: 4,
+                            ..WrapRowMeta::default()
+                        },
                     ));
                 }
                 i += 1;
@@ -300,15 +429,26 @@ impl Renderer {
                     block.push(row_str);
                     j += 1;
                 }
-                out.extend(render_table(&block, sep_line, width, theme));
+                steps.push((out.len(), Step::Done));
+                let source = raw.get(i..j).unwrap_or(&[]);
+                out.extend(render_table(&block, sep_line, source, width, theme));
                 i = j;
                 continue;
             }
 
+            let text = crate::app::strip_thought_prefix(original).unwrap_or(original);
+            steps.push((out.len(), from(text, SourceKind::Text)));
             let (l, links) = render_line_with_links(line, width, theme);
-            out.push((l, links, WrapRowMeta::default()));
+            // The mark of a thought is drawn like a gutter, not part of its text.
+            let meta = WrapRowMeta {
+                content_col_start: crate::app::strip_thought_prefix(line)
+                    .map_or(0, |_| UnicodeWidthStr::width(THOUGHT_MARK)),
+                ..WrapRowMeta::default()
+            };
+            out.push((l, links, meta));
             i += 1;
         }
+        attach_sources(&mut out, steps);
         out
     }
 
@@ -355,6 +495,7 @@ fn command_output_lines(
     let indent = gutter.chars().count();
     let mut renderer = Renderer::with_theme(theme);
     renderer.start_col = UnicodeWidthStr::width(gutter);
+    renderer.in_output = true;
     renderer
         .render_shown(
             &block
@@ -388,6 +529,48 @@ fn command_output_lines(
         .collect()
 }
 
+/// The first line of a prompt without its mark, and the colour of its bar. Another agent's prompt
+/// starts with its name.
+fn prompt_line(line: &str, theme: &Theme) -> Option<(LineWithLinks, Color)> {
+    let plain = |rest: &str, color: Color| {
+        let (spans, links) = inline_with_links(rest, prompt_body(), theme);
+        ((Line::from(spans), links), color)
+    };
+    let (from, rest) = ertangle_core::parse_prompt_line(line)?;
+    if let Some(command) = line.strip_prefix(ertangle_core::COMMAND_PROMPT_MARK) {
+        return Some(plain(command, theme.accent));
+    }
+    Some(match from {
+        None => plain(rest, theme.user_prompt_color()),
+        Some(name) => {
+            let color = theme.peer_prompt_color();
+            let head = format!("[{name}] ");
+            let shown = prefixed_with_links(&head, rest, color, prompt_body(), theme);
+            (shown, color)
+        }
+    })
+}
+
+/// The first line of a prompt as it is copied: without its mark, but with the name of the sender.
+fn prompt_text(line: &str) -> String {
+    match ertangle_core::parse_prompt_line(line) {
+        Some((Some(name), rest)) => format!("[{name}] {rest}"),
+        Some((None, rest)) => rest.to_string(),
+        None => line.to_string(),
+    }
+}
+
+/// Metadata of a prompt row, before the wrapper adds the bar.
+fn prompt_row(color: Color) -> WrapRowMeta {
+    WrapRowMeta {
+        bar: Some(color),
+        ..WrapRowMeta::default()
+    }
+}
+
+/// Drawn before a thought.
+const THOUGHT_MARK: &str = "· ";
+
 fn render_line_with_links(
     line: &str,
     width: usize,
@@ -396,48 +579,26 @@ fn render_line_with_links(
     if line.trim().is_empty() {
         return (Line::raw(String::new()), Vec::new());
     }
-    if let Some(rest) = line.strip_prefix(ertangle_core::COMMAND_PROMPT_MARK) {
-        return prefixed_with_links(
-            ertangle_core::COMMAND_PROMPT_MARK,
-            rest,
-            theme.accent,
-            false,
-            theme,
-        );
-    }
-    if let Some((from, rest)) = ertangle_core::parse_prompt_line(line) {
-        return match from {
-            None => prefixed_with_links(
-                ertangle_core::USER_PROMPT_MARK,
-                rest,
-                theme.user_prompt_color(),
-                false,
-                theme,
-            ),
-            Some(name) => prefixed_with_links(
-                &format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK),
-                rest,
-                theme.peer_prompt_color(),
-                false,
-                theme,
-            ),
-        };
-    }
     if let Some(rest) = crate::app::strip_thought_prefix(line) {
-        return prefixed_with_links("· ", rest, theme.muted, true, theme);
+        let thought = crate::ui::meta(theme).add_modifier(Modifier::ITALIC);
+        return prefixed_with_links(THOUGHT_MARK, rest, theme.muted, thought, theme);
     }
     if let Some(rest) = line.strip_prefix("▸ ") {
         return tool_line_with_links(rest, theme);
     }
     if let Some(rest) = line.strip_prefix("💬 ") {
-        return prefixed_with_links("💬 ", rest, theme.accent_secondary, false, theme);
+        let color = theme.accent_secondary;
+        return prefixed_with_links("💬 ", rest, color, Style::default().fg(color), theme);
     }
     if let Some((level, rest)) = heading(line) {
         return heading_line_with_links(level, rest, theme);
     }
     if is_hr(line) {
         return (
-            Line::styled("─".repeat(width.max(1)), Style::default().fg(theme.rule)),
+            Line::from(Span::styled(
+                "─".repeat(width.max(1)),
+                Style::default().fg(theme.rule),
+            )),
             Vec::new(),
         );
     }
@@ -472,17 +633,19 @@ fn render_line_with_links(
     (Line::from(spans), links)
 }
 
+/// Text of a prompt: bold, so that the turns of a conversation are found by weight. Its mark
+/// alone carries the colour that tells who wrote it.
+fn prompt_body() -> Style {
+    Style::default().add_modifier(Modifier::BOLD)
+}
+
 fn prefixed_with_links(
     prefix: &str,
     rest: &str,
     color: Color,
-    italic: bool,
+    base: Style,
     theme: &Theme,
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
-    let mut base = Style::default().fg(color);
-    if italic {
-        base = base.add_modifier(Modifier::ITALIC);
-    }
     let p_span = Span::styled(
         prefix.to_string(),
         Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -499,20 +662,17 @@ fn prefixed_with_links(
 }
 
 fn tool_line_with_links(rest: &str, theme: &Theme) -> LineWithLinks {
-    let bold = Style::default()
-        .fg(theme.accent_secondary)
-        .add_modifier(Modifier::BOLD);
-    let mut spans = vec![Span::styled("▸ ", bold)];
+    let quiet = crate::ui::meta(theme);
+    let mut spans = vec![Span::styled("▸ ", quiet)];
     let mut it = rest.splitn(2, ' ');
     let name = it.next().unwrap_or("");
     let tail = it.next().unwrap_or("");
-    spans.push(Span::styled(name.to_string(), bold));
+    spans.push(Span::styled(name.to_string(), quiet));
     let mut links = Vec::new();
     if !tail.is_empty() {
         spans.push(Span::raw(" "));
         let prefix_w = spans_width(&spans);
-        let (tail_spans, tail_links) =
-            inline_with_links(tail, Style::default().fg(theme.accent_secondary), theme);
+        let (tail_spans, tail_links) = inline_with_links(tail, quiet, theme);
         spans.extend(tail_spans);
         links.extend(
             tail_links
@@ -541,27 +701,14 @@ fn heading_line_with_links(
     rest: &str,
     theme: &Theme,
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
-    let style = match level {
-        1 => Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-        2 => Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD),
-        _ => Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD | Modifier::DIM),
+    // One size only: level 1 is underlined, the rest are told apart by their position.
+    let style = if level == 1 {
+        crate::ui::title(theme).add_modifier(Modifier::UNDERLINED)
+    } else {
+        crate::ui::title(theme)
     };
-    let p_span = Span::styled("▎ ", Style::default().fg(theme.accent));
-    let p_w = p_span.content.width();
-    let (inline_spans, inline_links) = inline_with_links(rest, style, theme);
-    let mut spans = vec![p_span];
-    spans.extend(inline_spans);
-    let shifted = inline_links
-        .into_iter()
-        .map(|(s, e, u)| (s + p_w, e + p_w, u))
-        .collect();
-    (Line::from(spans), shifted)
+    let (spans, links) = inline_with_links(rest, style, theme);
+    (Line::from(spans), links)
 }
 
 fn is_hr(line: &str) -> bool {
@@ -593,7 +740,7 @@ fn list_line_with_links(line: &str, theme: &Theme) -> Option<LineWithLinks> {
         if let Some(rest) = t.strip_prefix(m) {
             let (mark, body) = task_marker(rest);
             let s1 = Span::raw(indent);
-            let s2 = Span::styled(format!("{mark} "), Style::default().fg(theme.accent));
+            let s2 = Span::styled(format!("{mark} "), crate::ui::meta(theme));
             let prefix_w = s1.content.width() + s2.content.width();
             let (inline_spans, inline_links) = inline_with_links(body, Style::default(), theme);
             let mut spans = vec![s1, s2];
@@ -614,7 +761,7 @@ fn list_line_with_links(line: &str, theme: &Theme) -> Option<LineWithLinks> {
             .or_else(|| after.strip_prefix(") "))
         {
             let s1 = Span::raw(indent);
-            let s2 = Span::styled(format!("{digits}. "), Style::default().fg(theme.accent));
+            let s2 = Span::styled(format!("{digits}. "), crate::ui::meta(theme));
             let prefix_w = s1.content.width() + s2.content.width();
             let (inline_spans, inline_links) = inline_with_links(body, Style::default(), theme);
             let mut spans = vec![s1, s2];
@@ -692,7 +839,7 @@ fn code_line_with_width(line: &str, width: usize, theme: &Theme) -> Vec<CodeRow>
             let bytes = if line.is_empty() { 0 } else { s.len() };
             CodeRow {
                 line: Line::from(vec![
-                    Span::styled("  ▌ ", Style::default().fg(theme.accent)),
+                    Span::styled("  ▌ ", Style::default().fg(theme.rule)),
                     Span::styled(
                         format!("{s}{}", " ".repeat(pad)),
                         Style::default().fg(theme.body).bg(theme.surface),
@@ -853,12 +1000,23 @@ fn truncate_spans(spans: Vec<Span<'static>>, max: usize, theme: &Theme) -> Vec<S
     out
 }
 
+/// The rows of a table. `raw` are the lines of its source, the separator included, which the rows
+/// name as theirs.
 fn render_table<S: AsRef<str>>(
     rows: &[S],
     sep: &str,
+    raw: &[&str],
     width: usize,
     theme: &Theme,
 ) -> Vec<LineWithLinksAndMeta> {
+    let sources: Vec<Arc<SourceLine>> = raw
+        .iter()
+        .map(|line| Arc::new(SourceLine::new(line, SourceKind::Text)))
+        .collect();
+    let from = |line: usize, (drawn, links, meta): LineWithLinksAndMeta| {
+        let source = sources.get(line).cloned();
+        (drawn, links, WrapRowMeta { source, ..meta })
+    };
     let header = rows
         .first()
         .map_or_else(Vec::new, |r| split_row(r.as_ref()));
@@ -870,9 +1028,7 @@ fn render_table<S: AsRef<str>>(
         .iter()
         .map(|r| split_row(r.as_ref()))
         .collect();
-    let header_style = Style::default()
-        .fg(theme.accent)
-        .add_modifier(Modifier::BOLD);
+    let header_style = crate::ui::title(theme);
 
     let mut widths = vec![1usize; n];
     for (c, cell) in header.iter().enumerate().take(n) {
@@ -889,7 +1045,7 @@ fn render_table<S: AsRef<str>>(
     }
 
     // Converge to available width: each column is at least 1, subtracting excess from the widest column.
-    let overhead = 3 * n + 1;
+    let overhead = COLUMN_GAP * n.saturating_sub(1);
     let avail = width.saturating_sub(overhead).max(n);
     let mut total: usize = widths.iter().sum();
     while total > avail {
@@ -930,20 +1086,26 @@ fn render_table<S: AsRef<str>>(
         };
         (line, links, meta)
     };
-    let separator = || {
+    // Only the rule below the header is part of the source.
+    let separator = |spacer: bool| {
         (
             clip(table_sep(&widths, theme), width, theme),
             Vec::new(),
-            WrapRowMeta::default(),
+            WrapRowMeta {
+                spacer,
+                ..WrapRowMeta::default()
+            },
         )
     };
-    let mut out: Vec<LineWithLinksAndMeta> = head_lines.into_iter().map(row).collect();
-    out.push(separator());
+    let mut out: Vec<LineWithLinksAndMeta> =
+        head_lines.into_iter().map(|l| from(0, row(l))).collect();
+    out.push(from(1, separator(false)));
     for (i, lines) in body_lines.into_iter().enumerate() {
         if multiline && i > 0 {
-            out.push(separator());
+            out.push(separator(true));
         }
-        out.extend(lines.into_iter().map(row));
+        let source = i.saturating_add(2);
+        out.extend(lines.into_iter().map(|l| from(source, row(l))));
     }
     out
 }
@@ -988,13 +1150,10 @@ fn table_row(
     theme: &Theme,
 ) -> Vec<TableLine> {
     let style = if header {
-        Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD)
+        crate::ui::title(theme)
     } else {
         Style::default()
     };
-    let rule = Style::default().fg(theme.rule);
     let mut texts: Vec<Arc<str>> = Vec::with_capacity(widths.len());
     let wrapped: Vec<(Vec<Line<'static>>, Vec<LinkTarget>)> = widths
         .iter()
@@ -1033,8 +1192,10 @@ fn table_row(
                     Align::Right => (pad, 0),
                     Align::Center => (pad / 2, pad - pad / 2),
                 };
-                spans.push(Span::styled("│ ", rule));
-                col_x = col_x.saturating_add(2);
+                if c > 0 {
+                    spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+                    col_x = col_x.saturating_add(COLUMN_GAP);
+                }
                 if left > 0 {
                     spans.push(Span::raw(" ".repeat(left)));
                     col_x = col_x.saturating_add(left);
@@ -1067,22 +1228,17 @@ fn table_row(
                     spans.push(Span::raw(" ".repeat(right)));
                     col_x = col_x.saturating_add(right);
                 }
-                spans.push(Span::styled(" ", rule));
-                col_x = col_x.saturating_add(1);
             }
-            spans.push(Span::styled("│", rule));
             (Line::from(spans), row_links, row_cells)
         })
         .collect()
 }
 
 fn table_sep(widths: &[usize], theme: &Theme) -> Line<'static> {
-    let mut s = String::from("├");
-    for (i, w) in widths.iter().enumerate() {
-        s.push_str(&"─".repeat(w + 2));
-        s.push(if i + 1 < widths.len() { '┼' } else { '┤' });
-    }
-    Line::styled(s, Style::default().fg(theme.rule))
+    let gaps = COLUMN_GAP * widths.len().saturating_sub(1);
+    let s = "─".repeat(widths.iter().sum::<usize>().saturating_add(gaps));
+    // Styled as a span: the transcript copies spans and drops the style of the line.
+    Line::from(Span::styled(s, Style::default().fg(theme.rule)))
 }
 
 // ---------------------------------------------------------------------------
@@ -1489,11 +1645,69 @@ pub fn inline(text: &str, base: Style, theme: &Theme) -> Vec<Span<'static>> {
 // Line wrapping (hard-wrap rendered lines by display width)
 // ---------------------------------------------------------------------------
 
+/// Characters that may not start a row, and those that may not end one.
+const NO_ROW_START: &str = "，。、：；！？）」』》〉】…,.:;!?)]}";
+const NO_ROW_END: &str = "（「『《〈【([{";
+
+/// Whether a row may end between two neighbouring graphemes given as `(text, columns)`: after a
+/// space, and next to a CJK character unless that would strand its punctuation.
+fn can_break((prev, prev_w): (&str, usize), (next, next_w): (&str, usize)) -> bool {
+    if next.trim().is_empty() {
+        return false;
+    }
+    if prev.trim().is_empty() {
+        return true;
+    }
+    (prev_w == 2 || next_w == 2) && !NO_ROW_START.contains(next) && !NO_ROW_END.contains(prev)
+}
+
+/// Indices of the graphemes that start a new row when `spans` wrap at `first` columns for the first
+/// row and `rest` for the others. Words stay
+/// whole, except where that would leave a row less than half full (long paths and URLs).
+fn row_starts(spans: &[Span<'_>], first: usize, rest: usize) -> Vec<usize> {
+    let mut starts = Vec::new();
+    // Columns before the current grapheme, before its row, and at the last place to break.
+    let (mut col, mut row_col) = (0usize, 0usize);
+    let mut candidate: Option<(usize, usize)> = None;
+    let mut prev: Option<(&str, usize)> = None;
+    let graphemes = spans
+        .iter()
+        .flat_map(|s| crate::columns::graphemes(&s.content));
+    for (idx, (_, g, w)) in graphemes.enumerate() {
+        if prev.is_some_and(|p| can_break(p, (g, w))) {
+            candidate = Some((idx, col));
+        }
+        let width = if starts.is_empty() { first } else { rest };
+        if col > row_col && col.saturating_sub(row_col).saturating_add(w) > width {
+            let (start, start_col) = candidate
+                .filter(|(_, c)| c.saturating_sub(row_col).saturating_mul(2) >= width)
+                .unwrap_or((idx, col));
+            starts.push(start);
+            row_col = start_col;
+            candidate = None;
+        }
+        col = col.saturating_add(w);
+        prev = Some((g, w));
+    }
+    starts
+}
+
 /// Wrap a single styled line by display width, preserving styles and mapping link column positions.
 pub fn wrap_line_with_links(
     line: Line<'static>,
     line_links: &[(usize, usize, String)],
     start_line_idx: usize,
+    width: usize,
+) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
+    wrap_line_first_narrower(line, line_links, start_line_idx, width, width)
+}
+
+/// [`wrap_line_with_links`] with `first` columns for the first row and `width` for the rest.
+fn wrap_line_first_narrower(
+    line: Line<'static>,
+    line_links: &[(usize, usize, String)],
+    start_line_idx: usize,
+    first: usize,
     width: usize,
 ) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
     if width == 0 {
@@ -1515,6 +1729,8 @@ pub fn wrap_line_with_links(
     let mut orig_col = 0usize;
 
     let mut active_link: Option<(usize, usize)> = None;
+    let mut starts = row_starts(&line.spans, first, width).into_iter().peekable();
+    let mut index = 0usize;
 
     for span in line.spans {
         let style = span.style;
@@ -1553,7 +1769,9 @@ pub fn wrap_line_with_links(
                 });
             }
 
-            if cur_w > 0 && cur_w + cw > width {
+            let starts_row = starts.next_if_eq(&index).is_some();
+            index = index.saturating_add(1);
+            if starts_row {
                 if let Some((l_idx, w_start)) = active_link.take() {
                     targets.push(LinkTarget {
                         line: start_line_idx + out.len(),
@@ -1593,12 +1811,52 @@ pub fn wrap_line_with_links(
     (out, targets)
 }
 
+/// The bar in front of every row of a prompt. A box-drawing line fills the whole cell, so it
+/// lines up with text of any font, and the bars of adjacent rows join.
+const BAR: &str = "┃ ";
+pub(crate) const BAR_WIDTH: usize = 2;
+
+/// Wrap a line to `width` columns including a bar in front of every row.
+pub(crate) fn wrap_behind_bar(
+    line: Line<'static>,
+    links: &[(usize, usize, String)],
+    start_line_idx: usize,
+    width: usize,
+    bar: Style,
+) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
+    wrap_behind_bar_reserving(line, links, start_line_idx, width, 0, bar)
+}
+
+/// [`wrap_behind_bar`] whose first row is `reserve` columns narrower.
+fn wrap_behind_bar_reserving(
+    line: Line<'static>,
+    links: &[(usize, usize, String)],
+    start_line_idx: usize,
+    width: usize,
+    reserve: usize,
+    bar: Style,
+) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
+    let room = width.saturating_sub(BAR_WIDTH).max(1);
+    let first = room.saturating_sub(reserve).max(1);
+    let (mut lines, mut targets) =
+        wrap_line_first_narrower(line, links, start_line_idx, first, room);
+    for line in &mut lines {
+        line.spans.insert(0, Span::styled(BAR, bar));
+    }
+    for target in &mut targets {
+        target.col_start = target.col_start.saturating_add(BAR_WIDTH);
+        target.col_end = target.col_end.saturating_add(BAR_WIDTH);
+    }
+    (lines, targets)
+}
+
 /// Wrap a single styled line by display width, preserving styles.
 pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
     wrap_line_with_links(line, &[], 0, width).0
 }
 
-/// Wrap all rendered lines with metadata, collecting links and per-row wrap metadata.
+/// Wrap all rendered lines with metadata, collecting links and per-row wrap metadata. Rows laid
+/// out for the whole pane wrap at `width`, all others at `prose` columns.
 pub fn wrap_lines_with_meta_and_links(
     lines_with_meta: Vec<LineWithLinksAndMeta>,
     width: usize,
@@ -1608,10 +1866,23 @@ pub fn wrap_lines_with_meta_and_links(
     let mut out_targets = Vec::new();
     let mut out_meta = Vec::new();
     for (line, links, initial_meta) in lines_with_meta {
-        let (wl, wt) = wrap_line_with_links(line, &links, base_line_idx + out_lines.len(), width);
-        // The wrapper adds no indent, so continuation rows are content from column 0.
+        let first_idx = base_line_idx.saturating_add(out_lines.len());
+        let mut initial_meta = initial_meta;
+        let (wl, wt) = match initial_meta.bar {
+            Some(color) => {
+                initial_meta.content_col_start = BAR_WIDTH;
+                let bar = Style::default().fg(color);
+                let reserve = initial_meta.time_slot.map_or(0, |s| s.reserve);
+                wrap_behind_bar_reserving(line, &links, first_idx, width, reserve, bar)
+            }
+            None => wrap_line_with_links(line, &links, first_idx, width),
+        };
+        // Apart from the bar the wrapper adds no indent: continuation rows are content.
         let continuation = WrapRowMeta {
             soft_wrap: true,
+            bar: initial_meta.bar,
+            content_col_start: initial_meta.bar.map_or(0, |_| BAR_WIDTH),
+            source: initial_meta.source.clone(),
             ..WrapRowMeta::default()
         };
         let extra = wl.len().saturating_sub(1);
@@ -1885,7 +2156,7 @@ after",
         let mut r = Renderer::new();
         let src = plain("# Title\n- one\n1. two\n> quote");
         let out = r.render(&src, 80);
-        assert_eq!(contents(&out[0]).join(""), "▎ Title");
+        assert_eq!(contents(&out[0]).join(""), "Title");
         assert!(out[0]
             .spans
             .last()
@@ -1904,12 +2175,13 @@ after",
         let src = plain("| a | b |\n|---|--:|\n| 1 | 2 |");
         let out = r.render(&src, 80);
         assert_eq!(out.len(), 3);
-        // header + separator + 1 row, each starting with the frame
-        assert!(contents(&out[0]).join("").starts_with("│ "));
-        assert!(contents(&out[1]).join("").starts_with("├"));
+        // header + rule + 1 row, without a frame
+        assert!(contents(&out[0]).join("").starts_with("a"));
+        assert!(contents(&out[1]).join("").starts_with("─"));
+        assert_eq!(out[1].spans[0].style.fg, Some(Theme::default().rule));
         // right-aligned column pads on the left
         let row = contents(&out[2]).join("");
-        assert!(row.ends_with("│"));
+        assert!(row.trim_end().ends_with("2"));
     }
 
     #[test]
@@ -1920,9 +2192,9 @@ after",
         assert_eq!(out.len(), 3);
 
         // Column widths are determined by the widest cell: left=4, mid=3, right=5.
-        assert_eq!(contents(&out[1]).join(""), "├──────┼─────┼───────┤");
+        assert_eq!(contents(&out[1]).join(""), "──────────────────");
         // Padding differs for left, center, and right alignment.
-        assert_eq!(contents(&out[2]).join(""), "│ x    │  y  │     z │");
+        assert_eq!(contents(&out[2]).join(""), "x       y        z");
     }
 
     #[test]
@@ -1970,31 +2242,66 @@ after",
                 .find(|s| s.content.contains(text))
                 .and_then(|s| s.style.fg)
         };
-        assert_eq!(contents(&out[0]).join(""), "» [coord/a] do it");
-        assert_eq!(fg(&out[0], "do it"), Some(Theme::default().warn));
-        assert_eq!(fg(&out[1], "mine"), Some(Theme::default().success));
+        assert_eq!(contents(&out[0]).join(""), "[coord/a] do it");
+        // Only the name and the bar are coloured; the text keeps the body colour.
+        assert_eq!(fg(&out[0], "[coord/a]"), Some(Theme::default().warn));
+        assert_eq!(fg(&out[0], "do it"), None);
+        assert_eq!(fg(&out[1], "mine"), None);
+    }
+
+    #[test]
+    fn every_row_of_a_prompt_has_the_bar_and_the_rest_has_none() {
+        let theme = Theme::default();
+        let (lines, links, meta) = Renderer::new().render_and_wrap_with_meta(
+            &plain("❯ 第一行很長會換行 [x](http://x)\n  \n  more\nreply\n» [api] done\n⌘ /compact"),
+            14,
+            5,
+        );
+        let rows: Vec<String> = lines.iter().map(|l| contents(l).join("")).collect();
+        let reply = rows.iter().position(|r| r == "reply").expect("reply");
+        assert!(reply > 3, "the first line wraps: {rows:?}");
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row.starts_with(BAR), i != reply, "{rows:?}");
+            assert!(row.width() <= 14, "{row}");
+            let start = if i == reply { 0 } else { BAR_WIDTH };
+            assert_eq!(meta[i].content_col_start, start);
+        }
+        assert_eq!(rows[reply - 2].trim_end(), "┃", "a blank line keeps it");
+        assert!(meta[1].soft_wrap);
+        assert_eq!(rows[reply + 1], "┃ [api] done");
+        assert_eq!(rows[reply + 2], "┃ /compact");
+        let bar = |i: usize| lines[i].spans[0].style.fg;
+        assert_eq!(bar(0), Some(theme.user_prompt_color()));
+        assert_eq!(bar(1), Some(theme.user_prompt_color()));
+        assert_eq!(bar(reply + 1), Some(theme.peer_prompt_color()));
+        assert_eq!(bar(reply + 2), Some(theme.accent));
+
+        // The link still covers its text behind the bar.
+        let link = &links[0];
+        let row = &rows[link.line - 5];
+        let text = crate::mouse::slice_display(row, link.col_start, link.col_end);
+        assert_eq!(text, "x");
     }
 
     #[test]
     fn multiline_user_prompt_keeps_prompt_style_and_ignores_block_markdown() {
-        let fg = |l: &Line<'_>, text: &str| {
+        let bold = |l: &Line<'_>, text: &str| {
             l.spans
                 .iter()
                 .find(|s| s.content.contains(text))
-                .and_then(|s| s.style.fg)
+                .is_some_and(|s| s.style.add_modifier.contains(Modifier::BOLD))
         };
         let mut r = Renderer::new();
         let out = r.render(
             &plain("❯ first line\n  # not heading\n  - not bullet\n  ```\n  \n  after blank\nassistant reply"),
             80,
         );
-        assert_eq!(fg(&out[0], "first line"), Some(Theme::default().success));
-        assert_eq!(fg(&out[1], "# not heading"), Some(Theme::default().success));
-        assert_eq!(fg(&out[2], "- not bullet"), Some(Theme::default().success));
-        assert_eq!(fg(&out[3], "  "), Some(Theme::default().success));
+        assert!(bold(&out[0], "first line"));
+        assert!(bold(&out[1], "# not heading"));
+        assert!(bold(&out[2], "- not bullet"));
         assert!(r.fence.is_none());
-        assert_eq!(fg(&out[5], "after blank"), Some(Theme::default().success));
-        assert_eq!(fg(&out[6], "assistant reply"), None);
+        assert!(bold(&out[5], "after blank"));
+        assert!(!bold(&out[6], "assistant reply"));
     }
 
     #[test]
@@ -2007,8 +2314,8 @@ after",
         let out = r.render(&src, 30);
         let all: String = out.iter().map(|l| contents(l).join("")).collect();
         assert!(!all.contains('…'), "content truncated: {all}");
-        // After stripping borders and spaces, every character of the long content is preserved.
-        let body: String = all.chars().filter(|c| !"│├┼┤─ ".contains(*c)).collect();
+        // After stripping rules and spaces, every character of the long content is preserved.
+        let body: String = all.chars().filter(|c| !"─ ".contains(*c)).collect();
         assert!(body.contains(long), "content lost: {body}");
         for line in &out {
             assert!(line_width(line) <= 30, "{:?}", contents(line).join(""));
@@ -2016,7 +2323,7 @@ after",
         // Separator between wrapped rows: header, header sep, T1 wrapped, sep, T2.
         let seps = out
             .iter()
-            .filter(|l| contents(l).join("").starts_with('├'))
+            .filter(|l| contents(l).join("").starts_with('─'))
             .count();
         assert_eq!(seps, 2);
     }
@@ -2031,9 +2338,9 @@ after",
         let src = plain("| 名稱 | 值 |\n|---|---|\n| 測試 | 1 |");
         let out = r.render(&src, 80);
         assert_eq!(out.len(), 3);
-        assert_eq!(contents(&out[1]).join(""), "├──────┼────┤");
-        assert_eq!(contents(&out[0]).join(""), "│ 名稱 │ 值 │");
-        assert_eq!(contents(&out[2]).join(""), "│ 測試 │ 1  │");
+        assert_eq!(contents(&out[1]).join(""), "─────────");
+        assert_eq!(contents(&out[0]).join(""), "名稱   值");
+        assert_eq!(contents(&out[2]).join(""), "測試   1 ");
         for line in &out {
             assert!(line_width(line) <= 80);
         }
@@ -2060,6 +2367,29 @@ after",
         let row = contents(&out[2]).join("");
         assert!(row.contains("x|y"), "code cell split wrongly: {row}");
         assert!(row.contains('z'));
+    }
+
+    #[test]
+    fn wrap_keeps_words_whole_and_loses_nothing() {
+        let rows = |src: &str, width: usize| -> Vec<String> {
+            wrap_line(Line::raw(src.to_string()), width)
+                .iter()
+                .map(|l| l.to_string())
+                .collect()
+        };
+        assert_eq!(rows("one two three", 9), ["one two ", "three"]);
+        // The space does not fit either: the row ends one word earlier.
+        assert_eq!(rows("aaa bbb ccc", 7), ["aaa ", "bbb ccc"]);
+        // CJK breaks anywhere, but punctuation does not start a row and brackets do not end one.
+        assert_eq!(rows("你好世界，再見", 8), ["你好世", "界，再見"]);
+        assert_eq!(rows("你好世「再見」", 8), ["你好世", "「再見」"]);
+        // A word longer than half a row fills the row instead of leaving it almost empty.
+        assert_eq!(rows("• /a/long/path", 8), ["• /a/lon", "g/path"]);
+        for width in 1..20 {
+            let src = "• see 中文，與 (words) https://example.com/x 結束。";
+            assert_eq!(rows(src, width).concat(), src, "{width}");
+            assert!(rows(src, width).iter().all(|r| r.width() <= width.max(2)));
+        }
     }
 
     #[test]
@@ -2127,10 +2457,7 @@ after",
         assert_eq!(out[0].spans[0].style.fg, Some(Theme::default().muted));
         assert_eq!(out[1].spans[0].content, "· ");
         assert_eq!(out[1].spans[0].style.fg, Some(Theme::default().muted));
-        assert_eq!(
-            out[2].spans[1].style.fg,
-            Some(Theme::default().accent_secondary)
-        );
+        assert_eq!(out[2].spans[1].style.fg, Some(Theme::default().muted));
         assert_eq!(
             out[3].spans[0].style.fg,
             Some(Theme::default().accent_secondary)

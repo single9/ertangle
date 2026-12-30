@@ -5,7 +5,7 @@ use ertangle_core::{format_remaining, AgentKind, Quota};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
+use ratatui::widgets::{Padding, Paragraph};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -42,6 +42,13 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
             app.quota_tab = (app.quota_tab + tabs - 1) % tabs;
+        }
+        // The numbers shown on the tabs.
+        KeyCode::Char(c @ '1'..='9') => {
+            let tab = c as usize - '1' as usize;
+            if tab < tabs {
+                app.quota_tab = tab;
+            }
         }
         KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char(' ') => {
             app.mode = Mode::Normal;
@@ -195,6 +202,11 @@ pub(crate) fn agent_lines(
     out
 }
 
+/// Widest the panel gets.
+const WIDTH: u16 = 78;
+/// Columns of the panel taken by its border and horizontal padding.
+const BORDER_AND_PADDING: u16 = 6;
+
 pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
     let now = ertangle_core::now_millis();
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -205,27 +217,20 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
         )));
     } else {
         let active = app.quota_tab.min(app.quota_agents.len());
-        let mut tab_spans: Vec<Span<'static>> = Vec::new();
-        for idx in 0..=app.quota_agents.len() {
-            if idx > 0 {
-                tab_spans.push(Span::raw(" "));
-            }
-            let title = if idx == 0 {
-                tr!("全部")
-            } else {
-                app.quota_agents.get(idx - 1).cloned().unwrap_or_default()
-            };
-            let style = if idx == active {
-                Style::default()
-                    .fg(app.theme.badge_fg(app.theme.accent))
-                    .bg(app.theme.accent)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(app.theme.label)
-            };
-            tab_spans.push(Span::styled(format!(" {title} "), style));
-        }
-        lines.push(Line::from(tab_spans));
+        let labels: Vec<String> = std::iter::once(tr!("全部"))
+            .chain(app.quota_agents.iter().cloned())
+            .collect();
+        let width = WIDTH.min(f.area().width).saturating_sub(BORDER_AND_PADDING);
+        let (tabs, underline) = crate::draw::underline_tab_rows(
+            &labels,
+            active,
+            Rect::new(0, 0, width, 2),
+            0,
+            &app.theme,
+            None,
+        );
+        lines.push(tabs);
+        lines.push(underline);
         lines.push(Line::from(""));
 
         let visible: Vec<&String> = if active == 0 {
@@ -245,17 +250,18 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
             ));
         }
     }
-    // The header shows only the total cost; the token counts live here.
+    // Costs and session details are not on the main screen; they live here.
     lines.push(Line::from(""));
     lines.push(total_cost_line(app));
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        tr!("Tab / ← → 切換 agent · Esc / q 關閉"),
-        Style::default().fg(app.theme.muted),
-    )));
+    lines.extend(session_line(app));
 
-    let full = f.area();
-    let w = 78.min(full.width);
+    // The tab rows bring their own indent; give the other rows the same one.
+    let tab_rows = if app.quota_agents.is_empty() { 0 } else { 2 };
+    for line in lines.iter_mut().skip(tab_rows) {
+        line.spans.insert(0, Span::raw(" "));
+    }
+    let full = crate::draw::overlay_bounds(f.area());
+    let w = WIDTH.min(full.width);
     let h = (lines.len() as u16 + 4).min(full.height);
     let area = Rect::new(
         full.x + full.width.saturating_sub(w) / 2,
@@ -264,17 +270,8 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
         h,
     );
     crate::draw::clear_overlay(f, area, &app.theme);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .padding(Padding::new(2, 2, 1, 1))
-        .border_style(Style::default().fg(app.theme.border_focused))
-        .title(Span::styled(
-            format!(" {} ", tr!("Agent 額度 (剩餘)")),
-            Style::default()
-                .fg(app.theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ));
+    let block = crate::ui::overlay_block(&app.theme, format!(" {} ", tr!("Agent 額度 (剩餘)")))
+        .padding(Padding::new(0, 2, 1, 1));
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
@@ -288,6 +285,23 @@ fn cache_reporting_cost(app: &App) -> ertangle_core::Cost {
         }
     }
     agg
+}
+
+/// Details of the selected session that its title leaves out: cost, branch, effort, role and
+/// transport.
+pub(crate) fn session_line(app: &App) -> Option<Line<'static>> {
+    let s = app.state.sessions.get(&app.selected_id()?)?;
+    let cost = format!("${:.4}", s.cost.usd);
+    let usage = s.limit_usage().map_or(cost, |(usage, _)| usage);
+    let mut parts = vec![s.label.clone(), usage];
+    parts.extend(s.branch.as_deref().map(|b| format!("@{b}")));
+    let effort = s.effort.as_deref().filter(|e| !e.is_empty());
+    parts.extend(effort.map(|e| format!("effort {e}")));
+    parts.push(format!("role {}", s.role.id()));
+    if !s.transport.is_empty() {
+        parts.push(s.transport.clone());
+    }
+    Some(Line::styled(parts.join(" · "), crate::ui::meta(&app.theme)))
 }
 
 /// Builds the quota popup's total cost and cache hit rate summary line.

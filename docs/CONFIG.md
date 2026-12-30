@@ -18,6 +18,7 @@ theme = "mint"                    # Global only: TUI theme preset or custom them
 notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # Turns shorter than this threshold do not notify
+prompt_times = true               # Show when each prompt was sent and how long its turn took
 hidden_projects = []              # Global only: project paths hidden from the TUI project picker (managed via Ctrl-D / Delete)
 
 # [tui.theme_colors]              # Global only: per-token color overrides (applied after preset/file)
@@ -105,6 +106,7 @@ extra = "Follow guidelines in CONTRIBUTING.md closely"
 [sessions]                        # Global only: how long archived sessions stay available for :resume
 archive_max = 100                 # Archived sessions kept
 archive_max_days = 30             # Archived sessions that ended longer ago than this many days are deleted
+auto_title = true                 # Name sessions after their first prompt
 
 [playbooks.tdd]
 # Built-in playbooks: coord-review, tdd-pair, dual-review. Same-name settings override built-ins,
@@ -221,13 +223,13 @@ Available semantic tokens:
 | `bg` | Base screen background (`"reset"` inherits terminal transparency; `light` sets an explicit background) |
 | `surface` | Elevated surface tint, selected row background (reverse video when it is black or `reset`), status badge, non-current search match background, and contrasting foreground on filled badges |
 | `border` | Unfocused pane and modal borders |
-| `border_focused` | Focused pane border |
-| `rule` | Horizontal section dividers (`─`) |
+| `border_focused` | Border of the selected session in Flow |
+| `rule` | Faint dividers between columns (`│`) and sections (`─`) |
 | `underline` | Inactive baseline under tab bars |
 | `title` | Pane titles and prominent headings |
 | `text` | Primary text (session names, input box, main list rows, agent replies) |
 | `body` | Help overlay descriptions, settings descriptions, and secondary body copy |
-| `label` | Section headings (`▎…`), subheaders, and scrollbar thumb (`┃`) |
+| `label` | Section headings, subheaders, and scrollbar thumb (`┃`) |
 | `muted` | Hints, footer keybindings, thinking lines (`· …`), and inactive tabs |
 | `dim` | Collapsed/ended items, disabled controls, and low-emphasis glyphs |
 | `accent` | Primary accent (active tab underline, help key column, active pills, key highlights) |
@@ -240,8 +242,8 @@ Available semantic tokens:
 | `diff_del` | Deleted diff lines (`-`) |
 | `diff_hunk` | Diff hunk headers (`@@ ... @@`) |
 | `code` | Inline code spans and fenced code block contents |
-| `user_prompt` | Your prompt lines (`❯ ...`) in transcripts; falls back to `success` when unset |
-| `peer_prompt` | Peer/agent prompt lines (`❯[name] ...`) in transcripts; falls back to `warn` when unset |
+| `user_prompt` | Bar of your prompts (`┃`) in transcripts; falls back to `success` when unset |
+| `peer_prompt` | Bar and name of prompts from other agents (`┃ [name]`) in transcripts; falls back to `warn` when unset |
 | `project_palette` | Distinct project colors (sidebar badges and guide bars); comma-separated in `[tui.theme_colors]` |
 
 For a reusable custom theme, create `~/.config/ertangle/themes/<name>.toml` (the file stem is the theme name used by `:theme` and Settings). An optional `base = "<preset>"` inherits a built-in preset; token keys can be top-level or under `[colors]` (`[colors]` wins on conflicts). Unknown tokens, invalid colors, or missing files fall back safely to defaults.

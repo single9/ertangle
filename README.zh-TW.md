@@ -21,7 +21,7 @@
 
 https://github.com/user-attachments/assets/ead0f695-d0aa-42f3-a4aa-cbc8509b4913
 
-![ertangle TUI 總覽：多 Agent Session 階層、即時串流與 Flow 拓撲圖](docs/images/tui-overview.png)
+![ertangle TUI 總覽：多 Agent Session 階層與即時串流](docs/images/tui-overview.png)
 
 ---
 

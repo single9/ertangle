@@ -162,7 +162,7 @@ fn without_agent_lines(app: &App, shown: &str) -> Option<String> {
 /// Keep `joined` up to date with an event that is about to be applied to `state`.
 pub(crate) fn track_joined_turns(joined: &mut HashSet<SessionId>, state: &State, event: &Event) {
     match event {
-        Event::PromptDelivered { session, text } => {
+        Event::PromptDelivered { session, text, .. } => {
             let is_pending = state
                 .pending_prompts
                 .get(session)
@@ -283,15 +283,19 @@ pub(crate) fn session_title(app: &App, s: &Session) -> String {
         .iter()
         .flat_map(|(_, st)| st.sessions.values().map(Session::project_root))
         .collect();
-    format!("{} · {}", project_name(s.project_root(), &roots), s.label)
+    format!(
+        "{} · {}",
+        project_name(s.project_root(), &roots),
+        s.name_with_label()
+    )
 }
 
-/// `→ project · label · ` of the session that gets what is typed, or nothing without one.
+/// `→ project · label` of the session that gets what is typed, or nothing without one.
 /// For `@peer text` and `#channel text` it names the peer or channel instead.
 pub(crate) fn receiver_cue(app: &App) -> String {
     if app.mode == Mode::Prompt {
         if let Some(target) = crate::commands::bus_target_of_input(app) {
-            return format!("→ {} · ", truncate_width(target, CUE_WIDTH));
+            return format!("→ {}", truncate_width(target, CUE_WIDTH));
         }
     }
     let receiver = match (&app.mode, &app.review_target) {
@@ -303,7 +307,7 @@ pub(crate) fn receiver_cue(app: &App) -> String {
             let mut states = app.host_states().into_iter();
             states.find_map(|(_, st)| st.sessions.get(&id))
         })
-        .map(|s| format!("→ {} · ", truncate_width(&session_title(app, s), CUE_WIDTH)))
+        .map(|s| format!("→ {}", truncate_width(&session_title(app, s), CUE_WIDTH)))
         .unwrap_or_default()
 }
 
@@ -642,6 +646,7 @@ mod tests {
         let pending = |text: &str, from: Option<&str>| PendingPrompt {
             text: text.into(),
             from: from.map(str::to_string),
+            sent_ms: None,
         };
         app.state.pending_prompts.insert(
             "ses_test".into(),
@@ -722,6 +727,7 @@ mod tests {
             vec![PendingPrompt {
                 text: "wrong".into(),
                 from: None,
+                sent_ms: None,
             }],
         );
         apply(
@@ -729,6 +735,7 @@ mod tests {
             Event::PromptDelivered {
                 session: "ses_test".into(),
                 text: "wrong".into(),
+                new_turn: false,
             },
         );
         assert!(move_to_first(&mut app).is_empty());
@@ -810,9 +817,9 @@ mod tests {
         let mut app = app_with(&[]);
         app.start_prompt();
         for (input, cue) in [
-            ("@nobody do it", "→ @nobody · "),
-            ("#ci red", "→ #ci · "),
-            ("do it", "→ else · other · "),
+            ("@nobody do it", "→ @nobody"),
+            ("#ci red", "→ #ci"),
+            ("do it", "→ else · other"),
         ] {
             select(&mut app, "ses_other");
             app.input = input.into();

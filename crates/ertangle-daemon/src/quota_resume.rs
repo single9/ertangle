@@ -305,21 +305,23 @@ impl Shared {
         if !self.is_waiting_for_quota(sid) {
             return;
         }
-        let queued: Vec<(String, Option<String>)> = lock(&self.inner)
+        let queued: Vec<(String, Option<String>, Option<u64>)> = lock(&self.inner)
             .queues
             .get(sid)
             .map(|q| {
                 q.iter()
-                    .map(|p| (p.raw_text.clone(), p.from.clone()))
+                    .map(|p| (p.raw_text.clone(), p.from.clone(), p.sent_ms))
                     .collect()
             })
             .unwrap_or_default();
-        for (text, from) in queued {
+        for (text, from, sent_ms) in queued {
             self.emit(Event::UserPrompt {
                 session: sid.to_string(),
                 text,
                 from,
                 pending: true,
+                sent_ms,
+                shell: false,
             });
         }
         self.clear_queue_for_ended(&sid.to_string(), true);
@@ -362,6 +364,8 @@ impl Shared {
                 text: p.text,
                 from: p.from,
                 pending: true,
+                sent_ms: p.sent_ms,
+                shell: false,
             });
         }
     }
@@ -382,6 +386,7 @@ impl Shared {
             let queue = inner.queues.entry(sid.clone()).or_default();
             for p in pending.into_iter().rev() {
                 queue.push_front(QueuedPrompt {
+                    sent_ms: p.sent_ms,
                     text: p.text.clone(),
                     from: p.from,
                     attachments: Vec::new(),
@@ -429,6 +434,8 @@ impl Shared {
                 text: p.raw_text,
                 from: p.from,
                 pending: true,
+                sent_ms: p.sent_ms,
+                shell: false,
             });
         }
         self.emit(Event::QueueChanged {
@@ -467,12 +474,15 @@ impl Shared {
                 text: text.to_string(),
                 from: None,
                 pending: true,
+                sent_ms: None,
+                shell: false,
             });
         } else {
             let items: Vec<String> = {
                 let mut inner = lock(&self.inner);
                 let queue = inner.queues.entry(sid.to_string()).or_default();
                 queue.push_back(QueuedPrompt {
+                    sent_ms: Some(ertangle_core::now_millis()),
                     text: text.to_string(),
                     from: None,
                     attachments: attachments.to_vec(),

@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 pub(crate) fn sample_app(lines: &[&str]) -> App {
     let mut app = test_app();
     let s = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -36,6 +37,7 @@ pub(crate) fn sample_app(lines: &[&str]) -> App {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -185,19 +187,14 @@ fn transcript_title_keeps_the_most_useful_parts_first() {
     }
     app.layout = LayoutMode::Two;
     app.layout_pinned = true;
-    // Identity, context, agent:model, cost, effort, role, perm, scroll position, transport.
+    // Identity, context, agent:model, then only what is out of the ordinary.
     let order = [
         "[tmp]",
         "worker",
-        "@ertangle/x",
         "ctx 36k/1M 4%",
         "opencode:opus-4.5",
-        "$0.0000",
-        "effort high",
-        "role reviewer",
         "perm bypass",
-        "100%",
-        "acp",
+        "@ertangle/x",
     ];
     let (term, _) = render_size(&mut app, 200, 40);
     let title = row_text(&term, app.transcript_area.y);
@@ -208,13 +205,18 @@ fn transcript_title_keeps_the_most_useful_parts_first() {
         at = pos.unwrap() + part.len();
     }
 
-    // At 100 columns the transport goes before context, model and cost.
-    let (term, _) = render_size(&mut app, 100, 40);
+    assert!(
+        !title.contains("effort") && !title.contains("role") && !title.contains('$'),
+        "details are in the quota panel: {title}"
+    );
+
+    // At 84 columns the exceptions go before context and model.
+    let (term, _) = render_size(&mut app, 84, 40);
     let title = row_text(&term, app.transcript_area.y);
     for part in ["worker · ", "ctx 36k/1M 4%", "opencode:opus-4.5"] {
         assert!(title.contains(part), "{part}: {title}");
     }
-    assert!(!title.contains("acp") && !title.contains("perm"), "{title}");
+    assert!(!title.contains("@ertangle/x"), "{title}");
 
     // Narrower and narrower: what is left is always a prefix of the order, parts drop whole.
     for width in (40..200).step_by(7) {
@@ -266,7 +268,7 @@ fn scroll_transcript_pages_and_resumes_follow() {
     app.transcript_viewport = 10; // When following, offset = 90
 
     scroll_transcript(&mut app, -1);
-    assert_eq!(app.transcript_scroll, Some(80));
+    assert_eq!(app.transcript_scroll, Some(81));
 
     scroll_transcript(&mut app, 1);
     assert_eq!(app.transcript_scroll, None, "到底應恢復跟隨");
@@ -274,6 +276,58 @@ fn scroll_transcript_pages_and_resumes_follow() {
     app.transcript_scroll = Some(0);
     scroll_transcript(&mut app, -1);
     assert_eq!(app.transcript_scroll, Some(0), "不應低於 0");
+}
+
+#[test]
+fn scrolled_up_transcript_shows_the_way_back() {
+    let lines: Vec<String> = (0..60).map(|i| format!("row {i:02}")).collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut app = sample_app(&refs);
+    let (mut w, _peer) = pair_writer();
+    let hint_row = |app: &mut App| {
+        let (term, _) = render_size(app, 120, 24);
+        let y = app.transcript_area.bottom() - 1;
+        row_text(&term, y).replace(' ', "")
+    };
+    assert!(!hint_row(&mut app).contains("回到最新"));
+    assert_eq!(app.jump_area, Rect::default());
+
+    app.status = "kept".into();
+    key(&mut app, &mut w, KeyCode::PageUp);
+    let first = app.transcript_scroll.unwrap();
+    assert!(hint_row(&mut app).contains("↓回到最新(End)"));
+    assert_eq!(app.status, "kept", "scrolling needs no message");
+    // The page above ends right before the page it left.
+    let last_page = app.transcript_total - app.transcript_viewport;
+    assert_eq!(first + app.transcript_viewport - 1, last_page);
+
+    // It stands where the live row does, at the left edge of the text.
+    let hint = app.jump_area;
+    assert_eq!(hint.x, app.transcript_area.x + 1);
+
+    // The row of the hint holds no text, and a click on the hint follows again.
+    assert_eq!(transcript_pos(&app, hint.x, hint.y, false), None);
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hint.x,
+        row: hint.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(&mut app, &mut w, click).unwrap();
+    assert_eq!(app.transcript_scroll, None);
+    assert!(!hint_row(&mut app).contains("回到最新"));
+
+    // `End` belongs to the text while typing.
+    app.transcript_scroll = Some(0);
+    app.mode = Mode::Prompt;
+    let row = hint_row(&mut app);
+    assert!(row.contains("↓回到最新") && !row.contains("End"), "{row}");
+
+    // Another view leaves nothing to click.
+    app.mode = Mode::Normal;
+    app.view = CenterView::Tasks;
+    let _ = render_size(&mut app, 120, 24);
+    assert_eq!(app.jump_area, Rect::default());
 }
 
 #[test]
@@ -301,12 +355,14 @@ fn user_prompt_is_echoed_in_transcript() {
             text: "fix the tests\nsecond line 中文".into(),
             from: None,
             pending: false,
+            sent_ms: None,
+            shell: false,
         },
     });
 
     // CJK chars are double-width and TestBackend leaves padding spaces, so check layout using ASCII.
     let text = render(&mut app);
-    assert!(text.contains("❯ fix the tests"), "prompt marker missing");
+    assert!(text.contains("┃ fix the tests"), "prompt bar missing");
     assert!(text.contains("second line"), "continuation line missing");
 
     let buf = &app.state.transcripts["ses_test"];
@@ -564,9 +620,9 @@ fn input_cursor_is_placed_inside_the_box() {
     term.draw(|f| draw(f, &mut app)).unwrap();
     let pos = term.get_cursor_position().unwrap();
     // The input text is on the third-to-last row, between the separator above it and the line
-    // over the status, after the ` › ` prompt: origin (3, 37), and the cursor lands after the 2
+    // over the status, after the `  > ` prompt: origin (4, 37), and the cursor lands after the 2
     // CJK chars.
-    assert_eq!((pos.x, pos.y), (7, 37));
+    assert_eq!((pos.x, pos.y), (8, 37));
 }
 
 #[test]
@@ -582,7 +638,7 @@ fn thinking_lines_are_hidden_by_default() {
     ]);
     let id: SessionId = "ses_test".into();
 
-    let (lines, _) = build_transcript_lines(&app, &id, 80);
+    let (lines, _, _) = build_transcript_lines(&app, &id, 80);
     let text: String = lines
         .iter()
         .map(|l| {
@@ -593,7 +649,10 @@ fn thinking_lines_are_hidden_by_default() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("思考 (3 行)"), "no fold summary: {text}");
+    assert!(
+        text.contains("▸ 思考 · last thought preview"),
+        "no fold summary: {text}"
+    );
     assert!(text.contains("last thought preview"), "no preview: {text}");
     assert!(
         !text.contains("first hidden thought"),
@@ -606,7 +665,7 @@ fn thinking_lines_are_hidden_by_default() {
     assert!(!main_pane_text(&app).contains("first hidden thought"));
 
     app.show_thoughts = true;
-    let (lines, _) = build_transcript_lines(&app, &id, 80);
+    let (lines, _, _) = build_transcript_lines(&app, &id, 80);
     let text: String = lines
         .iter()
         .map(|l| {
@@ -620,7 +679,7 @@ fn thinking_lines_are_hidden_by_default() {
     assert!(text.contains("first hidden thought"));
     assert!(text.contains("second thought"));
     assert!(text.contains("last thought preview"));
-    assert!(!text.contains("思考 (3 行)"), "fold summary should be gone");
+    assert!(!text.contains("▸ 思考"), "fold summary should be gone");
     assert!(main_pane_text(&app).contains("first hidden thought"));
 }
 
@@ -734,11 +793,14 @@ fn live_thinking_indicator_shows_thought_preview_below_prompt() {
 fn cache_lines(lines: Vec<Line<'static>>) -> MdCache {
     let row_meta = vec![crate::markdown::WrapRowMeta::default(); lines.len()];
     MdCache {
+        airy: false,
         session: "ses_test".into(),
         stamp: TranscriptStamp::default(),
         raw: false,
         width: 80,
         filter: Default::default(),
+        names: Default::default(),
+        day: None,
         lines,
         links: Vec::new(),
         row_meta,
@@ -925,22 +987,22 @@ fn layout_modes_render_expected_panes() {
     assert_eq!(app.layout, LayoutMode::Two, "預設是兩欄 (不顯示 Bus)");
     app.layout = LayoutMode::Three;
     let (_, three_bus) = render_size(&mut app, 120, 40);
-    assert!(three_bus.contains("Sessions") && three_bus.contains("worker"));
+    assert!(app.sessions_area.width > 0 && three_bus.contains("worker"));
     assert!(!three_bus.contains("Project ·"));
 
     app.right_bus = false;
     let (_, three) = render_size(&mut app, 120, 40);
-    assert!(three.contains("Sessions") && three.contains("Project ·"));
+    assert!(app.sessions_area.width > 0 && three.contains("Project ·"));
 
     app.layout = LayoutMode::Two;
     let (_, two) = render_size(&mut app, 120, 40);
-    assert!(two.contains("Sessions") && !two.contains("Project ·"));
+    assert!(app.sessions_area.width > 0 && !two.contains("Project ·"));
 
     app.layout = LayoutMode::Tabs;
     app.home_project = "/tmp".into(); // one project: no strip above the tabs
     let (term, tabs) = render_size(&mut app, 120, 40);
-    assert!(!tabs.contains("Sessions") && !tabs.contains("Project ·"));
-    assert!(row_text(&term, 2).contains("worker"));
+    assert!(!tabs.contains("Project ·"));
+    assert!(row_text(&term, 3).contains("worker"));
     // Center pane occupies the full width.
     assert_eq!(app.transcript_area.width, 120);
     assert_eq!(app.sessions_area, Rect::default());
@@ -1032,7 +1094,8 @@ fn approval_prompt_shows_the_whole_request_and_why() {
     let request = app.state.pending_permissions.get_mut("r1").unwrap();
     request.risks = vec![risk];
     let (_, text) = render_size(&mut app, 120, 40);
-    let text = squash(&text);
+    // Without the box edges, as the command wraps.
+    let text = squash(&text).replace('│', "");
     assert!(text.contains("gitpush-forigintopic"), "{text}");
     assert!(text.contains("agent的說明：Publishthebranch"), "{text}");
     assert!(
@@ -1237,7 +1300,7 @@ fn clicking_each_session_row_selects_that_session() {
     app.layout = LayoutMode::Two;
     let _ = render_size(&mut app, 120, 40);
     let x = app.sessions_area.x + 2;
-    let first_row = app.sessions_area.y + 1;
+    let first_row = app.sessions_area.y;
     let (mut w, _peer) = pair_writer();
 
     // One row per item: first row selects first session, second row selects second session.
@@ -1480,9 +1543,15 @@ fn tool_like_lines_inside_code_fence_do_not_break_fence_state() {
         lines.iter(),
         false,
         &crate::app::TranscriptFilter::default(),
-        &[],
-        80,
-        0,
+        Now::default(),
+        crate::draw::SliceLayout {
+            slots: &Default::default(),
+            first: 0,
+            width: 80,
+            airy: false,
+            above: crate::draw::Above::default(),
+            names: &Default::default(),
+        },
         &crate::theme::Theme::default(),
     );
     let plain: Vec<String> = rendered
@@ -2121,11 +2190,17 @@ fn tool_runs_fold_into_one_line_but_keep_failures() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+    let folded =
+        crate::app::visible_transcript(src.iter(), &filter(false, false, false), Now::default());
     assert_eq!(folded.len(), 5, "{folded:?}");
-    assert!(folded[1].contains("工具 ×2"), "{folded:?}");
+    assert!(
+        folded[1].contains("▸ 2 個工具 · Bash ls")
+            || folded[1].contains("▸ 2 個工具 · Bash cargo test"),
+        "{folded:?}"
+    );
     assert!(folded.iter().any(|l| l.contains("✗ exit 1")));
-    let full = crate::app::visible_transcript(src.iter(), &filter(false, true, false), &[]);
+    let full =
+        crate::app::visible_transcript(src.iter(), &filter(false, true, false), Now::default());
     assert_eq!(full.len(), src.len());
 }
 
@@ -2297,6 +2372,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
     let mut app = test_app();
     app.home_project = "/work/alpha".into();
     let mk = |id: &str, cwd: &str, root: Option<&str>| ertangle_core::Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -2327,6 +2403,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -2491,7 +2568,11 @@ fn all_scope_shows_project_chip_and_groups_by_project() {
     let (_, text) = render_size(&mut app, 120, 40);
     let squashed: String = text.split_whitespace().collect();
     assert!(squashed.contains("beta"), "{text}");
-    assert!(squashed.contains("Sessions·全部"), "{text}");
+    assert!(squashed.contains("[beta]·worker"), "{text}");
+    assert!(
+        !squashed.contains("Sessions"),
+        "the list needs no title: {text}"
+    );
 }
 
 #[test]
@@ -2621,9 +2702,6 @@ fn tasks_view_groups_by_status_in_every_layout() {
             "{layout:?}: 缺選取任務的說明"
         );
     }
-    // Title bar counts only unfinished tasks.
-    let (_, text) = render_size(&mut app, 120, 40);
-    assert!(text.contains("4 tasks"), "{text}");
 }
 
 #[test]
@@ -2808,7 +2886,7 @@ fn search_jumps_to_first_match_and_shows_count() {
     let (term, _) = render_size(&mut app, 120, 30);
     let buf = term.backend().buffer();
     let x = app.transcript_area.x + 1;
-    let y = app.transcript_area.y + 1;
+    let y = app.transcript_area.y + crate::draw::view_head(&app);
     assert_eq!(buf[(x, y)].bg, app.theme.warn);
     assert_eq!(buf[(x, y + 1)].bg, app.theme.bg);
     assert_eq!(buf[(x, y + 15)].bg, app.theme.surface);
@@ -3151,6 +3229,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 1. Live session: should not appear in the list.
     let s_live = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -3181,6 +3260,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -3190,6 +3270,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 2. Older ended session with native_id (resumable).
     let s_old = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -3220,6 +3301,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -3229,6 +3311,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 3. Newer failed session without native_id (not resumable).
     let s_new = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -3259,6 +3342,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -3401,8 +3485,14 @@ fn budget_command_and_session_list_budget_display() {
         s.cost.usd = 1.20;
         s.budget_usd = Some(5.0);
     }
+    // Far from its limit a budget is a detail of the quota panel, near it the title warns.
     let text = render(&mut app);
-    assert!(text.contains("$1.20/$5"), "應顯示 $1.20/$5：{text}");
+    assert!(!text.contains("$1.20/$5"), "{text}");
+    let line = quota::session_line(&app).unwrap().to_string();
+    assert!(line.contains("$1.20/$5"), "{line}");
+    app.state.sessions.get_mut("ses_test").unwrap().cost.usd = 4.5;
+    let text = render(&mut app);
+    assert!(text.contains("$4.50/$5"), "{text}");
 
     let (mut w, peer) = pair_writer();
     crate::commands::execute_command(&mut app, &mut w, "budget 10").unwrap();
@@ -3437,6 +3527,8 @@ fn native_commands_read_as_commands_with_their_output() {
         text: text.into(),
         from: None,
         pending: false,
+        sent_ms: None,
+        shell: false,
     };
     // Echoed before the agent reported its commands: re-marked once it does.
     apply(&mut app, prompt("/context"));
@@ -3445,6 +3537,7 @@ fn native_commands_read_as_commands_with_their_output() {
         ertangle_core::Event::SessionCommands {
             session: "ses_test".into(),
             commands: vec!["context".into()],
+            details: Vec::new(),
         },
     );
     apply(
@@ -3462,23 +3555,15 @@ fn native_commands_read_as_commands_with_their_output() {
     assert_eq!(buf[5], "❯ /nope", "unreported stays a typed prompt");
 
     let text = render(&mut app);
-    assert!(text.contains("⌘ /context"), "{text}");
+    assert!(text.contains("┃ /context"), "{text}");
     assert!(text.contains("⎿ "), "output gutter: {text}");
     assert!(text.contains("Category"), "{text}");
     assert!(!text.contains("|---|"), "table rendered: {text}");
 
-    // The hint names the agent the command belongs to.
-    app.mode = Mode::Command;
-    app.command_slash = true;
-    app.input = "conte".into();
+    app.mode = Mode::Prompt;
+    app.input = "/conte".into();
     let hints = crate::commands::line_hints(&app);
-    let kind = app.state.sessions["ses_test"].kind.id();
-    assert!(
-        hints
-            .iter()
-            .any(|(n, d)| n == "context" && d.contains(kind)),
-        "{hints:?}"
-    );
+    assert_eq!(hints, [("context".to_string(), String::new())]);
 }
 
 /// Sample app whose selected session reported `compact`, `context` and `model` (shared with ertangle's `:model`).
@@ -3490,6 +3575,7 @@ fn app_with_agent_commands() -> App {
         event: ertangle_core::Event::SessionCommands {
             session: "ses_test".into(),
             commands: vec!["compact".into(), "context".into(), "model".into()],
+            details: Vec::new(),
         },
     });
     app.selected = 0;
@@ -3536,8 +3622,7 @@ fn colon_lists_only_ertangle_commands() {
     let (mut w, _peer) = pair_writer();
     press(&mut app, &mut w, ':');
     assert_eq!(app.mode, Mode::Command);
-    assert!(!app.command_slash);
-    assert!(app.status.contains("spawn"), "{}", app.status);
+    assert!(!app.on_slash_side());
     app.input = "co".into();
     let names: Vec<String> = crate::commands::line_hints(&app)
         .into_iter()
@@ -3560,7 +3645,7 @@ fn colon_lists_only_ertangle_commands() {
     crate::input::complete_command_for_test(&mut app);
     assert_eq!(app.input, " :copy ");
     let text = render(&mut app);
-    assert!(text.contains(" :  :copy"), "colon prompt: {text}");
+    assert!(text.contains("  : :copy"), "colon prompt: {text}");
     assert!(text.replace(' ', "").contains("ertangle命令"), "{text}");
 }
 
@@ -3569,49 +3654,31 @@ fn slash_lists_only_the_agents_commands() {
     let mut app = app_with_agent_commands();
     let (mut w, _peer) = pair_writer();
     press(&mut app, &mut w, '/');
-    assert_eq!(app.mode, Mode::Command);
-    assert!(app.command_slash);
+    assert_eq!((app.mode, app.input.as_str()), (Mode::Prompt, "/"));
     let kind = app.state.sessions["ses_test"].kind.id().to_string();
-    assert!(app.status.contains(&kind), "{}", app.status);
-    app.input = "co".into();
+    assert!(app.status.is_empty(), "{}", app.status);
+    app.input = "/co".into();
     let h = crate::commands::line_hints(&app);
     let names: Vec<&str> = h.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["compact", "context"]);
-    assert!(h.iter().all(|(_, d)| d.contains(&kind)), "{h:?}");
-    app.input = "".into();
+    // Nothing was described, so the column stays empty.
+    assert!(h.iter().all(|(_, d)| d.is_empty()), "{h:?}");
+    app.input = "/".into();
     assert_eq!(crate::commands::line_hints(&app).len(), 3);
-    // Tab: unique completion, common prefix with candidates, and ertangle names are not offered.
-    app.input = "compa".into();
-    crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "compact ");
-    app.input = "co".into();
-    crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "co");
-    assert!(
-        app.status.contains("compact") && app.status.contains("context"),
-        "{}",
-        app.status
-    );
-    app.input = "cop".into();
-    crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "cop", "ertangle's copy is not an agent command");
     // The prompt and the hint box title name the side and the agent.
-    app.input = "co".into();
+    app.input = "/co".into();
     let text = render(&mut app);
-    assert!(text.contains(" / co"), "slash prompt: {text}");
+    assert!(text.contains("  > /co"), "slash prompt: {text}");
     let squashed = text.replace(' ', "");
-    assert!(
-        squashed.contains(&format!("╭{kind}指令(Tab自動完成)╮")),
-        "{text}"
-    );
+    assert!(squashed.contains(&format!("╭{kind}指令╮")), "{text}");
     assert!(!squashed.contains("ertangle命令"), "{text}");
 }
 
 #[test]
 fn slash_hints_say_when_there_is_nothing_to_list() {
     let mut app = sample_app(&[]);
-    app.mode = Mode::Command;
-    app.command_slash = true;
+    app.mode = Mode::Prompt;
+    app.input = "/".into();
     let h = crate::commands::line_hints(&app);
     assert_eq!(h.len(), 1, "{h:?}");
     assert!(
@@ -3724,7 +3791,7 @@ fn every_other_entry_to_the_command_line_is_the_colon_side() {
     let mut app = app_with_agent_commands();
     let (mut w, _peer) = pair_writer();
     press(&mut app, &mut w, '/');
-    assert!(app.command_slash);
+    assert!(app.on_slash_side());
     app.mode = Mode::Normal;
     handle_key(
         &mut app,
@@ -4042,10 +4109,9 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
         buf.contains("@remote_box"),
         "遠端 session 應顯示 @remote_box 標記：{buf}"
     );
-    assert!(buf.contains("● local"), "標題列應顯示 local 連線燈號");
     assert!(
-        buf.contains("● remote_box"),
-        "標題列應顯示 remote_box 連線燈號"
+        !buf.contains("● local") && !buf.contains("● remote_box"),
+        "connected hosts are not worth a mention: {buf}"
     );
 }
 
@@ -4138,10 +4204,7 @@ fn multi_host_logical_scope_filters_tasks_and_bus() {
     assert_eq!(app.home_project, "/work/app");
     assert_eq!(crate::tasks::visible_task_ids(&app), ["t_web"]);
     assert_eq!(crate::tasks::active_bus_task_ids(&app), ["t_web"]);
-    assert_eq!(crate::tasks::open_task_count(&app), 1);
     assert_eq!(bus(&app), ["m_web"]);
-    let m = crate::flow::build_flow_model(&app, ertangle_core::now_millis());
-    assert_eq!((m.summary.tasks_doing, m.summary.tasks_blocked), (0, 1));
 }
 
 /// Adds a session rooted at `root` to `host` of a [`two_host_app`].
@@ -4171,7 +4234,6 @@ fn project_panel_for_remote_host_ignores_local_home_project() {
         !text.contains("他案"),
         "no other-project badge on remote: {text}"
     );
-    assert!(text.contains("remote_box"), "host name in switcher: {text}");
 }
 
 #[test]
@@ -4222,7 +4284,7 @@ fn ctrl_o_cycles_spawn_host_and_cwd() {
 }
 
 #[test]
-fn spawn_title_drops_hints_then_cwd_to_fit_width() {
+fn spawn_title_drops_the_cwd_to_fit_width() {
     use unicode_width::UnicodeWidthStr;
     let mut app = two_host_app();
     app.spawn_host = Some("local".into());
@@ -4231,9 +4293,11 @@ fn spawn_title_drops_hints_then_cwd_to_fit_width() {
 
     let wide = crate::draw::spawn_title(&app, 200);
     assert!(
-        wide.contains("some_project") && wide.contains("Ctrl-O"),
+        wide.contains("some_project") && !wide.contains("Ctrl-"),
         "{wide}"
     );
+    app.mode = Mode::Spawn;
+    assert!(crate::hints::current(&app).contains(&"Ctrl-O 主機".to_string()));
     let narrow = crate::draw::spawn_title(&app, 58);
     assert!(narrow.width() <= 58, "{narrow}");
     assert!(
@@ -4414,7 +4478,7 @@ fn multi_host_router_routes_session_requests_to_owning_host() {
 fn markdown_links_are_clickable_by_label_without_raw_url() {
     let app = sample_app(&["check [index.html](file:///path/to/index.html) now"]);
     let id: SessionId = "ses_test".into();
-    let (lines, links) = build_transcript_lines(&app, &id, 80);
+    let (lines, links, _) = build_transcript_lines(&app, &id, 80);
     let text = lines[0]
         .spans
         .iter()
@@ -4519,77 +4583,143 @@ fn spawn_mode_ctrl_t_toggles_worktree_and_ctrl_w_still_deletes_word() {
 }
 
 #[test]
-fn visible_transcript_with_active_tool_and_subagent() {
-    use ertangle_core::ActiveTool;
-    let now = ertangle_core::now_millis();
-
-    let src: Vec<String> = vec![
-        "start".into(),
-        "▸ Bash echo 1".into(),
-        "  ✓ 1".into(),
-        "▸ Bash echo 2".into(),
-        "  ✓ 2".into(),
-        "▸ Bash sleep 60".into(),
-    ];
-
-    let active = vec![ActiveTool {
+fn a_call_in_flight_is_only_in_the_live_row() {
+    let src: Vec<String> = [
+        "start",
+        "▸ Bash echo 1",
+        "  ✓ 1",
+        "▸ Bash echo 2",
+        "  ✓ 2",
+        "▸ Bash sleep 60",
+    ]
+    .map(String::from)
+    .to_vec();
+    let call = ertangle_core::ActiveTool {
         name: "Bash".into(),
         summary: "sleep 60".into(),
-        started_ms: now.saturating_sub(12_000),
+        started_ms: ertangle_core::now_millis().saturating_sub(12_000),
         is_subagent: false,
         launched: false,
-    }];
-
-    // In collapsed mode: first two succeeded calls collapse into one line, active `sleep 60` shows standalone at the bottom.
-    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &active);
-    assert_eq!(folded.len(), 3, "{folded:?}");
-    assert_eq!(folded[0], "start");
-    assert!(folded[1].contains("工具 ×2 (✓2)"), "{folded:?}");
-    assert!(
-        folded[2].contains("▸ [執行中] Bash: sleep 60 (12s)"),
-        "{folded:?}"
+    };
+    let tools = [call.clone()];
+    let shown = |len: usize, show_tools: bool, live: Live| {
+        let now = Now {
+            live,
+            tools: &tools,
+        };
+        crate::app::visible_transcript(src[..len].iter(), &filter(false, show_tools, false), now)
+            .join("\n")
+    };
+    assert_eq!(
+        shown(6, false, Live::Tool),
+        "start\n▸ 2 個工具 · Bash echo 2"
+    );
+    assert_eq!(shown(4, false, Live::Tool), "start\n▸ Bash echo 1");
+    assert_eq!(shown(2, false, Live::Tool), "start");
+    assert_eq!(shown(6, true, Live::Tool), src[..5].join("\n"));
+    // Without a live row the transcript shows it itself.
+    assert_eq!(
+        shown(6, false, Live::Nothing),
+        "start\n▸ 3 個工具 · Bash sleep 60"
     );
 
-    // Native subagent test.
-    let sub_active = vec![ActiveTool {
+    let lines: Vec<&str> = src.iter().map(String::as_str).collect();
+    let mut app = sample_app(&lines);
+    app.state.sessions.get_mut("ses_test").unwrap().active_tools = vec![call];
+    let (_, text) = render_size(&mut app, 120, 24);
+    assert!(text.contains(" Bash: sleep 60 (12s)"), "{text}");
+    assert_eq!(text.matches("sleep 60").count(), 1, "{text}");
+    assert!(!squash(&text).contains("思考中"), "{text}");
+
+    // A session that waits for the user has no animated row.
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::WaitingApproval;
+    app.md_cache = None;
+    let (_, text) = render_size(&mut app, 120, 24);
+    assert!(!text.contains("(12s)"), "{text}");
+    assert!(text.contains("Bash sleep 60"), "{text}");
+}
+
+#[test]
+fn launched_subagents_are_listed_after_the_completed_calls() {
+    let src: Vec<String> = vec!["▸ Task audit".into(), "  ✓ ok".into()];
+    let tools = [ertangle_core::ActiveTool {
         name: "Task".into(),
         summary: "audit codebase".into(),
-        started_ms: now.saturating_sub(5_000),
+        started_ms: 0,
         is_subagent: true,
-        launched: false,
-    }];
-    let sub_src: Vec<String> = vec!["start".into(), "▸ Task audit codebase".into()];
-    let sub_folded =
-        crate::app::visible_transcript(sub_src.iter(), &filter(false, false, false), &sub_active);
-    assert_eq!(sub_folded.len(), 2, "{sub_folded:?}");
-    assert!(
-        sub_folded[1].contains("▸ [subagent] Task: audit codebase (5s)"),
-        "{sub_folded:?}"
-    );
-
-    // A launched subagent keeps the completed calls and appends its own line.
-    let launched = vec![ActiveTool {
         launched: true,
-        ..sub_active[0].clone()
     }];
-    let done_src: Vec<String> = vec!["▸ Task audit codebase".into(), "  ✓ ok".into()];
     for show_tools in [false, true] {
-        let shown = crate::app::visible_transcript(
-            done_src.iter(),
-            &filter(false, show_tools, false),
-            &launched,
-        );
-        assert_eq!(
-            shown.first().map(|l| l.as_ref()),
-            Some("▸ Task audit codebase")
-        );
-        assert!(
-            shown
-                .last()
-                .is_some_and(|l| l.starts_with("▸ [subagent·launched] Task")),
-            "{shown:?}"
-        );
+        let now = Now {
+            live: Live::Thinking,
+            tools: &tools,
+        };
+        let shown =
+            crate::app::visible_transcript(src.iter(), &filter(false, show_tools, false), now);
+        assert_eq!(shown.first().unwrap(), "▸ Task audit");
+        assert_eq!(shown.last().unwrap(), "▸ 背景執行中 · Task: audit codebase");
     }
+}
+
+#[test]
+fn folded_activity_takes_one_row_and_expanded_calls_wrap() {
+    let long = "y".repeat(300);
+    let (call, thought, failure) = (
+        format!("▸ Bash {long}"),
+        format!("⋯ {long}"),
+        format!("  ✗ {long}"),
+    );
+    let mut app = sample_app(&[&call, "  ✓ ok", "text", &thought, "text", &failure]);
+    let count = |app: &App, start: &str| {
+        let lines = &app.md_cache.as_ref().unwrap().lines;
+        let first = lines
+            .iter()
+            .position(|l| l.to_string().starts_with(start))
+            .unwrap();
+        let rest = lines[first + 1..].iter();
+        let more = rest.take_while(|l| l.to_string().starts_with('y')).count();
+        (more + 1, lines[first].to_string().ends_with('…'))
+    };
+    let _ = render_size(&mut app, 100, 40);
+    assert_eq!(count(&app, "▸ Bash"), (1, true));
+    assert_eq!(count(&app, "▸ 思考"), (1, true));
+    assert!(count(&app, "  ✗").0 > 1, "the reason of a failure is kept");
+
+    app.show_tools = true;
+    app.md_cache = None;
+    let _ = render_size(&mut app, 100, 40);
+    assert!(count(&app, "▸ Bash").0 > 1);
+    assert_eq!(count(&app, "▸ 思考"), (1, true));
+}
+
+#[test]
+fn the_current_thought_is_only_in_the_live_row() {
+    let mut app = sample_app(&["answer", "⋯ reading the code"]);
+    let (term, text) = render_size(&mut app, 120, 24);
+    assert_eq!(text.matches("reading the code").count(), 1, "{text}");
+    assert!(squash(&text).contains("思考中·readingthecode"), "{text}");
+    // Colour: the animation says running, the text is secondary.
+    let area = app.transcript_area;
+    let buf = term.backend().buffer();
+    let y = (area.y..area.bottom())
+        .find(|y| row_text(&term, *y).contains("reading"))
+        .unwrap();
+    assert_eq!(buf[(area.x + 1, y)].fg, app.theme.success);
+    assert_eq!(buf[(area.x + 3, y)].fg, app.theme.muted);
+
+    // Expanded thoughts are in the transcript already.
+    app.show_thoughts = true;
+    app.md_cache = None;
+    let (_, text) = render_size(&mut app, 120, 24);
+    assert_eq!(text.matches("reading the code").count(), 1, "{text}");
+    assert!(squash(&text).contains("思考中..."), "{text}");
+
+    // An idle session has no live row, so the thought is folded into the transcript.
+    app.show_thoughts = false;
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
+    app.md_cache = None;
+    let (_, text) = render_size(&mut app, 120, 24);
+    assert!(squash(&text).contains("▸思考·readingthecode"), "{text}");
 }
 
 #[test]
@@ -5067,7 +5197,7 @@ fn project_panel_shows_collaboration_running_and_hides_empty() {
     app.state.tasks.insert(t.id.clone(), t);
     let txt = lines_text(&crate::project::project_panel_lines(&app, 100_000));
     assert!(
-        txt.contains("協作") && txt.contains("↳ ○ worker/web"),
+        txt.contains("協作") && txt.contains("└─○ worker/web"),
         "{txt}"
     );
     assert!(txt.contains("編輯中") && txt.contains("doing: Fix web scope"));
@@ -5627,7 +5757,7 @@ fn transcript_perf_report() {
     let width = 100;
 
     // Warm up
-    let _ = crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), &[]);
+    let _ = crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), Now::default());
     let _ = crate::draw::build_transcript_lines(&app, &id, width);
 
     let runs = 11;
@@ -5637,13 +5767,14 @@ fn transcript_perf_report() {
 
     for _ in 0..runs {
         let t0 = std::time::Instant::now();
-        let vis = crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), &[]);
+        let vis =
+            crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), Now::default());
         let elapsed_vis = t0.elapsed();
         vis_durations.push(elapsed_vis);
         std::hint::black_box(&vis);
 
         let t1 = std::time::Instant::now();
-        let (built_lines, built_links) = crate::draw::build_transcript_lines(&app, &id, width);
+        let (built_lines, built_links, _) = crate::draw::build_transcript_lines(&app, &id, width);
         let elapsed_build = t1.elapsed();
         build_durations.push(elapsed_build);
         std::hint::black_box((&built_lines, &built_links));
@@ -5745,7 +5876,7 @@ fn append_only_incremental_rebuild_matches_cold_rebuild() {
     let cache = app.md_cache.as_ref().unwrap();
 
     // Cold full rebuild
-    let (cold_lines, cold_links) = crate::draw::build_transcript_lines(&app, &id, width);
+    let (cold_lines, cold_links, _) = crate::draw::build_transcript_lines(&app, &id, width);
 
     // Compare lines
     let inc_text = transcript_lines_to_plain(&cache.lines);
@@ -5814,7 +5945,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
 
     // 2. Width change to 60
     crate::draw::update_transcript_cache(&mut app, &id, 60, 60);
-    let (cold_lines_w, cold_links_w) = crate::draw::build_transcript_lines(&app, &id, 60);
+    let (cold_lines_w, cold_links_w, _) = crate::draw::build_transcript_lines(&app, &id, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_w)
@@ -5824,7 +5955,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
     // 3. Raw mode toggle
     app.raw_md = true;
     crate::draw::update_transcript_cache(&mut app, &id, 60, 60);
-    let (cold_lines_raw, _) = crate::draw::build_transcript_lines(&app, &id, 60);
+    let (cold_lines_raw, _, _) = crate::draw::build_transcript_lines(&app, &id, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_raw)
@@ -5834,7 +5965,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
     // 4. show_tools toggle
     app.show_tools = true;
     crate::draw::update_transcript_cache(&mut app, &id, 60, 60);
-    let (cold_lines_tools, _) = crate::draw::build_transcript_lines(&app, &id, 60);
+    let (cold_lines_tools, _, _) = crate::draw::build_transcript_lines(&app, &id, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_tools)
@@ -5844,7 +5975,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
     // 5. show_thoughts toggle
     app.show_thoughts = true;
     crate::draw::update_transcript_cache(&mut app, &id, 60, 60);
-    let (cold_lines_thoughts, _) = crate::draw::build_transcript_lines(&app, &id, 60);
+    let (cold_lines_thoughts, _, _) = crate::draw::build_transcript_lines(&app, &id, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_thoughts)
@@ -5860,7 +5991,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
         VecDeque::from(vec!["hello from ses2".to_string()]),
     );
     crate::draw::update_transcript_cache(&mut app, &id2, 60, 60);
-    let (cold_lines_s2, _) = crate::draw::build_transcript_lines(&app, &id2, 60);
+    let (cold_lines_s2, _, _) = crate::draw::build_transcript_lines(&app, &id2, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_s2)
@@ -5886,11 +6017,13 @@ fn tool_folding_identical_for_show_tools_false() {
     app.show_tools = false;
     crate::draw::update_transcript_cache(&mut app, &id, width, width as u16);
     let cache_text = transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines);
-    let (cold_lines, _) = crate::draw::build_transcript_lines(&app, &id, width);
+    let (cold_lines, _, _) = crate::draw::build_transcript_lines(&app, &id, width);
     let cold_text = transcript_lines_to_plain(&cold_lines);
 
     assert_eq!(cache_text, cold_text);
-    assert!(cache_text.iter().any(|l| l.contains("工具 ×3 (✓3)")));
+    assert!(cache_text
+        .iter()
+        .any(|l| l == "▸ 3 個工具 · run_cmd: cargo test"));
 }
 
 #[test]
@@ -5961,6 +6094,7 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
 
     // Live parent session in /work/alpha
     let s_parent_live = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -5991,6 +6125,7 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -6091,6 +6226,7 @@ fn test_resume_picker_tab_toggle_and_project_command() {
 
     let now = ertangle_core::now_millis();
     let s_ended = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -6121,6 +6257,7 @@ fn test_resume_picker_tab_toggle_and_project_command() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -6195,6 +6332,7 @@ fn test_question_picker_single_and_multi_select() {
     let mut app = test_app();
     let (mut w, _rx) = pair_writer();
     let s = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -6225,6 +6363,7 @@ fn test_question_picker_single_and_multi_select() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -6394,6 +6533,7 @@ fn test_multiple_questions_per_session_answered_sequentially() {
 
 fn make_test_session(id: &str) -> Session {
     Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -6424,6 +6564,7 @@ fn make_test_session(id: &str) -> Session {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -6754,7 +6895,7 @@ fn question_docked_above_input_hides_selected_banner() {
         .unwrap();
     assert!(top > 15, "picker should sit near the bottom, got row {top}");
     assert!(
-        !all.iter().any(|r| r.contains("⏸")),
+        !all.iter().any(|r| r.contains("◆")),
         "banner for the open question must be hidden"
     );
 }
@@ -7153,13 +7294,6 @@ fn flow_model() -> crate::flow::FlowModel {
     root.queued = 1;
     let child = flow_node("b", "child-agent", 1, SessionStatus::WaitingApproval);
     crate::flow::FlowModel {
-        summary: crate::flow::FlowSummary {
-            live: 2,
-            busy: 1,
-            waiting: 1,
-            messages_in_window: 5,
-            ..Default::default()
-        },
         nodes: vec![root, child],
         ended_folded: 4,
         edges: vec![
@@ -7190,7 +7324,15 @@ fn flow_model() -> crate::flow::FlowModel {
 fn render_flow(model: &crate::flow::FlowModel, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| {
-        crate::flow::draw_flow(f, f.area(), model, 1, true, &crate::theme::Theme::default())
+        crate::flow::draw_flow(
+            f,
+            f.area(),
+            model,
+            1,
+            true,
+            0,
+            &crate::theme::Theme::default(),
+        )
     })
     .unwrap();
     buffer_text(&term)
@@ -7202,7 +7344,6 @@ fn flow_renders_sections() {
     let text = render_flow(&flow_model(), 100, 24).replace(' ', "");
     for want in [
         "Flow",
-        "2運作中",
         "root-agent",
         "✉2",
         "⧗1",
@@ -7218,7 +7359,7 @@ fn flow_renders_sections() {
     ] {
         assert!(text.contains(want), "missing {want:?} in {text}");
     }
-    assert!(text.contains("⏸child-agent"));
+    assert!(text.contains("◆child-agent"));
 }
 
 #[test]
@@ -7345,11 +7486,11 @@ fn flow_l_toggles_graph_and_list() {
     let (mut w, _peer) = pair_writer();
     key(&mut app, &mut w, KeyCode::Char('F'));
     let graph = render(&mut app);
-    assert!(graph.contains('╔'), "graph mode draws the cursor box");
+    assert!(graph.contains('╭'), "graph mode draws the cursor box");
     key(&mut app, &mut w, KeyCode::Char('l'));
     assert!(app.flow_list);
     let list = render(&mut app);
-    assert!(!list.contains('╔'));
+    assert!(!list.contains('╭'));
     assert!(list.contains("worker"));
     key(&mut app, &mut w, KeyCode::Char('l'));
     assert!(!app.flow_list);
@@ -7984,26 +8125,18 @@ fn picker_filter_is_a_text_input_with_cursor_and_placeholder() {
 }
 
 #[test]
-fn folder_browser_hides_home_row_in_home_and_shows_hint_bottom_right() {
+fn folder_browser_hides_home_row_in_home_and_lists_keys_on_status_line() {
     let mut app = test_app();
     let (mut w, _rx) = pair_writer();
     let tmp = ertangle_test_support::temp_dir("dir_hint");
 
-    // Bottom-right Enter hint: on the last border row, right-aligned.
+    // The keys of the browser are on the status line.
     open_browser_at(&mut app, &mut w, &tmp);
-    let (term, text) = render_size(&mut app, 100, 30);
-    let hint = squash("Enter 開啟 · Tab 進入 · Esc 取消");
-    assert!(squash(&text).contains(&hint));
-    let buf = term.backend().buffer();
-    let bottom_row = (0..buf.area.height)
-        .map(|y| row_text(&term, y))
-        .find(|r| squash(r).contains(&hint))
-        .unwrap();
-    assert!(!bottom_row.trim_end().is_empty());
-    let hint_col = bottom_row.find("Enter").unwrap();
+    let (term, _) = render_size(&mut app, 100, 30);
+    let status = squash(&row_text(&term, 29));
     assert!(
-        hint_col > bottom_row.len() / 2,
-        "提示應在選擇器右半部：{bottom_row:?}"
+        status.contains(&squash("Enter 開啟 · Esc 取消 · Tab 進入")),
+        "{status}"
     );
     assert!(!app.picker.as_ref().unwrap().title.contains("Enter"));
     key(&mut app, &mut w, KeyCode::Esc);
@@ -8162,35 +8295,17 @@ fn quota_spans_ignores_3p_windows() {
 }
 
 #[test]
-fn header_shows_flow_tab_only_while_active() {
+fn header_shows_the_way_back_only_outside_overview() {
     let mut app = sample_app(&[]);
-    let (term, _) = render_size(&mut app, 120, 40);
-    let tabs = row_text(&term, 1);
-    assert!(!tabs.contains("Flow"), "opened on demand: {tabs}");
+    let (term, _) = render_size(&mut app, 120, 29);
+    assert_eq!(row_text(&term, 1).trim(), "");
+    assert!(app.view_tab_areas.is_empty());
 
     app.view = CenterView::Flow;
-    let (term, _) = render_size(&mut app, 120, 40);
-    let tabs = row_text(&term, 1);
-    assert!(tabs.starts_with(" Overview   Flow "), "{tabs}");
-    assert!(
-        !tabs.contains("(F)") && !tabs.contains("(g)") && !tabs.contains('['),
-        "no key hints or brackets on the view tabs: {tabs}"
-    );
-    let (flow, _) = app
-        .view_tab_areas
-        .iter()
-        .find(|(_, v)| *v == CenterView::Flow)
-        .unwrap();
-    let (overview, _) = app
-        .view_tab_areas
-        .iter()
-        .find(|(_, v)| *v == CenterView::Transcript)
-        .unwrap();
-    let cell = |r: &Rect| term.backend().buffer()[(r.x + 1, r.y)].clone();
-    assert_eq!(cell(flow).fg, app.theme.accent);
-    assert!(cell(flow).modifier.contains(Modifier::UNDERLINED));
-    assert_ne!(cell(overview).fg, app.theme.accent);
-    assert!(!cell(overview).modifier.contains(Modifier::UNDERLINED));
+    let (term, _) = render_size(&mut app, 120, 29);
+    let row = row_text(&term, 1);
+    assert_eq!(row.trim(), "‹ Overview", "{row}");
+    assert_eq!(app.view_tab_areas.len(), 1);
 }
 
 /// Text of the two header rows.
@@ -8204,72 +8319,41 @@ fn header_is_two_rows_with_and_without_the_strip() {
     app.home_project = "/work/p01".into();
     app.scope_here = true;
     app.set_layout(LayoutMode::Two);
-    let (term, _) = render_size(&mut app, 120, 30);
+    let (term, _) = render_size(&mut app, 120, 29);
     let scope = row_text(&term, 0);
-    assert!(scope.contains(" 1 p01 ● "), "{scope}");
-    assert!(
-        scope.trim_end().ends_with("1/1 live · 0 tasks · $0.00"),
-        "{scope}"
-    );
+    assert!(scope.contains("  1 p01 "), "{scope}");
+    assert!(!scope.contains("live") && !scope.contains('$'), "{scope}");
     let views = row_text(&term, 1);
-    assert_eq!(views.trim(), "Overview", "the others open on demand");
+    assert_eq!(views.trim(), "", "blank while there is nothing to say");
     let header = header_rows(&term);
     assert!(!header.contains("ertangle"), "no product badge: {header}");
     assert_eq!(header.matches("p01").count(), 1, "{header}");
     assert_eq!(app.sessions_area.y, 2, "the main area starts on row 2");
     assert!(app.strip_areas.iter().all(|(r, _)| r.y == 0));
-    assert!(app.view_tab_areas.iter().all(|(r, _)| r.y == 1));
+    assert!(app.view_tab_areas.is_empty(), "no way back from Overview");
 
     // One project: no strip, the name as plain text, still two rows.
     app.state.sessions.retain(|id, _| id == "ses_p01");
-    let (term, _) = render_size(&mut app, 120, 30);
+    let (term, _) = render_size(&mut app, 120, 29);
     assert!(app.strip_areas.is_empty());
     let scope = row_text(&term, 0);
-    assert!(scope.starts_with(" p01 "), "{scope}");
-    assert!(
-        scope.trim_end().ends_with("1/1 live · 0 tasks · $0.00"),
-        "{scope}"
-    );
+    assert!(scope.starts_with("  p01 "), "{scope}");
+    assert!(!scope.contains("live") && !scope.contains('$'), "{scope}");
     let header = header_rows(&term);
     assert_eq!(header.matches("p01").count(), 1, "{header}");
-    assert!(row_text(&term, 1).starts_with(" Overview "));
+    assert_eq!(row_text(&term, 1).trim(), "");
     assert_eq!(app.sessions_area.y, 2);
+
+    // A tall screen has one blank row above the scope.
+    let (term, _) = render_size(&mut app, 120, 30);
+    assert_eq!(row_text(&term, 0).trim(), "");
+    assert!(row_text(&term, 1).starts_with("  p01 "));
+    assert_eq!(row_text(&term, 2).trim(), "");
+    assert_eq!(app.sessions_area.y, 3);
 }
 
 #[test]
-fn header_summary_drops_cost_then_tasks_then_sessions() {
-    let mut app = many_projects_app(1);
-    app.home_project = "/work/p01".into();
-    app.scope_here = true;
-    // " p01", a two-column gap, then the summary and its trailing space.
-    for (width, want) in [
-        (33, Some("1/1 live · 0 tasks · $0.00")),
-        (32, Some("1/1 live · 0 tasks")),
-        (24, Some("1/1 live")),
-        (14, None),
-    ] {
-        let (term, _) = render_size(&mut app, width, 30);
-        let scope = row_text(&term, 0);
-        match want {
-            Some(want) => assert!(scope.trim_end().ends_with(want), "{width}: {scope}"),
-            None => assert_eq!(scope.trim(), "p01", "{width}"),
-        }
-    }
-
-    // With a strip the summary gives way before the strip hides chips.
-    let mut app = many_projects_app(3);
-    app.home_project = "/work/p01".into();
-    app.scope_here = true;
-    let entries = crate::strip::entries(&app);
-    let strip_w = crate::strip::min_width(&entries) as u16;
-    let (term, _) = render_size(&mut app, strip_w + 2 + 19, 30);
-    let scope = row_text(&term, 0);
-    assert!(scope.trim_end().ends_with("1/1 live · 0 tasks"), "{scope}");
-    assert!(!scope.contains('$') && !scope.contains('+'), "{scope}");
-}
-
-#[test]
-fn header_quota_sits_in_the_summary_and_drops_first() {
+fn header_quota_is_clickable_and_drops_when_it_does_not_fit() {
     use ertangle_core::{Quota, QuotaWindow};
     let mut app = many_projects_app(1);
     app.home_project = "/work/p01".into();
@@ -8292,16 +8376,10 @@ fn header_quota_sits_in_the_summary_and_drops_first() {
         );
     }
     let quota = "claude:5h 剩58% · codex:5h 剩5%";
-    let full = format!("{quota} · 1/1 live · 0 tasks · $0.00");
-    // " p01", a two-column gap, then the summary and its trailing space.
-    let full_w = 4 + 2 + unicode_width::UnicodeWidthStr::width(full.as_str()) as u16 + 1;
-    for (width, want) in [
-        (full_w, full.as_str()),
-        (full_w - 1, "1/1 live · 0 tasks · $0.00"),
-        (32, "1/1 live · 0 tasks"),
-        (24, "1/1 live"),
-    ] {
-        let (term, _) = render_size(&mut app, width, 30);
+    // "  p01", a two-column gap, then the quotas and its trailing space.
+    let full_w = 5 + 2 + unicode_width::UnicodeWidthStr::width(quota) as u16 + 1;
+    for (width, want) in [(full_w, quota), (full_w - 1, "p01")] {
+        let (term, _) = render_size(&mut app, width, 29);
         let scope = squash(&row_text(&term, 0));
         assert!(scope.ends_with(&squash(want)), "{width}: {scope}");
         assert!(
@@ -8309,7 +8387,7 @@ fn header_quota_sits_in_the_summary_and_drops_first() {
             "{width}: quota left row 2"
         );
     }
-    let (term, _) = render_size(&mut app, full_w, 30);
+    let (term, _) = render_size(&mut app, full_w, 29);
     let cell = |x: u16, y: u16| term.backend().buffer()[(x, y)].clone();
     // The quota is the click target for the panel and keeps its warning colour when low.
     let q = app.quota_area;
@@ -8321,32 +8399,31 @@ fn header_quota_sits_in_the_summary_and_drops_first() {
     assert_eq!(cell(low_x, 0).fg, app.theme.error);
     assert_eq!(cell(q.x, 0).fg, app.theme.label);
     // Dropped: nothing to click.
-    let (_term, _) = render_size(&mut app, full_w - 1, 30);
+    let (_term, _) = render_size(&mut app, full_w - 1, 29);
     assert_eq!(app.quota_area.width, 0);
 }
 
 #[test]
-fn header_view_tabs_shorten_before_extras_are_cut() {
+fn header_back_label_shortens_before_extras_are_cut() {
     let mut app = sample_app(&[]);
     app.raw_md = true;
-    // A view opened on demand has a tab while it is shown.
     app.view = CenterView::Worktrees;
-    let (term, _) = render_size(&mut app, 120, 30);
-    let views = row_text(&term, 1);
+    let (term, _) = render_size(&mut app, 120, 29);
+    let row = row_text(&term, 1);
     assert!(
-        views.contains(" Worktrees ") && views.contains("[raw]"),
-        "{views}"
+        row.contains(" ‹ Overview ") && row.contains("[raw]"),
+        "{row}"
     );
 
-    let (term, _) = render_size(&mut app, 24, 30);
-    let views = row_text(&term, 1);
-    assert!(views.starts_with(" O   W "), "{views}");
-    assert!(views.contains("[raw]"), "{views}");
-    assert_eq!(app.view_tab_areas.len(), 2);
+    let (term, _) = render_size(&mut app, 14, 29);
+    let row = row_text(&term, 1);
+    assert!(!row.contains("Overview"), "{row}");
+    assert!(row.contains('‹') && row.contains("[raw]"), "{row}");
+    assert_eq!(app.view_tab_areas.len(), 1);
 }
 
 #[test]
-fn header_overview_tab_click_leaves_the_current_view() {
+fn header_back_label_click_leaves_the_current_view() {
     let mut app = sample_app(&[]);
     let (mut w, _peer) = pair_writer();
     for view in [CenterView::Diff, CenterView::Flow] {
@@ -8360,82 +8437,50 @@ fn header_overview_tab_click_leaves_the_current_view() {
         handle_mouse(&mut app, &mut w, click_at(area.x + 1, area.y)).unwrap();
         assert_eq!(app.view, CenterView::Transcript, "from {view:?}");
     }
-    // Clicking the current view keeps it (Flow does not toggle back).
-    app.view = CenterView::Flow;
-    let _ = render_size(&mut app, 120, 30);
-    let (area, _) = *app
-        .view_tab_areas
-        .iter()
-        .find(|(_, v)| *v == CenterView::Flow)
-        .unwrap();
-    handle_mouse(&mut app, &mut w, click_at(area.x, area.y)).unwrap();
-    assert_eq!(app.view, CenterView::Flow);
 }
 
 #[test]
 fn header_keeps_the_host_filter_visible() {
     let mut app = two_host_app();
     app.host_filter = Some("remote_box".into());
-    let (term, _) = render_size(&mut app, 140, 40);
+    let (term, _) = render_size(&mut app, 140, 29);
     let scope = row_text(&term, 0);
     assert!(scope.contains("@remote_box"), "{scope}");
-    assert!(app.header_host_areas.iter().all(|(r, _)| r.y == 1));
+    assert!(app.header_host_areas.iter().all(|(r, _)| r.y == 0));
 
     app.host_filter = None;
-    let (term, _) = render_size(&mut app, 140, 40);
+    let (term, _) = render_size(&mut app, 140, 29);
     assert!(!row_text(&term, 0).contains('@'));
 }
 
 #[test]
-fn adaptive_three_column_expansion() {
+fn wide_auto_layout_docks_the_right_column_only_on_request() {
     let mut app = sample_app(&["echo 1"]);
     app.scope_here = true;
-    app.home_project = "/work/app".into();
-    if let Some(s) = app.state.sessions.get_mut("ses_test") {
-        s.cwd = "/work/app".into();
-    }
-    // Add a second live session so live count >= 2.
-    let mut s2 = app.state.sessions.get("ses_test").unwrap().clone();
-    s2.id = "ses_test2".into();
-    s2.cwd = "/work/app".into();
-    s2.label = "worker2".into();
-    s2.status = SessionStatus::Busy;
-    app.state.sessions.insert("ses_test2".into(), s2);
+    app.home_project = "/tmp".into();
+    let shows_flow = |text: &str| squash(text).contains(&squash("Flow ·"));
 
-    assert_eq!(app.layout, LayoutMode::Two);
-    assert!(!app.layout_pinned);
+    // The transcript has the room to itself, however wide the terminal is.
+    let (_, calm) = render_size(&mut app, 160, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    assert!(!shows_flow(&calm), "{calm}");
+    let full = app.transcript_area.width;
 
-    // >= 130 width with 2 live sessions adapts to Three (showing Flow).
-    let (_, wide) = render_size(&mut app, 130, 40);
-    assert!(
-        squash(&wide).contains(&squash("Flow ·")),
-        "wide terminal adapts to Three: {wide}"
-    );
+    // Asked for, the right column sits beside the transcript.
+    app.toggle_bus();
+    let (_, docked) = render_size(&mut app, 160, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Three);
+    assert!(shows_flow(&docked), "{docked}");
+    assert!(app.transcript_area.width < full);
 
-    // Narrow terminal (< 130) stays Two.
+    // Too narrow to dock, or a chosen two-column layout: it overlays instead.
     let (_, narrow) = render_size(&mut app, 129, 40);
-    assert!(
-        !squash(&narrow).contains(&squash("Flow ·")),
-        "narrow terminal stays Two: {narrow}"
-    );
-
-    // Wide terminal (>= 130) adapts to Three even with 1 live session unless pinned.
-    app.state.sessions.get_mut("ses_test2").unwrap().status = SessionStatus::Exited;
-    let (_, single) = render_size(&mut app, 130, 40);
-    assert!(
-        squash(&single).contains(&squash("Flow ·")),
-        "wide terminal with 1 live session adapts to Three: {single}"
-    );
-
-    // Pinned layout stays Two even when wide with >= 2 live sessions.
-    app.state.sessions.get_mut("ses_test2").unwrap().status = SessionStatus::Busy;
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    assert!(shows_flow(&narrow), "{narrow}");
     app.set_layout(LayoutMode::Two);
-    assert!(app.layout_pinned);
-    let (_, pinned) = render_size(&mut app, 130, 40);
-    assert!(
-        !squash(&pinned).contains(&squash("Flow ·")),
-        "pinned layout stays Two: {pinned}"
-    );
+    let _ = render_size(&mut app, 160, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    assert_eq!(app.transcript_area.width, full);
 }
 
 #[test]
@@ -8473,12 +8518,18 @@ fn project_strip_summarizes_every_project_state() {
     // colour.
     for layout in [LayoutMode::Two, LayoutMode::Tabs, LayoutMode::Three] {
         app.set_layout(layout);
-        let (term, _) = render_size(&mut app, 100, 30);
+        let (term, _) = render_size(&mut app, 100, 29);
         let row = row_text(&term, 0);
-        assert!(row.contains("p01 ● "), "{layout:?}: {row}");
+        assert!(row.contains("1 p01 "), "{layout:?}: {row}");
         assert!(!row.contains('['), "{layout:?}: {row}");
-        assert!(row.contains("p02 ⏸1"), "{layout:?}: {row}");
-        assert!(row.contains("p03 ✗ "), "{layout:?}: {row}");
+        assert!(
+            row.contains("2 p02 ") && row.contains("◆1"),
+            "{layout:?}: {row}"
+        );
+        assert!(
+            row.contains("3 p03 ") && row.contains('✗'),
+            "{layout:?}: {row}"
+        );
         let (area, _) = app
             .strip_areas
             .iter()
@@ -8488,27 +8539,27 @@ fn project_strip_summarizes_every_project_state() {
             term.backend().buffer()[(area.x + 1, area.y)].bg,
             app.theme.warn
         );
-        // The current project is a pill in the accent colour, set apart from its neighbour.
+        // The current project is a raised cell with a bold name, not an accent pill.
         let (current, _) = app
             .strip_areas
             .iter()
             .find(|(_, t)| *t == crate::strip::Target::Root("/work/p01".into()))
             .unwrap();
-        let cell = |x| term.backend().buffer()[(x, current.y)].bg;
-        assert_eq!(cell(current.x), app.theme.accent);
-        assert_eq!(cell(current.right() - 1), app.theme.accent);
-        assert_ne!(
-            cell(current.right()),
-            app.theme.accent,
-            "gap after the pill"
-        );
+        let buf = term.backend().buffer();
+        for x in current.x..current.right() {
+            assert_eq!(buf[(x, current.y)].bg, app.theme.surface, "column {x}");
+        }
+        let name = &buf[(current.x + 4, current.y)];
+        assert_eq!(name.symbol(), "p");
+        assert_eq!(name.fg, app.theme.text);
+        assert!(name.modifier.contains(Modifier::BOLD));
     }
 
     // A single project has no strip.
     app.state.sessions.retain(|id, _| id == "ses_p01");
     app.state.pending_questions.clear();
     assert!(crate::strip::entries(&app).is_empty());
-    let _ = render_size(&mut app, 100, 30);
+    let _ = render_size(&mut app, 100, 29);
     assert!(app.strip_areas.is_empty());
 }
 
@@ -8526,25 +8577,82 @@ fn project_strip_overflow_keeps_projects_needing_attention() {
 
     let text = |width| {
         crate::strip::fit(&entries, width)
-            .into_iter()
-            .map(|(_, t, ..)| t)
+            .iter()
+            .map(crate::strip::Cell::text)
             .collect::<String>()
     };
     // Wide: full names. Narrower: shortened, nothing hidden.
-    assert!(text(400).contains("p11-long-project-name ⏸1"));
-    let short = text(140);
+    let wide = text(400);
+    assert!(
+        wide.contains("p11-long-project-name") && wide.contains("◆1"),
+        "{wide}"
+    );
+    let short = text(200);
     assert!(short.contains('…') && !short.contains('+'), "{short}");
     // Narrow: waiting and current stay, the rest are counted.
     let narrow = text(36);
-    assert!(narrow.contains("p11-l… ⏸1"), "{narrow}");
-    assert!(narrow.contains(" p07-l… "), "{narrow}");
+    assert!(
+        narrow.contains("p11-lon") && narrow.contains("◆1"),
+        "{narrow}"
+    );
+    assert!(narrow.contains("p07-lon"), "{narrow}");
     assert!(narrow.contains('+'), "{narrow}");
     assert!(
         unicode_width::UnicodeWidthStr::width(narrow.as_str()) <= 36,
         "{narrow}"
     );
     // Too narrow even for the waiting one: the marker still says something waits.
-    assert!(text(14).contains('⏸'), "{}", text(14));
+    assert!(text(14).contains('◆'), "{}", text(14));
+}
+
+#[test]
+fn project_tabs_are_equally_wide_and_shrink_together() {
+    let mut app = many_projects_app(3);
+    app.scope_here = true;
+    app.home_project = "/work/p01".into();
+    let entries = crate::strip::entries(&app);
+    let widths = |width| -> Vec<usize> {
+        crate::strip::fit(&entries, width)
+            .iter()
+            .map(|c| unicode_width::UnicodeWidthStr::width(c.text().as_str()))
+            .collect()
+    };
+    // Short names: every tab has the minimum full width, however wide the terminal.
+    assert_eq!(widths(400), vec![16; 4]);
+    // Less room: all tabs shrink by the same amount before any is hidden. The text stays in
+    // line with the sidebar below, so only the right padding gives way.
+    assert_eq!(widths(48), vec![12; 4]);
+    assert!(crate::strip::fit(&entries, 48)
+        .iter()
+        .all(|c| c.text().starts_with("  ") && !c.text().starts_with("   ")));
+
+    // A long name widens every tab, up to the maximum, and is cut beyond it.
+    app.state.sessions.get_mut("ses_p02").unwrap().cwd =
+        "/work/p02-a-very-long-project-directory-name".into();
+    let entries = crate::strip::entries(&app);
+    let cells = crate::strip::fit(&entries, 400);
+    assert!(cells
+        .iter()
+        .all(|c| unicode_width::UnicodeWidthStr::width(c.text().as_str()) == 28));
+    assert!(cells.iter().any(|c| c.text().contains('…')));
+}
+
+#[test]
+fn project_tab_padding_is_part_of_the_click_target() {
+    let mut app = many_projects_app(2);
+    let (mut w, _peer) = pair_writer();
+    app.scope_here = true;
+    app.home_project = "/work/p01".into();
+    let _ = render_size(&mut app, 120, 30);
+    let (area, _) = app
+        .strip_areas
+        .iter()
+        .find(|(_, t)| *t == crate::strip::Target::Root("/work/p02".into()))
+        .cloned()
+        .unwrap();
+    assert_eq!(area.width, 16);
+    handle_mouse(&mut app, &mut w, click_at(area.right() - 1, area.y)).unwrap();
+    assert_eq!(app.home_project, "/work/p02");
 }
 
 #[test]
@@ -8580,9 +8688,9 @@ fn project_strip_digit_keys_jump_to_the_numbered_project() {
         Some(&None),
         "only the first nine are numbered"
     );
-    let (term, _) = render_size(&mut app, 200, 30);
+    let (term, _) = render_size(&mut app, 200, 29);
     let row = row_text(&term, 0);
-    assert!(row.contains(" 2 p02 "), "{row}");
+    assert!(row.contains("  2 p02 "), "{row}");
 
     // Space then the digit, from the which-key menu.
     fn press(app: &mut App, w: &mut HostRouter, c: char) {
@@ -8990,18 +9098,28 @@ fn t86_layout_cycling_and_auto_sync() {
     let mut app = sample_app(&["echo 1"]);
     let (mut w, _peer) = pair_writer();
 
-    // On wide terminal (>= 130), adaptive layout renders Three while desired layout was Two.
+    // The automatic layout stays at two columns until `b` docks the right one.
     assert_eq!(app.layout, LayoutMode::Two);
     assert!(!app.layout_pinned);
     let _ = render_size(&mut app, 130, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('b'))).unwrap();
+    let _ = render_size(&mut app, 130, 40);
     assert_eq!(app.rendered_layout, LayoutMode::Three);
 
-    // Pressing 'b' in adaptive 3-column mode toggles right_bus (not bus_overlay).
-    assert!(app.right_bus);
+    // `Esc` hides it as well.
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    let _ = render_size(&mut app, 130, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
     handle_key(&mut app, &mut w, kev(KeyCode::Char('b'))).unwrap();
-    assert!(!app.right_bus);
+    let _ = render_size(&mut app, 130, 40);
+
+    // Docked, `b` hides the whole column again instead of switching to Project.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('b'))).unwrap();
-    assert!(app.right_bus);
+    let _ = render_size(&mut app, 130, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('b'))).unwrap();
+    let _ = render_size(&mut app, 130, 40);
 
     // Pressing 'L' cycles from rendered_layout (Three): Three.next() == Two.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('L'))).unwrap();
@@ -9021,7 +9139,7 @@ fn t86_layout_cycling_and_auto_sync() {
     assert!(!app.layout_pinned);
     assert_eq!(app.layout, LayoutMode::Two);
 
-    // Re-rendering at wide width adapts to Three again.
+    // The docked column comes back with the automatic layout.
     let _ = render_size(&mut app, 130, 40);
     assert_eq!(app.rendered_layout, LayoutMode::Three);
 }
@@ -9129,9 +9247,14 @@ fn t87_sidebar_activation_and_project_switch() {
     assert_eq!(app.selected, 1, "focuses the first ended session");
 
     // The fold header sits above the expanded ended sessions: row 1 of the list, ended at row 2.
-    assert_eq!(app.ended_fold_row(app.visible_sessions().len()), 1);
-    assert_eq!(app.session_list_row(0, true), 0);
-    assert_eq!(app.session_list_row(1, true), 2);
+    assert_eq!(
+        app.sidebar_rows(),
+        [
+            crate::app::SidebarRow::Session(0),
+            crate::app::SidebarRow::EndedFold,
+            crate::app::SidebarRow::Session(1),
+        ]
+    );
 
     // Navigate up onto EndedFold again and collapse with 'h'.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
@@ -9202,6 +9325,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
     app.show_ended = true;
     // Add an exited session ("ses_end_1") and another exited session ("ses_end_2") sorted before it.
     let mut s1 = ertangle_core::Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -9231,6 +9355,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
         handed_off_to: None,
         scratch: false,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -9276,6 +9401,8 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
                     text: "resumed prompt text".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             }),
         },
@@ -10277,21 +10404,21 @@ fn question_picker_custom_typing_never_triggers_shortcuts() {
 fn question_layout_caps_height_and_keeps_question_rows() {
     use crate::draw::question_layout;
     // Everything fits: popup is exactly as tall as its content.
-    let l = question_layout(40, 35, 2, 4, 1);
-    assert_eq!(l.height, 9);
+    let l = question_layout(40, 35, 2, 4);
+    assert_eq!(l.height, 8);
     assert!(!l.indicator);
     // Long question on a tall screen: capped at 18 rows, never half the screen more.
-    let l = question_layout(60, 55, 40, 10, 2);
+    let l = question_layout(60, 55, 40, 10);
     assert_eq!(l.height, 18);
     assert!(l.indicator);
-    assert_eq!(l.question_rows + l.body_rows + l.hint_rows, 16);
+    assert_eq!(l.question_rows + l.body_rows, 16);
     assert!(l.question_text_rows() >= 4, "{l:?}");
     assert!(l.body_rows >= 5, "{l:?}");
     // Small screen: at most half of it (but at least the minimum).
-    let l = question_layout(20, 15, 40, 10, 2);
+    let l = question_layout(20, 15, 40, 10);
     assert_eq!(l.height, 10);
     // Never taller than the room above the input box.
-    let l = question_layout(40, 5, 40, 10, 2);
+    let l = question_layout(40, 5, 40, 10);
     assert_eq!(l.height, 5);
 }
 
@@ -10406,7 +10533,7 @@ fn t112_project_picker_shows_range_and_scrollbar_when_overflowing() {
     let sb_x = area.x + area.width - 1;
     let buf = term.backend().buffer();
     let thumb = (app.picker_list_y..app.picker_list_y + app.picker_list_rows as u16)
-        .any(|y| buf[(sb_x, y)].symbol() == "█");
+        .any(|y| buf[(sb_x, y)].symbol() == "┃");
     assert!(thumb, "scrollbar thumb on the right border");
 
     // A short list shows the total count without a range.
@@ -10775,7 +10902,7 @@ fn quota_ui_copilot_window_labels() {
 }
 
 #[test]
-fn t116_in_scope_and_open_task_count() {
+fn t116_tasks_in_scope() {
     use ertangle_core::TaskStatus::{Doing, Done, Todo};
     let mut app = sample_app(&["hi"]);
     app.home_project = "/work/alpha".into();
@@ -10823,7 +10950,7 @@ fn t116_in_scope_and_open_task_count() {
     // 5. Human-created unscoped task (no project_root, no assignee, no created_by) -> kept
     add_task(&mut app, "tsk_human", "human-unscoped", Todo, None, &[]);
 
-    // 6. Done task in home_project -> in scope, but not counted by open_task_count
+    // 6. Done task in home_project -> in scope
     add_task(&mut app, "tsk_done", "done-local", Done, None, &[]);
     app.state.tasks.get_mut("tsk_done").unwrap().project_root = Some("/work/alpha".into());
 
@@ -10835,10 +10962,8 @@ fn t116_in_scope_and_open_task_count() {
     assert!(visible.contains(&"tsk_done".to_string()));
     assert!(!visible.contains(&"tsk_pr_other".to_string()));
     assert!(!visible.contains(&"tsk_leg_arch".to_string()));
-    assert_eq!(crate::tasks::open_task_count(&app), 3);
 
     app.scope_here = false;
-    assert_eq!(crate::tasks::open_task_count(&app), 5);
 }
 
 #[test]
@@ -11098,7 +11223,7 @@ fn qr_modal_renders_copy_hints_and_web_copy_does_not_open_modal() {
     let (_, uncopied) = render_size(&mut app, 100, 30);
     let uncopied_compact: String = uncopied.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        uncopied_compact.contains("按c複製網址")
+        uncopied_compact.contains("c複製網址")
             && uncopied_compact.contains("http://127.0.0.1:8787/?token=abc"),
         "expected uncopied hint and full URL: {uncopied}"
     );
@@ -11130,7 +11255,8 @@ fn visible_transcript_folds_long_prompts_and_shell_output() {
     src.push("```".into());
     src.push("[exit 0]".into());
 
-    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+    let folded =
+        crate::app::visible_transcript(src.iter(), &filter(false, false, false), Now::default());
     assert_eq!(folded.len(), 5, "{folded:?}");
     assert!(folded[0].starts_with("» [coord] ⋯ "), "{folded:?}");
     assert!(folded[0].contains("21"), "{folded:?}");
@@ -11140,7 +11266,8 @@ fn visible_transcript_folds_long_prompts_and_shell_output() {
     assert!(folded[3].contains("23"), "{folded:?}");
     assert_eq!(folded[4], "[exit 0]");
 
-    let full = crate::app::visible_transcript(src.iter(), &filter(false, false, true), &[]);
+    let full =
+        crate::app::visible_transcript(src.iter(), &filter(false, false, true), Now::default());
     assert_eq!(full, src);
 }
 
@@ -11152,7 +11279,8 @@ fn visible_transcript_keeps_short_and_unterminated_blocks() {
     src.extend((0..20).map(|i| i.to_string()));
     src.push("```".into());
     src.push("not an exit line".into());
-    let out = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+    let out =
+        crate::app::visible_transcript(src.iter(), &filter(false, false, false), Now::default());
     assert_eq!(out, src);
 }
 
@@ -11196,7 +11324,11 @@ fn visible_transcript_folds_shell_output_containing_fences() {
         &["```"],
     ] {
         let src = shell_transcript(inner);
-        let out = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+        let out = crate::app::visible_transcript(
+            src.iter(),
+            &filter(false, false, false),
+            Now::default(),
+        );
         assert_eq!(out.len(), 3, "{inner:?}: {out:?}");
         assert_eq!(out[2], "[exit 0]");
     }
@@ -11702,7 +11834,7 @@ fn t147_project_picker_removes_idle_project_and_refuses_live() {
     let hint = app
         .picker
         .as_ref()
-        .and_then(|p| p.hint())
+        .map(|p| p.hints().join(" · "))
         .unwrap_or_default();
     assert!(hint.contains("Ctrl-D"), "footer shows delete hint: {hint}");
 
@@ -12176,7 +12308,7 @@ fn multi_host_pending_banner_badge_and_status_prefix() {
         app.all_pending_sessions(),
         vec![("remote_box".to_string(), "ses_remote_1".to_string())]
     );
-    assert_eq!(crate::status_prefix(&app), "⏸ ");
+    assert_eq!(crate::status_prefix(&app), "◆ ");
 
     let buf = render(&mut app);
     assert!(
@@ -12396,7 +12528,7 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
     key(&mut app, &mut w, KeyCode::Char('j'));
     assert_eq!(app.active_host, "remote_box");
     let (_, text) = render_size(&mut app, 140, 40);
-    assert!(text.contains("common ● "), "{text}");
+    assert!(text.contains("2 common "), "{text}");
     assert!(crate::strip::entries(&app)
         .iter()
         .any(|e| e.name == "common" && e.current));
@@ -12426,6 +12558,7 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
             SidebarRow::Session(1),
             SidebarRow::LogicalProject("other".into()),
             SidebarRow::Session(2),
+            SidebarRow::Blank,
             SidebarRow::EndedFold,
         ]
     );
@@ -12438,45 +12571,38 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
 }
 
 #[test]
-fn t158_header_sync_and_mouse_click_host_pills() {
+fn header_names_only_hosts_that_are_not_connected() {
     let mut app = two_host_app();
     let (mut w, _peer) = pair_writer();
-    let (_, text) = render_size(&mut app, 140, 40);
-    assert!(text.contains("app"), "{text}");
-    assert_eq!(app.header_host_areas.len(), 2);
+    let (term, _) = render_size(&mut app, 140, 29);
+    assert_eq!(row_text(&term, 1).trim(), "", "all is well");
+    assert_eq!(app.hosts_area, Rect::default());
 
-    // Click remote_box pill in header -> sets host_filter = Some("remote_box").
-    let (rect, _) = app
-        .header_host_areas
-        .iter()
-        .find(|(_, h)| h == "remote_box")
-        .unwrap()
-        .clone();
-    crate::mouse::handle_mouse(
-        &mut app,
-        &mut w,
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: rect.x,
-            row: rect.y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-    )
-    .unwrap();
-    assert_eq!(app.host_filter.as_deref(), Some("remote_box"));
+    let mut data = app.hosts.remove("remote_box").unwrap();
+    data.status = crate::hosts::HostStatus::Reconnecting("refused".into());
+    app.hosts.insert("MacBook.local".into(), data);
+    let (term, _) = render_size(&mut app, 140, 29);
+    let row = row_text(&term, 1).replace(' ', "");
+    assert_eq!(row, "◌MacBook未連線");
+    // At the right edge, clear of the session list and the title below.
+    assert_eq!(app.hosts_area.right(), 139);
+    let x = app.hosts_area.x;
+    handle_mouse(&mut app, &mut w, click_at(x, 1)).unwrap();
+    assert_eq!(app.mode, Mode::Hosts);
+}
 
-    // Click same pill again -> clears host_filter to None.
-    crate::mouse::handle_mouse(
-        &mut app,
-        &mut w,
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: rect.x,
-            row: rect.y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-    )
-    .unwrap();
+#[test]
+fn a_click_on_the_host_filter_clears_it() {
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    app.host_filter = Some("remote_box".into());
+    let (term, _) = render_size(&mut app, 140, 29);
+    let (rect, _) = app.header_host_areas.first().unwrap().clone();
+    let shown: String = (rect.x..rect.right())
+        .map(|x| term.backend().buffer()[(x, rect.y)].symbol())
+        .collect();
+    assert_eq!(shown, " @remote_box");
+    handle_mouse(&mut app, &mut w, click_at(rect.x + 1, rect.y)).unwrap();
     assert_eq!(app.host_filter, None);
 }
 
@@ -12837,6 +12963,8 @@ fn pending_select_resolves_from_non_active_host_and_switches_active_host() {
                     text: "hello from local spawn".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             }),
         },
@@ -13117,6 +13245,8 @@ fn pending_spawn_focuses_new_session_and_switches_active_host() {
                     text: "hello from local spawn".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             }),
         },
@@ -13227,6 +13357,8 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
             text: "remote transcript line".into(),
             from: None,
             pending: false,
+            sent_ms: None,
+            shell: false,
         },
     });
 
@@ -13279,6 +13411,8 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
                     text: "local incremental prompt".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             }),
         },
@@ -13876,8 +14010,26 @@ fn connected_cross_host_worker_nests_under_its_parent() {
     // The parent's project scope applies although the worker's project differs.
     assert_eq!(app.visible_sessions(), nested);
     assert_eq!(app.session_tree_depth("remote_box", "ses_remote_1"), 1);
-    let (_, text) = render_size(&mut app, 160, 40);
-    assert!(text.contains('↳') && text.contains("@remote_box"), "{text}");
+    let (term, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("@remote_box"), "{text}");
+    let column = |label: &str| {
+        let list = app.sessions_area;
+        (list.y..list.bottom())
+            .find_map(|y| {
+                let row: String = row_text(&term, y).chars().take(list.width.into()).collect();
+                row.find(label).map(|at| row[..at].chars().count())
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        column("remote_api"),
+        column("local_worker") + 2,
+        "a child is one tree level in"
+    );
+    assert!(
+        text.contains("└─"),
+        "a tree line leads to the worker: {text}"
+    );
 
     app.scope_here = false;
     app.project_scope = None;
@@ -14089,36 +14241,56 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     let area = app.input_area;
     assert_eq!(area.height, 2, "separator plus one text row");
     let sep = row_text(&term, area.y);
-    // Plain line, joined to the column divider above it.
+    // Plain line, joined once by the line right of the Sessions list.
     assert!(sep.chars().all(|c| c == '─' || c == '┴'), "{sep}");
     assert_eq!(sep.matches('┴').count(), 1, "{sep}");
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
     let text = row_text(&term, area.y + 1);
-    assert!(text.starts_with(" › "), "{text}");
-    assert!(squash(text.clone()).starts_with("›按"), "{text}");
+    assert!(text.starts_with("  > "), "{text}");
+    assert!(squash(text.clone()).starts_with(">按"), "{text}");
     assert!(!text.contains('│'), "no box edges: {text}");
 
     // A nudge colours the separator and the prompt with the warning colour.
     app.input_nudge = Some(std::time::Instant::now());
     let (term, _) = render_size(&mut app, 100, 24);
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.warn);
-    assert_eq!(cell(&term, 1, area.y + 1).fg, app.theme.warn);
+    assert_eq!(cell(&term, 2, area.y + 1).fg, app.theme.warn);
     let nudge = row_text(&term, area.y + 1);
     assert!(squash(nudge.clone()).contains("請先按"), "{nudge}");
     app.input_nudge = None;
 
     // An input mode: accent colour; the mode hint is the placeholder of an empty input...
-    app.mode = Mode::Command;
+    app.mode = Mode::Message;
     let (term, _) = render_size(&mut app, 100, 24);
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.accent);
-    assert_eq!(cell(&term, 1, area.y + 1).fg, app.theme.accent);
-    assert!(squash(row_text(&term, area.y + 1)).contains("命令(Tab自動完成)"));
+    assert_eq!(cell(&term, 2, area.y + 1).fg, app.theme.accent);
+    assert!(row_text(&term, area.y + 1).contains('→'));
     // ...and moves onto the separator once there is text.
     app.input = "help".into();
     app.input_cursor = 4;
     let (term, _) = render_size(&mut app, 100, 24);
-    assert!(squash(row_text(&term, area.y)).starts_with("─ertangle命令(Tab自動完成)─"));
-    assert!(row_text(&term, area.y + 1).starts_with(" : help"));
+    assert!(row_text(&term, area.y).contains('→'));
+    assert!(row_text(&term, area.y + 1).starts_with("  > help"));
+
+    // The command line is elsewhere, so the box is quiet while it is open.
+    app.open_command_line("zzz".into());
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
+    assert!(!row_text(&term, area.y + 1).contains("zzz"));
+    assert!(row_text(&term, 23).starts_with("  :zzz"));
+}
+
+/// Column `x` is a line in the `rule` colour from the header to the input, joined there, with a
+/// blank column on both sides.
+fn assert_divided(term: &Terminal<TestBackend>, app: &App, x: u16) {
+    let buf = term.backend().buffer();
+    for y in app.transcript_area.y..app.input_area.y {
+        assert_eq!(buf[(x, y)].symbol(), "│", "row {y}");
+        assert_eq!(buf[(x, y)].fg, app.theme.rule, "row {y}");
+        assert_eq!(buf[(x - 1, y)].symbol(), " ", "row {y}");
+        assert_eq!(buf[(x + 1, y)].symbol(), " ", "row {y}");
+    }
+    assert_eq!(buf[(x, app.input_area.y)].symbol(), "┴");
 }
 
 /// Three projects in the `Two` layout, scope on p01, every session listed.
@@ -14136,19 +14308,15 @@ fn borderless_panels_gain_rows_at_100x24() {
     let (term, _) = render_size(&mut app, 100, 24);
     // Boxes, the input box and the strip row under the header used to leave 15 rows of
     // transcript at 100x24: 24 - 2 header - 1 strip - 3 input - 1 status - 2 borders. Now two
-    // more: the line under the input takes one of the three gained rows back.
+    // more: the blank row under the input takes one of the three gained rows back.
     assert_eq!(app.transcript_viewport, 17);
     assert_eq!(app.transcript_area.y, 2);
-    // Sessions: a title row, then a row per session down to the separator above the input.
+    // Sessions: a row per session down to the separator above the input.
     let list = crate::draw::sessions_list_area(app.sessions_area);
     assert_eq!(list.bottom(), app.input_area.y);
     assert!(row_text(&term, list.y).contains("worker-01"));
-    // One vertical line between the columns, joined to the input separator.
-    let x = app.sessions_area.right() - 1;
-    for y in app.sessions_area.y..app.sessions_area.bottom() {
-        assert_eq!(term.backend().buffer()[(x, y)].symbol(), "│", "row {y}");
-    }
-    assert_eq!(term.backend().buffer()[(x, app.input_area.y)].symbol(), "┴");
+    // A faint line between the panels, with a blank column on both sides.
+    assert_divided(&term, &app, app.sessions_area.right() - 1);
     let main_rows: String = (2..app.input_area.y).map(|y| row_text(&term, y)).collect();
     assert!(
         !main_rows.contains(['┌', '┐', '└', '┘']),
@@ -14170,31 +14338,29 @@ fn borderless_panels_show_focus_on_the_title() {
     let label = title_cell(&term, "worker-01 · ", y);
     assert_eq!(label.fg, app.theme.accent, "the Transcript has the focus");
     assert!(label.modifier.contains(Modifier::BOLD));
-    assert_ne!(title_cell(&term, "Sessions", y).fg, app.theme.accent);
 
-    // The cursor on a sidebar fold row moves the focus to Sessions.
+    // The cursor on a sidebar fold row takes the focus from the Transcript.
     app.state.sessions.get_mut("ses_p03").unwrap().status = SessionStatus::Exited;
     app.sidebar_focus = Some(crate::app::SidebarFocus::EndedFold);
     let (term, _) = render_size(&mut app, 100, 24);
-    assert_eq!(title_cell(&term, "Sessions", y).fg, app.theme.accent);
     assert_ne!(title_cell(&term, "worker-01 · ", y).fg, app.theme.accent);
 }
 
 #[test]
-fn borderless_sessions_clicks_skip_the_title_and_the_separator() {
+fn borderless_sessions_clicks_skip_the_title_and_the_gap() {
     let mut app = borderless_app();
     let (mut w, _peer) = pair_writer();
     let _ = render_size(&mut app, 100, 24);
     let list = crate::draw::sessions_list_area(app.sessions_area);
-    let separator = app.sessions_area.right() - 1;
-    assert_eq!(list.right(), separator);
+    let gap = app.sessions_area.right() - 1;
+    assert!(list.right() <= gap);
 
     // The second row selects the second session.
     handle_mouse(&mut app, &mut w, click_at(list.x + 2, list.y + 1)).unwrap();
     assert_eq!(app.selected, 1);
-    // The title row and the separator column select nothing.
+    // The title row and the gap select nothing.
     handle_mouse(&mut app, &mut w, click_at(list.x + 2, list.y - 1)).unwrap();
-    handle_mouse(&mut app, &mut w, click_at(separator, list.y)).unwrap();
+    handle_mouse(&mut app, &mut w, click_at(gap, list.y)).unwrap();
     assert_eq!(app.selected, 1);
 }
 
@@ -14226,53 +14392,55 @@ fn borderless_transcript_selection_excludes_the_separator() {
 }
 
 #[test]
-fn borderless_separator_never_cuts_wide_characters() {
+fn borderless_gap_never_cuts_wide_characters() {
     let mut app = borderless_app();
     app.state.sessions.get_mut("ses_p02").unwrap().label =
         "中文標籤很長很長很長很長很長很長很長很長很長".into();
-    // Odd widths put the separator on either side of a wide character.
-    for width in [99u16, 100, 101] {
+    // The sidebar is as wide as the screen allows; the name is shortened before the gap.
+    for width in [70u16, 100, 120] {
         let (term, _) = render_size(&mut app, width, 24);
-        let x = app.sessions_area.right() - 1;
+        let list = crate::draw::sessions_list_area(app.sessions_area);
         let buf = term.backend().buffer();
         for y in app.sessions_area.y..app.sessions_area.bottom() {
-            assert_eq!(buf[(x, y)].symbol(), "│", "width {width} row {y}");
+            assert_eq!(
+                buf[(list.right(), y)].symbol(),
+                " ",
+                "width {width} row {y}"
+            );
         }
+        assert_divided(&term, &app, app.sessions_area.right() - 1);
     }
 }
 
 #[test]
-fn borderless_three_layout_divides_the_right_column_with_lines() {
+fn borderless_three_layout_divides_the_columns_with_faint_lines() {
     let mut app = borderless_app();
     app.set_layout(LayoutMode::Three);
     app.right_bus = true;
     let (term, _) = render_size(&mut app, 140, 40);
     let buf = term.backend().buffer();
     let input_y = app.input_area.y;
-    assert_eq!(app.panel_dividers.len(), 2, "{:?}", app.panel_dividers);
-    for &x in &app.panel_dividers {
-        assert_eq!(buf[(x, input_y)].symbol(), "┴", "x {x}");
-    }
-    // The right column: one vertical line, joined to the line above the Bus.
-    let right = app.panel_dividers[1];
-    let column: String = (2..input_y).map(|y| buf[(right, y)].symbol()).collect();
-    assert_eq!(column.matches('├').count(), 1, "{column}");
+    let right = app.transcript_area.right();
     assert_eq!(
-        column.matches('│').count(),
-        usize::from(input_y - 3),
-        "{column}"
+        app.panel_dividers,
+        [app.sessions_area.right() - 1, right + 1]
     );
-    let bus_y = (2..input_y)
-        .find(|&y| buf[(right, y)].symbol() == "├")
+    for &x in &app.panel_dividers {
+        assert_divided(&term, &app, x);
+    }
+    // A blank row above the Bus title.
+    assert!(row_text(&term, 3).contains(" Flow"));
+    let bus_y = (3..input_y)
+        .find(|&y| row_text(&term, y).contains(" Bus / Tasks"))
         .unwrap();
-    assert!(row_text(&term, bus_y).contains("├ Bus / Tasks ─"));
+    for x in right + crate::ui::PANEL_GAP..buf.area.width {
+        assert_eq!(buf[(x, bus_y - 1)].symbol(), " ", "column {x}");
+    }
+    let main_rows: String = (3..input_y).map(|y| row_text(&term, y)).collect();
     assert!(
-        row_text(&term, 2).contains("│ Flow"),
-        "{}",
-        row_text(&term, 2)
+        !main_rows.contains(['┌', '┐', '└', '┘', '├']),
+        "{main_rows}"
     );
-    let main_rows: String = (2..input_y).map(|y| row_text(&term, y)).collect();
-    assert!(!main_rows.contains(['┌', '┐', '└', '┘']), "{main_rows}");
 
     // Clicks in the Sessions column still select.
     let (mut w, _peer) = pair_writer();
@@ -14382,12 +14550,12 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
         let (term, _) = render_size(&mut app, 100, 30);
         let buf = term.backend().buffer();
         let center_x = app.sessions_area.right();
-        let row = row_text(&term, 2);
+        let row = row_text(&term, 3);
         let at = row.find(title).unwrap_or_else(|| panic!("{view:?}: {row}"));
         let x = row[..at].chars().count() as u16;
         assert!(x > center_x, "{view:?}: title in the center: {row}");
-        assert_eq!(buf[(x, 2)].fg, app.theme.accent, "{view:?}: focused title");
-        let main_rows: String = (2..app.input_area.y).map(|y| row_text(&term, y)).collect();
+        assert_eq!(buf[(x, 3)].fg, app.theme.accent, "{view:?}: focused title");
+        let main_rows: String = (3..app.input_area.y).map(|y| row_text(&term, y)).collect();
         assert!(
             !main_rows.contains(['┌', '┐', '└', '┘']),
             "{view:?}: {main_rows}"
@@ -14398,7 +14566,7 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
     app.view = CenterView::Diff;
     let (term, _) = render_size(&mut app, 100, 30);
     let buf = term.backend().buffer();
-    for y in 3..app.input_area.y {
+    for y in 5..app.input_area.y {
         assert_ne!(buf[(99, y)].symbol(), "x", "row {y}");
         assert_eq!(buf[(98, y)].symbol(), "x", "row {y}");
     }
@@ -14406,13 +14574,10 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
     // Tasks: rows under the title are clickable; the detail sits under a titled line.
     app.view = CenterView::Tasks;
     let (term, text) = render_size(&mut app, 100, 30);
-    assert!(
-        squash(&text).contains("任務說明(Enter跳到負責人·:task-status<狀態>)──"),
-        "{text}"
-    );
+    assert!(squash(&text).contains("任務說明──"), "{text}");
     let (mut w, _peer) = pair_writer();
     let target = app.task_rows.iter().position(|r| *r == Some(1)).unwrap() as u16;
-    let y = app.tasks_area.y + 1 + target;
+    let y = app.tasks_area.y + 2 + target;
     assert!(row_text(&term, y).contains("second-task"));
     let x = app.tasks_area.x + 4;
     handle_mouse(&mut app, &mut w, click_at(x, y)).unwrap();
@@ -14420,27 +14585,32 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
 }
 
 #[test]
-fn a_line_separates_the_input_from_the_status() {
+fn lines_above_and_below_enclose_the_input() {
     let mut app = many_projects_app(2);
     app.home_project = "/work/p01".into();
     let (term, _) = render_size(&mut app, 100, 24);
-    // Bottom up: status, the line, the input row, the separator above the input.
-    assert!(row_text(&term, 23).contains("daemon") || !row_text(&term, 23).trim().is_empty());
-    let rule = row_text(&term, 22);
-    assert!(rule.chars().all(|c| c == '─'), "{rule}");
-    assert!(row_text(&term, 21).contains('›'), "{}", row_text(&term, 21));
+    // Bottom up: status, the line below the input, the input row, the line above it.
+    assert!(!row_text(&term, 23).trim().is_empty());
+    let below = row_text(&term, 22);
+    assert!(below.chars().all(|c| c == '─'), "{below}");
+    assert!(row_text(&term, 21).contains('>'), "{}", row_text(&term, 21));
     let buf = term.backend().buffer();
-    assert_eq!(buf[(50, 22)].fg, app.theme.border);
+    assert_eq!(buf[(50, 20)].symbol(), "─");
+    assert_eq!(buf[(50, 22)].fg, buf[(50, 20)].fg);
     assert_ne!(
         buf[(60, 23)].bg,
         app.theme.surface,
         "the status row is not tinted"
     );
 
-    // While typing, the line takes the accent like the separator above the input.
+    // While typing, both lines take the accent, also around several rows of text.
     app.mode = Mode::Prompt;
+    app.input = "one\ntwo".into();
     let (term, _) = render_size(&mut app, 100, 24);
-    assert_eq!(term.backend().buffer()[(50, 22)].fg, app.theme.accent);
+    for y in [19, 22] {
+        let cell = &term.backend().buffer()[(99, y)];
+        assert_eq!((cell.symbol(), cell.fg), ("─", app.theme.accent), "row {y}");
+    }
 }
 
 #[test]
@@ -14487,9 +14657,12 @@ fn project_strip_counts_only_what_waits() {
     app.state.pending_questions.insert(q.id.clone(), q);
     let (term, _) = render_size(&mut app, 100, 24);
     let row = row_text(&term, 0);
-    assert!(row.contains("p02 ⏸1"), "waiting keeps its count: {row}");
     assert!(
-        row.contains("p01 ● "),
+        row.contains("2 p02     ◆1"),
+        "waiting keeps its count: {row}"
+    );
+    assert!(
+        row.contains("1 p01      ●  "),
         "running is a mark without a number: {row}"
     );
 }
@@ -14562,32 +14735,13 @@ fn looked_at_failures_survive_a_restart_of_the_tui() {
 }
 
 #[test]
-fn header_summary_counts_only_the_project_in_scope() {
-    let mut app = many_projects_app(3);
-    app.home_project = "/work/p01".into();
-    app.state.sessions.get_mut("ses_p01").unwrap().cost.usd = 0.25;
-    app.state.sessions.get_mut("ses_p02").unwrap().cost.usd = 1.0;
-
-    app.scope_here = false;
-    let (term, _) = render_size(&mut app, 120, 24);
-    let row = row_text(&term, 0);
-    assert!(row.contains("3/3 live"), "{row}");
-    assert!(row.contains("$1.25"), "{row}");
-
-    app.scope_here = true;
-    let (term, _) = render_size(&mut app, 120, 24);
-    let row = row_text(&term, 0);
-    assert!(row.contains("1/1 live"), "{row}");
-    assert!(row.contains("$0.25"), "{row}");
-}
-
-#[test]
 fn selected_rows_are_tinted_and_marked_with_an_accent_bar() {
     let mut app = crate::screenshots::demo_app();
     app.view = CenterView::Tasks;
     let (term, _) = render_size(&mut app, 140, 38);
     let buf = term.backend().buffer();
-    for area in [app.sessions_area, app.tasks_area] {
+    let list = crate::draw::sessions_list_area(app.sessions_area);
+    for area in [list, app.tasks_area] {
         let bars: Vec<(u16, u16)> = (area.y..area.bottom())
             .flat_map(|y| (area.x..area.x + 2).map(move |x| (x, y)))
             .filter(|&pos| buf[pos].symbol() == "▌")
@@ -14615,8 +14769,8 @@ fn diff_cursor_row_is_tinted_without_reversing_its_colours() {
         .find(|&y| row_text(&term, y).contains("-old"))
         .expect("diff row");
     // Only the Diff panel's part of the row: from its cursor mark to the right edge.
-    let from = (0..100u16)
-        .find(|&x| buf[(x, y)].symbol() == "▸")
+    let from = (app.sessions_area.right()..100)
+        .find(|&x| buf[(x, y)].symbol() == "▌")
         .expect("cursor mark");
     let cells: Vec<_> = (from..100u16).map(|x| &buf[(x, y)]).collect();
     assert!(
@@ -14681,10 +14835,10 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
     );
 
     let q1_row = row_text(&term, q1_y);
-    assert!(q1_row.contains("❯ second prompt"), "{q1_row}");
+    assert!(q1_row.contains("┃ second prompt"), "{q1_row}");
     assert!(q1_row.replace(' ', "").contains("[排隊中]"), "{q1_row}");
     let q2_row = row_text(&term, q2_y);
-    assert!(q2_row.contains("❯ third line 1…"), "{q2_row}");
+    assert!(q2_row.contains("┃ third line 1…"), "{q2_row}");
     assert!(q2_row.replace(' ', "").contains("[排隊中]"), "{q2_row}");
     assert!(
         !q2_row.contains("third line 2"),
@@ -14693,7 +14847,7 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
 
     let buf = term.backend().buffer();
     let mark_x = (area.x..area.x + area.width)
-        .find(|&x| buf[(x, q1_y)].symbol() == "❯")
+        .find(|&x| buf[(x, q1_y)].symbol() == "┃")
         .expect("prompt mark cell");
     let cell = &buf[(mark_x, q1_y)];
     assert_eq!(cell.fg, app.theme.muted);
@@ -14703,7 +14857,7 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
     app.raw_md = true;
     let (term_raw, _) = render_size(&mut app, 120, 24);
     let raw_text = buffer_text(&term_raw);
-    assert!(raw_text.contains("❯ second prompt"));
+    assert!(raw_text.contains("┃ second prompt"));
     assert!(raw_text.replace(' ', "").contains("[排隊中]"));
     app.raw_md = false;
 
@@ -14711,7 +14865,7 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
     app.view = CenterView::Grid;
     let (term_grid, _) = render_size(&mut app, 120, 24);
     let grid_text = buffer_text(&term_grid);
-    assert!(grid_text.contains("❯ second prompt"));
+    assert!(grid_text.contains("┃ second prompt"));
     assert!(grid_text.replace(' ', "").contains("[排隊中]"));
     app.view = CenterView::Transcript;
 
@@ -14721,6 +14875,35 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
     let cleared_text = buffer_text(&term_cleared);
     assert!(!cleared_text.contains("second prompt"));
     assert!(!cleared_text.replace(' ', "").contains("[排隊中]"));
+}
+
+#[test]
+fn queued_prompts_are_set_apart_from_the_text_and_each_other() {
+    let mut app = sample_app(&["reply"]);
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
+    app.state
+        .queues
+        .insert("ses_test".into(), vec!["a".into(), "b".into()]);
+    let mut rows = |height: u16| {
+        let (term, _) = render_size(&mut app, 120, height);
+        transcript_rows(&app, &term)
+    };
+    let starts = |rows: &[String], want: &[&str]| {
+        for (row, want) in rows.iter().zip(want) {
+            assert!(
+                row.starts_with(want) && row.is_empty() == want.is_empty(),
+                "{rows:?}"
+            );
+        }
+    };
+    starts(
+        &rows(crate::ui::AIRY_MIN_HEIGHT),
+        &["", "reply", "", "┃ a", "", "┃ b"],
+    );
+    starts(
+        &rows(crate::ui::AIRY_MIN_HEIGHT - 1),
+        &["reply", "┃ a", "", "┃ b"],
+    );
 }
 
 #[test]
@@ -14743,10 +14926,11 @@ fn queued_prompts_follow_mode_and_selection() {
     assert!(
         visible_rows
             .iter()
-            .any(|r| r.contains("❯ queued omega") && r.replace(' ', "").contains("[排隊中]")),
+            .any(|r| r.contains("┃ queued omega") && r.replace(' ', "").contains("[排隊中]")),
         "last queued prompt must be visible in follow mode: {visible_rows:?}"
     );
-    assert_eq!(app.transcript_total, 42);
+    // 40 lines, two prompts and the row that keeps their bars apart.
+    assert_eq!(app.transcript_total, 43);
 
     // Selecting earlier transcript text still copies the exact transcript line.
     app.transcript_scroll = Some(0);
@@ -14782,6 +14966,8 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
             text: "steer this".into(),
             from: None,
             pending: true,
+            sent_ms: None,
+            shell: false,
         },
     );
     app.state
@@ -14793,8 +14979,8 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
         (area.y + 1..area.y + area.height).find(|&y| row_text(term, y).contains(needle))
     };
     let reply_y = find(&term, "agent reply").expect("reply row");
-    let pending_y = find(&term, "❯ steer this").expect("pending row");
-    let queued_y = find(&term, "❯ queued later").expect("queued row");
+    let pending_y = find(&term, "┃ steer this").expect("pending row");
+    let queued_y = find(&term, "┃ queued later").expect("queued row");
     assert!(
         reply_y < pending_y && pending_y < queued_y,
         "pending before queued"
@@ -14808,7 +14994,7 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
     );
     let buf = term.backend().buffer();
     let mark_x = (area.x..area.x + area.width)
-        .find(|&x| buf[(x, pending_y)].symbol() == "❯")
+        .find(|&x| buf[(x, pending_y)].symbol() == "┃")
         .expect("prompt mark cell");
     assert!(buf[(mark_x, pending_y)].modifier.contains(Modifier::DIM));
     // Not part of the transcript: search does not find it.
@@ -14831,6 +15017,7 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
         ertangle_core::Event::PromptDelivered {
             session: "ses_test".into(),
             text: "steer this".into(),
+            new_turn: false,
         },
     );
     app.md_cache = None;
@@ -14842,7 +15029,7 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
     assert!(tool_y < line_y);
     let buf = term.backend().buffer();
     let mark_x = (area.x..area.x + area.width)
-        .find(|&x| buf[(x, line_y)].symbol() == "❯")
+        .find(|&x| buf[(x, line_y)].symbol() == "┃")
         .expect("prompt mark cell");
     assert!(!buf[(mark_x, line_y)].modifier.contains(Modifier::DIM));
 }
@@ -14873,6 +15060,7 @@ fn send_now_key_command_and_pending_tag() {
         vec![ertangle_core::PendingPrompt {
             text: "wait".into(),
             from: None,
+            sent_ms: None,
         }],
     );
     app.state
@@ -15007,7 +15195,19 @@ fn reaching_a_limit_is_announced_in_the_status_line() {
 }
 
 #[test]
-fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
+fn context_usage_is_coloured_only_when_nearly_full() {
+    let theme = crate::theme::Theme::default();
+    let colour = |used, window| {
+        crate::draw::context_style(&ertangle_core::ContextUsage { used, window }, &theme).fg
+    };
+    assert_eq!(colour(79, Some(100)), Some(theme.muted));
+    assert_eq!(colour(80, Some(100)), Some(theme.warn));
+    assert_eq!(colour(92, Some(100)), Some(theme.error));
+    assert_eq!(colour(900_000, None), Some(theme.muted), "unknown window");
+}
+
+#[test]
+fn transcript_title_shows_the_cache_hit_rate_only_when_low() {
     let mut app = sample_app(&[]);
     let session = app.state.sessions.get_mut("ses_test").expect("session");
     session.cost = Cost {
@@ -15020,7 +15220,7 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         ..Default::default()
     };
     let s = app.state.sessions.get("ses_test").expect("session");
-    let no_cache: String = draw::transcript_title(&app, Some(s), None, 100, 200)
+    let no_cache: String = draw::transcript_title(&app, Some(s), None, 200)
         .spans
         .iter()
         .map(|sp| sp.content.as_ref())
@@ -15038,13 +15238,11 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         ..Default::default()
     };
     let s = app.state.sessions.get("ses_test").expect("session");
-    let high_line = draw::transcript_title(&app, Some(s), None, 100, 200);
-    let high_span = high_line
-        .spans
-        .iter()
-        .find(|sp| sp.content.contains("CR 95%"))
-        .expect("expected CR 95% badge");
-    assert_eq!(high_span.style.fg, Some(app.theme.muted));
+    let high_line = draw::transcript_title(&app, Some(s), None, 200);
+    assert!(
+        !high_line.to_string().contains("CR "),
+        "a healthy cache is not news: {high_line}"
+    );
 
     let session = app.state.sessions.get_mut("ses_test").expect("session");
     session.cost = Cost {
@@ -15057,7 +15255,7 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         ..Default::default()
     };
     let s = app.state.sessions.get("ses_test").expect("session");
-    let low_line = draw::transcript_title(&app, Some(s), None, 100, 200);
+    let low_line = draw::transcript_title(&app, Some(s), None, 200);
     let low_span = low_line
         .spans
         .iter()
@@ -15143,7 +15341,7 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
 
     let session = app.state.sessions.get("ses_test").expect("session");
     let warm_text: String =
-        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_599_999)
+        draw::transcript_title_at(&app, Some(session), None, 200, 1_000_000 + 3_599_999)
             .spans
             .iter()
             .map(|sp| sp.content.as_ref())
@@ -15151,7 +15349,7 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
     assert!(!warm_text.contains("cold"));
 
     let cold_line =
-        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_600_000);
+        draw::transcript_title_at(&app, Some(session), None, 200, 1_000_000 + 3_600_000);
     let cold_span = cold_line
         .spans
         .iter()
@@ -15163,7 +15361,7 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
     app.cold_hint_min_tokens = 200_000;
     let session = app.state.sessions.get("ses_test").expect("session");
     let hidden_text: String =
-        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_600_000)
+        draw::transcript_title_at(&app, Some(session), None, 200, 1_000_000 + 3_600_000)
             .spans
             .iter()
             .map(|sp| sp.content.as_ref())
@@ -15487,30 +15685,26 @@ fn hover_marks_links_in_the_preview_overlay() {
 }
 
 #[test]
-fn the_project_chip_of_the_selected_row_keeps_its_colours() {
+fn the_project_name_of_a_sessions_row_has_no_fill() {
     for name in crate::theme::BUILTIN_THEMES {
         let mut app = sample_app(&[]);
         app.theme = crate::theme::Theme::builtin(name).unwrap();
         app.scope_here = false;
         add_session(&mut app, "ses_second", "second", 2);
-        for selected in 0..2 {
-            app.selected = selected;
-            let (term, _) = render_size(&mut app, 120, 40);
-            let id = app.selected_id().unwrap();
-            let root = app.state.sessions[&id].project_root().to_string();
-            let fill = app
-                .theme
-                .project_color(crate::app::project_color_index(&root));
-            let area = app.sessions_area;
-            // The row carrying the selection bar; its chip starts right after it.
-            let y = (area.y..area.bottom())
-                .find(|y| term.backend().buffer()[(area.x, *y)].symbol() == "▌")
-                .unwrap();
-            let cell = &term.backend().buffer()[(area.x + 1, y)];
-            assert_eq!(cell.fg, app.theme.badge_fg(fill), "{name}: fg");
-            assert_eq!(cell.bg, fill, "{name}: bg");
-            assert!(!cell.modifier.contains(ratatui::style::Modifier::REVERSED));
-        }
+        app.selected = 0;
+        let (term, _) = render_size(&mut app, 120, 40);
+        let id = app.visible_sessions()[1].1.clone();
+        let root = app.state.sessions[&id].project_root().to_string();
+        let area = app.sessions_area;
+        let buf = term.backend().buffer();
+        let selected = (area.y..area.bottom())
+            .find(|y| buf[(area.x, *y)].symbol() == "▌")
+            .unwrap();
+        let cell = &buf[(area.x + 2, selected + 1)];
+        assert_ne!(cell.symbol(), " ", "{name}");
+        let color = crate::app::project_color_index(&root);
+        assert_eq!(cell.fg, app.theme.project_color(color), "{name}");
+        assert_eq!(cell.bg, buf[(area.x + 1, selected + 1)].bg, "{name}");
     }
 }
 
@@ -15529,8 +15723,9 @@ fn unknown_request_error() -> ertangle_protocol::Frame {
 #[test]
 fn basic_frames_of_the_previous_release_are_understood() {
     let mut app = test_app();
+    app.status = "connecting".into();
     app.apply_host_frame("local", old_ready("1.16.0+abc1234"));
-    assert!(app.status.contains("v1.16.0"), "{}", app.status);
+    assert_eq!(app.status, "", "connected is the normal case, not news");
     app.apply_host_frame(
         "local",
         ertangle_protocol::Frame::Snapshot {
@@ -15863,5 +16058,1317 @@ fn web_settings_that_cannot_be_saved_say_so_and_leave_the_daemon_alone() {
         assert!(app.status.contains("寫入設定失敗"), "{}", app.status);
         let kept = std::fs::read_to_string(&app.global_config_path).unwrap();
         assert_eq!(kept, bad);
+    }
+}
+
+#[test]
+fn quota_panel_lists_what_the_transcript_title_leaves_out() {
+    let mut app = sample_app(&[]);
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.effort = Some("high".into());
+    s.role = Role::Reviewer;
+    s.transport = "acp".into();
+    let line = quota::session_line(&app).unwrap().to_string();
+    assert_eq!(
+        line,
+        "worker · $0.0000 · @ertangle/x · effort high · role reviewer · acp"
+    );
+
+    app.state.sessions.clear();
+    assert!(quota::session_line(&app).is_none());
+}
+
+#[test]
+fn model_name_names_the_agent_once() {
+    let mut app = sample_app(&[]);
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.kind = ertangle_core::AgentKind::Codex;
+    for (model, want) in [
+        (Some("gpt-5"), "codex:gpt-5"),
+        (Some("codex-mini"), "codex-mini"),
+        (Some(""), "codex"),
+        (None, "codex"),
+    ] {
+        s.model = model.map(Into::into);
+        assert_eq!(draw::model_name(s), want);
+    }
+}
+
+#[test]
+fn only_a_branch_the_name_does_not_tell_is_unusual() {
+    for (branch, label, unusual) in [
+        ("main", "coord", false),
+        ("master", "coord", false),
+        ("ertangle/api", "api", false),
+        ("feature/login", "api", true),
+    ] {
+        assert_eq!(draw::is_unusual_branch(branch, label), unusual, "{branch}");
+    }
+}
+
+#[test]
+fn status_row_lists_view_keys_only_while_they_work() {
+    let mut app = sample_app(&[]);
+    app.status.clear();
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert!(squash(&row_text(&term, 23)).starts_with("Space選單"));
+
+    // Typing: the letters go into the input, so the keys would be a lie.
+    app.mode = Mode::Prompt;
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert!(squash(&row_text(&term, 23)).starts_with("Enter送出·Esc離開"));
+}
+
+/// Transcript rows below the title, trailing spaces removed.
+fn transcript_rows(app: &App, term: &Terminal<TestBackend>) -> Vec<String> {
+    let area = app.transcript_area;
+    (area.y + 1..area.bottom())
+        .map(|y| {
+            let row: String = (area.x + 1..area.right() - 1)
+                .map(|x| term.backend().buffer()[(x, y)].symbol())
+                .collect();
+            row.trim_end().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_tall_screen_sets_prompts_and_replies_apart() {
+    let mut app = sample_app(&["❯ one", "reply one", "", "❯ two", "❯ three", "reply two"]);
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
+    let (term, _) = render_size(&mut app, 120, crate::ui::AIRY_MIN_HEIGHT);
+    let rows = transcript_rows(&app, &term);
+    assert_eq!(
+        rows[..11],
+        [
+            "",
+            "┃ one",
+            "",
+            "reply one",
+            "",
+            "",
+            "┃ two",
+            "",
+            "┃ three",
+            "",
+            "reply two"
+        ]
+    );
+
+    // A click lands on the text it points at, not on the gap below the title.
+    let area = app.transcript_area;
+    assert_eq!(transcript_pos(&app, area.x + 1, area.y + 1, false), None);
+    assert_eq!(
+        transcript_pos(&app, area.x + 1, area.y + 2, false),
+        Some((0, 0))
+    );
+    // Blank rows added for spacing are not copied.
+    app.selection = Some(((0, 0), (9, 20)));
+    assert_eq!(
+        crate::mouse::selection_text(&app),
+        "one\nreply one\n\ntwo\nthree\nreply two"
+    );
+
+    // A short screen keeps every row for text.
+    let (term, _) = render_size(&mut app, 120, crate::ui::AIRY_MIN_HEIGHT - 1);
+    let rows = transcript_rows(&app, &term);
+    assert_eq!(
+        rows[..7],
+        [
+            "┃ one",
+            "reply one",
+            "",
+            "┃ two",
+            "",
+            "┃ three",
+            "reply two"
+        ]
+    );
+}
+
+#[test]
+fn command_output_stays_attached_to_its_command() {
+    let mut app = sample_app(&["done", "❯ [ertangle] /compact", "⎿ Compacted", "", "❯ next"]);
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
+    let (term, _) = render_size(&mut app, 120, crate::ui::AIRY_MIN_HEIGHT);
+    let rows = transcript_rows(&app, &term);
+    let at = rows.iter().position(|r| r.contains("/compact")).unwrap();
+    assert!(rows[at + 1].starts_with("⎿ Compacted"), "{rows:?}");
+    assert_eq!(rows[at + 2..at + 4], ["", ""]);
+    assert!(rows[at + 4].contains("next"), "{rows:?}");
+}
+
+#[test]
+fn spacing_is_the_same_streamed_or_at_once() {
+    for airy in [true, false] {
+        let mut app = sample_app(&[]);
+        app.airy = airy;
+        let id: SessionId = "ses_test".into();
+        for i in 0..120 {
+            let line = match i % 7 {
+                0 | 6 => format!("❯ prompt {i}"),
+                1 => "  more of it".to_string(),
+                2 if i % 3 == 0 => format!("⎿ output {i}"),
+                4 if i % 2 == 0 => String::new(),
+                _ => format!("reply {i}"),
+            };
+            app.state
+                .transcripts
+                .entry(id.clone())
+                .or_default()
+                .push_back(line);
+            crate::draw::update_transcript_cache(&mut app, &id, 80, 80);
+            let (at_once, _, _) = crate::draw::build_transcript_lines(&app, &id, 80);
+            assert_eq!(
+                app.md_cache.as_ref().unwrap().lines,
+                at_once,
+                "line {i}, airy {airy}"
+            );
+        }
+    }
+}
+
+#[test]
+fn prose_uses_the_whole_width_of_the_transcript() {
+    let words = "word ".repeat(60);
+    let mut app = sample_app(&[words.trim_end()]);
+    let _ = render_size(&mut app, 200, 40);
+    let rows = &app.md_cache.as_ref().unwrap().lines;
+    let widest = rows.iter().map(Line::width).max().unwrap();
+    // A word is 5 columns, so less than one word of room is left.
+    assert!(widest + 5 > app.transcript_inner_w, "{widest}");
+    assert!(widest > 140, "{widest}");
+
+    // Copying a wrapped paragraph gives the original line.
+    app.selection = Some(((0, 0), (2, 199)));
+    assert_eq!(crate::mouse::selection_text(&app), words.trim_end());
+}
+
+#[test]
+fn sidebar_is_as_wide_as_the_longest_name() {
+    let mut app = sample_app(&["hi"]);
+    let width = |app: &mut App, label: &str, screen: u16| {
+        app.state.sessions.get_mut("ses_test").unwrap().label = label.into();
+        let _ = render_size(app, screen, 40);
+        app.sessions_area.width
+    };
+    assert_eq!(width(&mut app, "ui", 160), 20);
+    let medium = width(&mut app, "a-longer-name", 160);
+    assert!((21..41).contains(&medium), "{medium}");
+    assert_eq!(width(&mut app, &"long".repeat(20), 160), 41);
+    assert_eq!(width(&mut app, &"long".repeat(20), 80), 23);
+}
+
+/// The sidebar rows as text, without the selection bar column and trailing spaces.
+fn sidebar_text(term: &Terminal<TestBackend>, app: &App) -> Vec<String> {
+    let list = app.sessions_area;
+    (list.y..list.bottom())
+        .map(|y| {
+            let row: String = row_text(term, y)
+                .chars()
+                .take(usize::from(list.width.saturating_sub(crate::ui::PANEL_GAP)))
+                .skip(1)
+                .collect();
+            row.trim_end().to_string()
+        })
+        .collect()
+}
+
+/// `ses_test` with three workers (one of them nested), a plain session and an ended one.
+fn tree_app() -> App {
+    let mut app = sample_app(&[]);
+    app.scope_here = true;
+    app.home_project = "/tmp".into();
+    app.state.sessions.get_mut("ses_test").unwrap().label = "boss".into();
+    for (n, (id, label, parent)) in [
+        ("ses_w1", "w1", "ses_test"),
+        ("ses_n1", "nested", "ses_w1"),
+        ("ses_w2", "w2", "ses_test"),
+        ("ses_solo", "solo", ""),
+        ("ses_old", "old", "ses_test"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        add_session(&mut app, id, label, n as u64 + 2);
+        let s = app.state.sessions.get_mut(id).unwrap();
+        s.parent = (!parent.is_empty()).then(|| parent.into());
+        s.cwd = "/tmp".into();
+        if id == "ses_old" {
+            s.status = SessionStatus::Exited;
+        }
+    }
+    app.state.sessions.get_mut("ses_test").unwrap().cwd = "/tmp".into();
+    app
+}
+
+/// `text` without its state glyph, which spins for a busy session.
+fn without_glyph(text: &str, label: &str) -> String {
+    let at = text.find(label).unwrap();
+    let mut head: Vec<char> = text[..at].chars().collect();
+    head.truncate(head.len().saturating_sub(2));
+    head.into_iter().collect()
+}
+
+#[test]
+fn sidebar_draws_tree_lines_under_the_parent_glyph() {
+    let mut app = tree_app();
+    let (term, _) = render_size(&mut app, 130, 40);
+    let rows = sidebar_text(&term, &app);
+    let lead = |label: &str| {
+        let row = rows.iter().find(|r| r.contains(label)).unwrap();
+        without_glyph(row, label)
+    };
+    assert_eq!(lead("boss"), " ");
+    assert_eq!(lead("w1"), " ├─");
+    assert_eq!(lead("nested"), " │ └─");
+    // The ended sibling is in the fold, so `w2` closes the line.
+    assert_eq!(lead("w2"), " └─");
+    assert_eq!(lead("solo"), " ");
+    let stroke =
+        term.backend().buffer()[(app.sessions_area.x + 2, app.sessions_area.y + 1)].clone();
+    assert_eq!(stroke.symbol(), "├");
+    assert_eq!(stroke.fg, app.theme.muted);
+
+    // Under the fold the worker's parent is not there, so it gets no line.
+    app.show_ended = true;
+    let (term, _) = render_size(&mut app, 130, 40);
+    let old = sidebar_text(&term, &app)
+        .into_iter()
+        .find(|r| r.contains("old"))
+        .unwrap();
+    assert!(!old.contains(['└', '├', '│']), "{old}");
+}
+
+#[test]
+fn sidebar_blank_rows_are_skipped_by_keys_and_ignore_clicks() {
+    let mut app = tree_app();
+    let (mut w, _peer) = pair_writer();
+    let (term, _) = render_size(&mut app, 130, 40);
+    let rows = sidebar_text(&term, &app);
+    let blank = rows.iter().position(|r| r.is_empty()).unwrap();
+    assert_eq!(blank, 4, "{rows:?}");
+    assert!(rows[blank + 1].contains("solo"));
+    assert_eq!(rows[blank + 2], "", "a blank row before the fold");
+    assert!(rows[blank + 3].contains("▸"), "{rows:?}");
+
+    let list = app.sessions_area;
+    app.selected = 0;
+    let row = |n: usize| list.y + n as u16;
+    handle_mouse(&mut app, &mut w, click_at(list.x + 3, row(blank))).unwrap();
+    assert_eq!((app.selected, app.sidebar_focus.clone()), (0, None));
+    // A row below a blank one selects what is drawn there.
+    handle_mouse(&mut app, &mut w, click_at(list.x + 3, row(blank + 1))).unwrap();
+    assert_eq!(app.selected_id().as_deref(), Some("ses_solo"));
+
+    // The keyboard steps over the blank rows, both ways.
+    key(&mut app, &mut w, KeyCode::Char('j'));
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::EndedFold));
+    key(&mut app, &mut w, KeyCode::Char('k'));
+    assert_eq!(app.selected_id().as_deref(), Some("ses_solo"));
+    key(&mut app, &mut w, KeyCode::Char('k'));
+    assert_eq!(app.selected_id().as_deref(), Some("ses_w2"));
+}
+
+#[test]
+fn sidebar_has_no_blank_rows_on_a_short_screen_or_when_they_do_not_fit() {
+    let mut app = tree_app();
+    let (term, _) = render_size(&mut app, 130, 24);
+    let rows = sidebar_text(&term, &app);
+    assert!(rows[..6].iter().all(|r| !r.is_empty()), "{rows:?}");
+    assert!(!app.sidebar_rows().contains(&crate::app::SidebarRow::Blank));
+
+    // Tall, but too many sessions for the blank rows to fit.
+    for n in 0..30 {
+        let id = format!("ses_more{n}");
+        add_session(&mut app, &id, &format!("more{n}"), 100 + n);
+        app.state.sessions.get_mut(id.as_str()).unwrap().cwd = "/tmp".into();
+    }
+    let _ = render_size(&mut app, 130, 30);
+    assert!(!app.sidebar_rows().contains(&crate::app::SidebarRow::Blank));
+}
+
+#[test]
+fn sidebar_click_maps_to_the_drawn_row_when_scrolled() {
+    let mut app = tree_app();
+    let (mut w, _peer) = pair_writer();
+    for n in 0..40 {
+        let id = format!("ses_more{n}");
+        add_session(&mut app, &id, &format!("more{n}"), 100 + n);
+        app.state.sessions.get_mut(id.as_str()).unwrap().cwd = "/tmp".into();
+    }
+    app.selected = 40;
+    let (term, _) = render_size(&mut app, 130, 30);
+    assert!(app.sessions_offset > 0);
+    let rows = sidebar_text(&term, &app);
+    let (n, label) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(n, r)| {
+            r.split_whitespace()
+                .last()
+                .filter(|l| l.starts_with("more"))
+                .map(|l| (n, l.to_string()))
+        })
+        .unwrap();
+    let list = app.sessions_area;
+    handle_mouse(&mut app, &mut w, click_at(list.x + 3, list.y + n as u16)).unwrap();
+    let id = app.selected_id().unwrap();
+    assert_eq!(app.state.sessions[&id].label, label);
+}
+
+/// Sample app with an unsent draft for its session, back in `Normal` mode.
+fn app_with_draft(text: &str) -> (App, HostRouter, std::os::unix::net::UnixStream) {
+    let mut app = app_with_agent_commands();
+    let (mut w, peer) = pair_writer();
+    press(&mut app, &mut w, 'i');
+    type_keys(&mut app, &mut w, text);
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    assert_eq!(app.mode, Mode::Normal);
+    (app, w, peer)
+}
+
+#[test]
+fn the_command_line_leaves_the_input_box_as_it_was() {
+    let (mut app, mut w, _peer) = app_with_draft("half a thought");
+    let (term, _) = render_size(&mut app, 100, 24);
+    let area = app.input_area;
+    assert!(row_text(&term, area.y + 1).contains("half a thought"));
+
+    press(&mut app, &mut w, ':');
+    type_keys(&mut app, &mut w, "zzz");
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(app.input_area, area, "same place and height");
+    assert!(row_text(&term, area.y + 1).contains("half a thought"));
+    assert!(row_text(&term, 23).starts_with("  :zzz"));
+
+    // However long the command is, the box does not grow.
+    app.open_command_line("spawn claude ".repeat(20));
+    render_size(&mut app, 100, 24);
+    assert_eq!(app.input_area, area);
+
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    press(&mut app, &mut w, 'i');
+    assert_eq!(app.input, "half a thought");
+}
+
+#[test]
+fn command_candidates_open_right_above_the_bottom_line() {
+    let mut app = app_with_agent_commands();
+    app.open_command_line("cop".into());
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert!(row_text(&term, 22).contains('╰'), "box ends above the line");
+    assert!(row_text(&term, 21).contains("copy"));
+}
+
+#[test]
+fn slash_keeps_the_draft_when_the_command_is_sent() {
+    let (mut app, mut w, peer) = app_with_draft("half a thought");
+    sent_requests(&peer);
+    press(&mut app, &mut w, '/');
+    assert_eq!(app.input, "/");
+    type_keys(&mut app, &mut w, "compact");
+    handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
+    assert_eq!(sent_prompt_texts(&peer), ["/compact"]);
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    press(&mut app, &mut w, 'i');
+    assert_eq!(app.input, "half a thought");
+}
+
+#[test]
+fn slash_keeps_the_draft_when_it_is_cancelled() {
+    for typed in ["", "comp"] {
+        let (mut app, mut w, peer) = app_with_draft("half a thought");
+        sent_requests(&peer);
+        press(&mut app, &mut w, '/');
+        type_keys(&mut app, &mut w, typed);
+        handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+        assert!(sent_prompt_texts(&peer).is_empty());
+        press(&mut app, &mut w, 'i');
+        assert_eq!(app.input, "half a thought", "after /{typed}");
+    }
+}
+
+#[test]
+fn a_lone_slash_is_no_draft() {
+    let mut app = app_with_agent_commands();
+    let (mut w, _peer) = pair_writer();
+    press(&mut app, &mut w, '/');
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    assert!(app.drafts.is_empty());
+}
+
+#[test]
+fn a_narrow_command_line_drops_the_keys_and_then_the_status() {
+    let mut app = sample_app(&[]);
+    app.open_command_line("copy".into());
+    app.status = "STATUS".into();
+    let row = |app: &mut App, width: u16| {
+        let (term, _) = render_size(app, width, 24);
+        row_text(&term, 23)
+    };
+    let wide = row(&mut app, 100);
+    assert!(wide.contains("STATUS") && wide.contains("Esc"), "{wide}");
+    let narrow = row(&mut app, 30);
+    assert!(
+        narrow.contains("STATUS") && !narrow.contains("Esc"),
+        "{narrow}"
+    );
+    app.input = "copy a rather long command".into();
+    app.input_cursor = app.input.chars().count();
+    let full = row(&mut app, 30);
+    assert!(
+        full.contains("command") && !full.contains("STATUS"),
+        "{full}"
+    );
+}
+
+#[test]
+fn a_click_on_the_command_line_places_the_cursor() {
+    let mut app = sample_app(&[]);
+    let (mut w, _peer) = pair_writer();
+    app.open_command_line("copy last".into());
+    render_size(&mut app, 100, 24);
+    let (text_x, box_y) = (app.command_area.x, app.input_area.y);
+    let click = |column, row| MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    crate::mouse::handle_mouse(&mut app, &mut w, click(text_x + 4, 23)).unwrap();
+    assert_eq!((app.mode, app.input_cursor), (Mode::Command, 4));
+    // The input box is idle meanwhile.
+    crate::mouse::handle_mouse(&mut app, &mut w, click(10, box_y + 1)).unwrap();
+    assert_eq!((app.mode, app.input_cursor), (Mode::Command, 4));
+    assert_eq!(app.input, "copy last");
+}
+
+#[test]
+fn a_notice_waits_until_the_command_line_closes() {
+    let mut app = test_app();
+    app.reopen_needed = true;
+    let (term, _) = render_size(&mut app, 200, 24);
+    let notice = row_text(&term, 23);
+    app.open_command_line("copy".into());
+    let (term, _) = render_size(&mut app, 200, 24);
+    assert!(row_text(&term, 23).starts_with("  :copy"));
+    app.mode = Mode::Normal;
+    app.input.clear();
+    let (term, _) = render_size(&mut app, 200, 24);
+    assert_eq!(row_text(&term, 23), notice);
+}
+
+#[test]
+fn the_command_line_scrolls_to_keep_the_cursor_in_view() {
+    use crate::inputbox::{line_window, row_text};
+    let shown = |text: &str, width, cursor| row_text(text, line_window(text, width, cursor));
+    assert_eq!(shown("copy", 10, 4), "copy");
+    assert_eq!(shown("abcdefghij", 5, 0), "abcde");
+    // One column stays free for a cursor behind the text.
+    assert_eq!(shown("abcdefghij", 5, 10), "ghij");
+    // Wide characters are never cut in half.
+    assert_eq!(shown("一二三四五", 6, 5), "四五");
+    assert_eq!(shown("一二三四五", 5, 0), "一二");
+    assert_eq!(shown("", 5, 0), "");
+    assert_eq!(shown("abc", 0, 3), "");
+}
+
+fn status_line_at(app: &mut App, w: u16, h: u16) -> String {
+    let (term, _) = render_size(app, w, h);
+    row_text(&term, h - 1)
+}
+
+#[test]
+fn ended_fold_counts_the_failed_sessions_it_covers() {
+    let mut app = app_with_ended();
+    let (_, clean) = render_size(&mut app, 120, 30);
+    assert!(squash(&clean).contains("已結束(2)E"), "{clean}");
+
+    app.state.sessions.get_mut("ses_done1").unwrap().status = SessionStatus::Failed;
+    assert_eq!(app.ended_failed_count(), 1);
+    let (term, text) = render_size(&mut app, 120, 30);
+    let fold = (0..30)
+        .map(|y| row_text(&term, y))
+        .find(|r| r.contains('▸'));
+    assert!(squash(&text).contains("已結束(2)✗1E"), "{fold:?}");
+    let y = (0..30).find(|&y| row_text(&term, y).contains('✗')).unwrap();
+    let x = row_text(&term, y).chars().position(|c| c == '✗').unwrap() as u16;
+    assert_eq!(term.backend().buffer()[(x, y)].fg, app.theme.error);
+}
+
+#[test]
+fn an_overlay_leaves_the_input_box_as_it_was() {
+    let mut app = sample_app(&[]);
+    app.status.clear();
+    let box_rows = |app: &mut App| {
+        let (term, _) = render_size(app, 100, 30);
+        let area = app.input_area;
+        (0..area.height.min(2))
+            .map(|dy| {
+                let y = area.y + dy;
+                let cell = &term.backend().buffer()[(1, y)];
+                (row_text(&term, y), cell.fg)
+            })
+            .collect::<Vec<_>>()
+    };
+    app.input = "half typed".into();
+    let before = box_rows(&mut app);
+    for mode in [
+        Mode::Menu,
+        Mode::Help,
+        Mode::Settings,
+        Mode::Quota,
+        Mode::Hosts,
+        Mode::Pick,
+        Mode::Qr,
+        Mode::Ps,
+    ] {
+        app.mode = mode;
+        // The overlays cover the middle of the screen, never the input box of this size.
+        let after = box_rows(&mut app);
+        assert_eq!(after[1], before[1], "{mode:?}");
+        // A tall overlay may cover the line above the box.
+        if !after[0].0.contains('╰') {
+            assert_eq!(after[0], before[0], "{mode:?}");
+        }
+    }
+    app.mode = Mode::Prompt;
+    assert_eq!(box_rows(&mut app)[1].1, app.theme.accent);
+}
+
+#[test]
+fn the_line_above_the_prompt_names_only_the_receiver() {
+    let mut app = sample_app(&[]);
+    app.start_prompt();
+    app.input = "hi".into();
+    app.input_cursor = 2;
+    let (term, _) = render_size(&mut app, 120, 30);
+    let line = row_text(&term, app.input_area.y);
+    assert!(line.contains("─ → ") && line.contains("worker"), "{line}");
+    assert!(
+        !line.contains("Enter") && !line.contains("prompt"),
+        "{line}"
+    );
+    let keys = status_line_at(&mut app, 120, 30);
+    assert!(squash(&keys).starts_with("Enter送出·Esc離開"), "{keys}");
+}
+
+#[test]
+fn hints_are_on_the_status_line_and_never_cut() {
+    let (mut app, _dir) = t147_app();
+    crate::host_panel::open(&mut app);
+    for devices in [false, true] {
+        app.hosts_panel.as_mut().unwrap().devices = devices;
+        let hints = crate::hints::current(&app);
+        app.status.clear();
+        for w in [80, 130, 200] {
+            let row = status_line_at(&mut app, w, 24);
+            let shown: Vec<&str> = row.trim().split(" · ").collect();
+            assert!(!shown.is_empty());
+            for (got, want) in shown.iter().zip(&hints) {
+                assert_eq!(squash(got), squash(want), "width {w}: {row}");
+            }
+        }
+        let (_, text) = render_size(&mut app, 80, 24);
+        let body: String = text.chars().take(80 * 23).collect();
+        for leftover in ["Esc/q關閉", "Esc關閉", "↑↓移動", "x忘記"] {
+            assert!(!squash(&body).contains(leftover), "{leftover}: {text}");
+        }
+    }
+    // Help and settings keep the status line free too.
+    app.hosts_panel = None;
+    app.mode = Mode::Help;
+    let row = status_line_at(&mut app, 80, 12);
+    assert!(squash(&row).starts_with("Esc關閉·Tab/1-9分類"), "{row}");
+    let (_, text) = render_size(&mut app, 100, 30);
+    let body: String = text.chars().take(100 * 29).collect();
+    assert!(!squash(&body).contains("Esc關閉·"), "{text}");
+}
+
+#[test]
+fn hosts_and_quota_tabs_use_the_shared_underline_and_number_keys() {
+    let (mut app, _dir) = t147_app();
+    let (mut w, _rx) = pair_writer();
+    crate::host_panel::open(&mut app);
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert!(text.contains('━'), "{text}");
+    key(&mut app, &mut w, KeyCode::Char('2'));
+    assert!(app.hosts_panel.as_ref().unwrap().devices);
+    key(&mut app, &mut w, KeyCode::Char('1'));
+    assert!(!app.hosts_panel.as_ref().unwrap().devices);
+
+    app.hosts_panel = None;
+    app.quota_agents = vec!["claude".into(), "codex".into()];
+    app.mode = Mode::Quota;
+    key(&mut app, &mut w, KeyCode::Char('3'));
+    assert_eq!(app.quota_tab, 2);
+    key(&mut app, &mut w, KeyCode::Char('9'));
+    assert_eq!(app.quota_tab, 2);
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert!(text.contains('━'), "{text}");
+}
+
+#[test]
+fn center_views_have_a_blank_row_under_the_title_on_tall_screens() {
+    let mut app = sample_app(&[]);
+    for (view, title) in [
+        (CenterView::Flow, "Flow"),
+        (CenterView::Diff, "Diff"),
+        (CenterView::Tasks, "Tasks"),
+        (CenterView::Worktrees, "Worktrees"),
+    ] {
+        app.view = view;
+        let (term, _) = render_size(&mut app, 100, 30);
+        let center = app.sessions_area.right() + 1;
+        let text_of = |y: u16| {
+            row_text(&term, y)
+                .chars()
+                .skip(usize::from(center))
+                .collect::<String>()
+        };
+        assert!(text_of(3).contains(title), "{view:?}");
+        assert_eq!(text_of(4).trim(), "", "{view:?}");
+        // The way back is over the title, not against the session list.
+        let back = row_text(&term, 2);
+        let back_x = back.chars().position(|c| c == '‹').unwrap();
+        let title_x = row_text(&term, 3).find(title).unwrap();
+        let title_x = row_text(&term, 3)[..title_x].chars().count();
+        assert_eq!(back_x, title_x, "{view:?}: {back}");
+    }
+}
+
+#[test]
+fn help_says_what_p_does() {
+    let lines = crate::help::filtered_help_lines(0, "");
+    let (_, _, desc) = lines.iter().find(|(_, k, _)| k == "p").unwrap();
+    assert!(desc.contains("專案選擇器"), "{desc}");
+}
+
+#[test]
+fn shutdown_restart_and_update_are_in_the_system_menu() {
+    let (_, root) = crate::menu::menu_items(&[]).unwrap();
+    for gone in ['Q', 'R', 'U'] {
+        assert!(!root.iter().any(|i| i.key == gone), "{gone}");
+    }
+    let (_, system) = crate::menu::menu_items(&['d']).unwrap();
+    let commands: Vec<_> = system
+        .iter()
+        .filter_map(|i| match i.act {
+            crate::menu::Act::Cmd(c) => Some((i.key, c)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [('Q', "shutdown"), ('R', "restart"), ('U', "update")]
+    );
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char(' '));
+    key(&mut app, &mut w, KeyCode::Char('d'));
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert!(squash(&text).contains("SPCd·系統"), "{text}");
+}
+
+#[test]
+fn an_empty_transcript_says_what_to_do_once() {
+    let mut app = test_app();
+    let (_, text) = render_size(&mut app, 120, 30);
+    assert_eq!(squash(&text).matches("按n建立").count(), 1, "{text}");
+}
+
+#[test]
+fn task_rows_and_details_state_the_status_once() {
+    let mut app = sample_app(&[]);
+    let task = |id: &str, status, depends_on: &[&str]| {
+        crate::screenshots::task(id, "title", status, "ses_test", depends_on, 0)
+    };
+    let first = task("task_aaaaaa", ertangle_core::TaskStatus::Todo, &[]);
+    let second = task(
+        "task_bbbbbb",
+        ertangle_core::TaskStatus::Blocked,
+        &["task_aaaaaa"],
+    );
+    app.state.tasks.insert(first.id.clone(), first);
+    app.state.tasks.insert(second.id.clone(), second);
+    app.view = CenterView::Tasks;
+    app.task_cursor = 0;
+    let (_, text) = render_size(&mut app, 120, 40);
+    let text = squash(&text);
+    assert!(
+        !text.contains("[todo]") && !text.contains("[blocked]"),
+        "{text}"
+    );
+    assert!(text.contains("⧗aaaaaa"), "{text}");
+}
+
+#[test]
+fn choosing_a_model_leaves_the_spawn_keys_visible() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    app.status = "stale".into();
+    crate::menu::finish_picker(&mut app, &mut w, AgentKind::ClaudeCode, None, None).unwrap();
+    assert!(app.status.is_empty(), "{}", app.status);
+    let row = squash(&status_line_at(&mut app, 80, 24));
+    assert!(row.contains("Ctrl-Tworktree"), "{row}");
+}
+
+#[test]
+fn opening_an_overlay_drops_a_stale_status_but_keeps_its_own() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    let press = |app: &mut App, w: &mut HostRouter, c| {
+        let ev = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        crate::handle_event(app, w, CtEvent::Key(ev));
+    };
+    app.status = "stale".into();
+    press(&mut app, &mut w, '?');
+    assert_eq!(app.mode, Mode::Help);
+    assert!(app.status.is_empty(), "{}", app.status);
+    // A message that arrives while the overlay is open stays.
+    app.status = "new".into();
+    press(&mut app, &mut w, 'j');
+    assert_eq!(app.status, "new");
+}
+
+#[test]
+fn hints_match_what_the_keys_do() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    let has = |app: &App, hint: &str| crate::hints::current(app).iter().any(|h| h == hint);
+    app.mode = Mode::Help;
+    assert!(has(&app, "Esc 關閉"));
+    app.help_search = "x".into();
+    assert!(has(&app, "Esc 清除搜尋") && !has(&app, "Esc 關閉"));
+
+    let tmp = ertangle_test_support::temp_dir("hint_filter");
+    open_browser_at(&mut app, &mut w, &tmp);
+    assert!(has(&app, "Esc 取消"));
+    app.picker.as_mut().unwrap().filter = "a".into();
+    assert!(has(&app, "Esc 清除過濾") && !has(&app, "Esc 取消"));
+
+    let mut q = qpick_q("qst_free", false, true, None);
+    q.options.clear();
+    crate::menu::start_question_picker(&mut app, &q);
+    assert!(has(&app, "Esc 稍後回答") && !has(&app, "Esc 返回選項"));
+}
+
+#[test]
+fn hosts_hints_follow_the_selected_row() {
+    let (mut app, _dir) = t147_app();
+    crate::host_panel::open(&mut app);
+    let hints = |app: &App| crate::hints::current(app).join(" · ");
+    crate::host_panel::on_peers(&mut app, Vec::new());
+    assert_eq!(hints(&app), "Esc 關閉 · a 配對 · Tab Web");
+
+    let peer = |host: &str, disabled| ertangle_protocol::PeerInfo {
+        host: host.into(),
+        disabled,
+        connected: false,
+        last_seen_ms: None,
+        paired_at: None,
+        addr: None,
+        source: None,
+        name: None,
+        fingerprint: None,
+    };
+    crate::host_panel::on_peers(&mut app, vec![peer("nas", true)]);
+    assert_eq!(
+        hints(&app),
+        "Esc 關閉 · a 配對 · Tab Web · v 啟用 · n 改名 · x 忘記"
+    );
+    // The longest list, a reconnecting host among several: every row key fits 80 columns.
+    crate::host_panel::on_peers(&mut app, vec![peer("nas", false), peer("pi", false)]);
+    app.add_remote_host("nas", "nas:7000");
+    app.hosts.get_mut("nas").unwrap().status =
+        crate::hosts::HostStatus::Reconnecting("refused".into());
+    let row = squash(&status_line_at(&mut app, 80, 24));
+    for hint in ["r重試", "d中斷", "v停用", "n改名", "x忘記"] {
+        assert!(row.contains(hint), "{hint}: {row}");
+    }
+    let (mut w, _rx) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    assert_eq!(hints(&app), "y 確認 · 其他鍵取消");
+}
+
+#[test]
+fn every_picker_stage_lists_its_keys() {
+    use crate::menu::PickStage;
+    let mut app = test_app();
+    crate::menu::start_spawn_picker(&mut app);
+    let mut picker = app.picker.take().unwrap();
+    let session: SessionId = "ses_1".into();
+    let cases = [
+        (PickStage::Project, "Ctrl-B 瀏覽資料夾"),
+        (
+            PickStage::ConfirmStartupProject {
+                root: "/a".into(),
+                warn: false,
+                others: 1,
+            },
+            "Esc 全部專案",
+        ),
+        (
+            PickStage::SwitchModel {
+                session: session.clone(),
+                kind: AgentKind::ClaudeCode,
+            },
+            "Enter 切換",
+        ),
+        (
+            PickStage::LimitReached {
+                session: session.clone(),
+            },
+            "Enter 選擇",
+        ),
+        (PickStage::Resume, "Tab 切換專案範圍"),
+        (PickStage::Model(AgentKind::ClaudeCode), "打字過濾"),
+        (PickStage::Agent, "Enter 確認"),
+        (
+            PickStage::SkillTarget {
+                base: "/a".into(),
+                global: false,
+                action: crate::commands::SkillAction::Install,
+            },
+            "Esc 取消",
+        ),
+        (
+            PickStage::NoSessionPrompt {
+                text: String::new(),
+                attachments: Vec::new(),
+                can_resume: true,
+            },
+            "Enter 選擇",
+        ),
+        (
+            PickStage::ConfirmResumePrompt {
+                session: session.clone(),
+                label: String::new(),
+                status: SessionStatus::Exited,
+                resumable: true,
+                text: String::new(),
+                attachments: Vec::new(),
+            },
+            "Enter 選擇",
+        ),
+    ];
+    for (stage, want) in cases {
+        picker.stage = stage;
+        assert!(picker.hints().iter().any(|h| h == want), "{want}");
+    }
+}
+
+#[test]
+fn every_settings_picker_lists_its_keys() {
+    use crate::settings::{Item, ListKey};
+    let mut app = test_app();
+    crate::settings::open(&mut app);
+    let s = app.settings.as_mut().unwrap();
+    let cases = [
+        (Item::List(ListKey::ThemeColors), None, "Enter 選顏色"),
+        (
+            Item::List(ListKey::ThemeColors),
+            Some("accent"),
+            "Esc 上一步",
+        ),
+        (Item::List(ListKey::HandoffFallback), None, "Enter 選模型"),
+        (Item::List(ListKey::SymlinkPaths), None, "Enter 新增"),
+        (Item::DefaultAgent, None, "Enter 選定"),
+    ];
+    for (item, step, want) in cases {
+        s.cursor = s.items().iter().position(|i| *i == item).unwrap();
+        s.sub = Some(crate::settings::Sub {
+            step: step.map(String::from),
+            ..Default::default()
+        });
+        let hints = s.sub_hints();
+        assert!(hints.iter().any(|h| h == want), "{want}: {hints:?}");
+    }
+}
+
+#[test]
+fn the_move_picker_keeps_the_draft_in_the_box() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    let mut other = app.state.sessions.values().next().unwrap().clone();
+    other.id = "ses_other".into();
+    app.state.sessions.insert(other.id.clone(), other);
+    app.start_prompt();
+    app.input = "first\nsecond".into();
+    app.input_cursor = 0;
+    render_size(&mut app, 100, 30);
+    let before = app.input_area;
+    handle_key(
+        &mut app,
+        &mut w,
+        KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+    )
+    .unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert_eq!(app.input_area, before);
+    assert!(squash(&text).contains("second"), "{text}");
+    assert!(app.picker.as_ref().unwrap().hints()[0].contains("移過去"));
+}
+
+#[test]
+fn nudge_colour_is_only_for_the_plain_view() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char('Z'));
+    assert!(app.input_nudging());
+    let colour = |app: &mut App| {
+        let (term, _) = render_size(app, 100, 30);
+        term.backend().buffer()[(1, app.input_area.y + 1)].fg
+    };
+    assert_eq!(colour(&mut app), app.theme.warn);
+    app.mode = Mode::Help;
+    assert_ne!(colour(&mut app), app.theme.warn);
+}
+
+#[test]
+fn tasks_offer_show_all_only_when_the_scope_hides_some() {
+    let mut app = sample_app(&[]);
+    app.view = CenterView::Tasks;
+    app.scope_here = true;
+    let shows_all = |app: &App| crate::hints::current(app).iter().any(|h| h == "P 顯示全部");
+    assert!(!shows_all(&app));
+    let mut hidden = task("task_1", "t", ertangle_core::TaskStatus::Todo, "ses_x");
+    hidden.project_root = Some("/elsewhere".into());
+    app.state.tasks.insert(hidden.id.clone(), hidden);
+    assert!(shows_all(&app));
+}
+
+#[test]
+fn an_empty_flow_view_says_what_to_do_next() {
+    let mut app = test_app();
+    app.view = CenterView::Flow;
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert!(squash(&text).contains("尚無session。按n建立"), "{text}");
+}
+
+#[test]
+fn the_first_tab_sits_under_the_overlay_title_whether_or_not_the_tabs_scroll() {
+    let theme = test_app().theme.clone();
+    let labels: Vec<String> = ["aaaa", "bbbb"].map(String::from).to_vec();
+    for width in [40, 12] {
+        let mut areas = Vec::new();
+        let (tabs, _) = crate::draw::underline_tab_rows(
+            &labels,
+            0,
+            Rect::new(0, 0, width, 2),
+            0,
+            &theme,
+            Some(&mut areas),
+        );
+        let text = lines_text(&[tabs]);
+        assert!(text.starts_with(" 1 aaaa"), "width {width}: {text:?}");
+        assert_eq!(areas.first().map(|(r, _)| r.x), Some(1), "width {width}");
+    }
+}
+
+#[test]
+fn question_hints_follow_the_kind_of_question() {
+    let has = |app: &App, hint: &str| {
+        let hints = app.picker.as_ref().map(|p| p.hints()).unwrap_or_default();
+        hints.iter().any(|h| h == hint)
+    };
+    let mut app = test_app();
+    crate::menu::start_question_picker(&mut app, &qpick_q("qst_one", false, false, None));
+    assert!(has(&app, "1-9 直接選擇") && !has(&app, "Ctrl+S 跳過此題"));
+    let mut app = test_app();
+    crate::menu::start_question_picker(&mut app, &qpick_q("qst_many", true, false, None));
+    assert!(has(&app, "1-9/Space 勾選"));
+    let mut app = test_app();
+    for id in ["qst_a", "qst_b"] {
+        let q = qpick_q(id, false, false, Some("g"));
+        app.state.pending_questions.insert(q.id.clone(), q);
+    }
+    let first = qpick_q("qst_a", false, false, Some("g"));
+    crate::menu::start_question_picker(&mut app, &first);
+    assert!(has(&app, "Ctrl+S 跳過此題"));
+}
+
+/// A `/` prompt with `text` typed, in a session that reported `cmds`.
+fn slash_app(cmds: &[&str], text: &str) -> App {
+    let mut app = sample_app(&[]);
+    app.state.apply(&ertangle_core::Record {
+        seq: 1,
+        ts: 1,
+        event: ertangle_core::Event::SessionCommands {
+            session: "ses_test".into(),
+            commands: cmds.iter().map(|c| c.to_string()).collect(),
+            details: Vec::new(),
+        },
+    });
+    app.selected = 0;
+    app.start_prompt();
+    app.input = text.into();
+    app.input_cursor = text.chars().count();
+    app
+}
+
+fn slash_names(app: &App) -> Vec<String> {
+    crate::commands::slash_list(app).map_or_else(Vec::new, |list| list.names)
+}
+
+const CMDS: &[&str] = &["clear", "compact", "cost", "foo:bar"];
+
+#[test]
+fn slash_matches_ignore_case_and_list_prefixes_first() {
+    let app = slash_app(&["foo:compact", "Compact", "model"], "/com");
+    assert_eq!(slash_names(&app), ["Compact", "foo:compact"]);
+    assert_eq!(slash_names(&slash_app(CMDS, "/pact")), ["compact"]);
+    assert_eq!(slash_names(&slash_app(CMDS, "/bar")), ["foo:bar"]);
+    // The exact name comes first, so it is the row selected by default.
+    let app = slash_app(&["model-x", "model"], "/model");
+    assert_eq!(slash_names(&app), ["model", "model-x"]);
+}
+
+#[test]
+fn a_half_typed_command_is_completed_and_never_sent() {
+    let mut app = slash_app(CMDS, "/cl");
+    let (mut w, peer) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.input, "/clear ");
+    assert!(sent_prompt_texts(&peer).is_empty());
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(sent_prompt_texts(&peer), ["/clear"]);
+}
+
+#[test]
+fn enter_sends_an_exact_command_unless_the_selection_moved() {
+    let (mut w, peer) = pair_writer();
+    let mut app = slash_app(CMDS, "/cost");
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(sent_prompt_texts(&peer), ["/cost"]);
+
+    let mut app = slash_app(&["model", "model-x"], "/model");
+    key(&mut app, &mut w, KeyCode::Down);
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.input, "/model-x ");
+    assert!(sent_prompt_texts(&peer).is_empty());
+
+    // Moving away and back is a choice too.
+    let mut app = slash_app(&["model", "model-x"], "/model");
+    key(&mut app, &mut w, KeyCode::Down);
+    key(&mut app, &mut w, KeyCode::Up);
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.input, "/model ");
+    assert!(sent_prompt_texts(&peer).is_empty());
+}
+
+#[test]
+fn enter_without_a_match_and_with_two_slashes_sends_as_typed() {
+    let (mut w, peer) = pair_writer();
+    for text in ["/nope", "//cl"] {
+        let mut app = slash_app(CMDS, text);
+        assert!(slash_names(&app).is_empty(), "{text}");
+        key(&mut app, &mut w, KeyCode::Enter);
+    }
+    assert_eq!(sent_prompt_texts(&peer), ["/nope", "/cl"]);
+}
+
+#[test]
+fn slash_arrows_wrap_and_the_selection_resets_with_the_name() {
+    let mut app = slash_app(CMDS, "/c");
+    let (mut w, _peer) = pair_writer();
+    let selected = |app: &App| crate::commands::slash_list(app).unwrap().selected;
+    assert_eq!(selected(&app), 0);
+    key(&mut app, &mut w, KeyCode::Up);
+    assert_eq!(selected(&app), slash_names(&app).len() - 1);
+    key(&mut app, &mut w, KeyCode::Down);
+    assert_eq!(selected(&app), 0);
+    let ctrl = |app: &mut App, w: &mut HostRouter, c| {
+        handle_key(
+            app,
+            w,
+            KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL),
+        )
+        .unwrap();
+    };
+    ctrl(&mut app, &mut w, 'n');
+    assert_eq!(selected(&app), 1);
+    ctrl(&mut app, &mut w, 'p');
+    ctrl(&mut app, &mut w, 'n');
+    press(&mut app, &mut w, 'o');
+    assert_eq!(selected(&app), 0);
+    key(&mut app, &mut w, KeyCode::Backspace);
+    assert_eq!(selected(&app), 0);
+    key(&mut app, &mut w, KeyCode::Down);
+    key(&mut app, &mut w, KeyCode::Tab);
+    assert_eq!(app.input, "/compact ");
+}
+
+#[test]
+fn a_recalled_slash_entry_does_not_trap_the_arrows() {
+    let mut app = slash_app(CMDS, "");
+    app.prompt_history.push_unsent("older");
+    app.prompt_history.push_unsent("/c");
+    let (mut w, _peer) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Up);
+    assert_eq!(app.input, "/c");
+    assert!(slash_names(&app).is_empty());
+    assert!(crate::commands::line_hints(&app).is_empty());
+    key(&mut app, &mut w, KeyCode::Up);
+    assert_eq!(app.input, "older");
+    key(&mut app, &mut w, KeyCode::Down);
+    assert_eq!(app.input, "/c");
+    // Editing it opens the list again.
+    press(&mut app, &mut w, 'o');
+    assert_eq!(slash_names(&app), ["compact", "cost"]);
+}
+
+#[test]
+fn slash_hints_say_what_enter_does() {
+    let hints = |text| crate::hints::current(&slash_app(CMDS, text)).join(" · ");
+    assert_eq!(hints("/cl"), "Enter/Tab 選用 · ↑↓ 選 · Esc 離開");
+    assert_eq!(hints("/clear"), "Enter 送出 · Tab 選用 · ↑↓ 選 · Esc 離開");
+    assert!(hints("/nope").starts_with("Enter 送出"));
+}
+
+#[test]
+fn the_slash_list_scrolls_with_a_position_in_the_title() {
+    let cmds: Vec<String> = (0..30).map(|i| format!("cmd{i:02}")).collect();
+    let cmds: Vec<&str> = cmds.iter().map(String::as_str).collect();
+    let mut app = slash_app(&cmds, "/");
+    let (mut w, _peer) = pair_writer();
+    let (_, text) = render_size(&mut app, 80, 24);
+    assert!(text.contains("(1/30)") && !text.contains("cmd29"), "{text}");
+    key(&mut app, &mut w, KeyCode::Up);
+    let (_, text) = render_size(&mut app, 80, 24);
+    assert!(text.contains("(30/30)") && text.contains("cmd29"), "{text}");
+}
+
+#[test]
+fn the_slash_list_shows_the_agents_descriptions_cut_to_one_row() {
+    let mut app = slash_app(&["compact", "clear"], "/c");
+    app.state.apply(&ertangle_core::Record {
+        seq: 2,
+        ts: 2,
+        event: ertangle_core::Event::SessionCommands {
+            session: "ses_test".into(),
+            commands: vec!["compact".into(), "clear".into()],
+            details: vec![ertangle_core::CommandInfo::new(
+                "compact",
+                &"long ".repeat(40),
+                "<focus>",
+            )],
+        },
+    });
+    let rows = crate::commands::line_hints(&app);
+    assert!(rows[0].1.starts_with("<focus>  long"), "{rows:?}");
+    assert!(rows[1].1.is_empty(), "{rows:?}");
+    let (term, _) = render_size(&mut app, 80, 24);
+    let shown: Vec<String> = (0..24)
+        .map(|y| row_text(&term, y))
+        .filter(|r| r.contains("long"))
+        .collect();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].contains('…'), "{shown:?}");
+}
+
+#[test]
+fn the_sidebar_shows_the_title_of_an_unnamed_session() {
+    let mut app = sample_app(&[]);
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.label = ertangle_core::default_label(&s.role, &s.id);
+    s.title = Some("Fix the login flow".into());
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("Fix the login flow"), "{text}");
+
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.label = "backend".into();
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(!text.contains("Fix the login flow"), "{text}");
+}
+
+/// A session without a chosen label that sent a prompt to the selected one.
+fn app_with_titled_sender(title: &str) -> App {
+    let label = ertangle_core::default_label(&Role::Coordinator, "ses_boss");
+    let mut app = sample_app(&[&format!("» [{label}] please review"), "ok"]);
+    add_session(&mut app, "ses_boss", &label, 2);
+    let boss = app.state.sessions.get_mut("ses_boss").unwrap();
+    boss.role = Role::Coordinator;
+    boss.title = Some(title.into());
+    app.selected = app
+        .visible_sessions()
+        .iter()
+        .position(|(_, id)| id == "ses_test")
+        .unwrap();
+    app
+}
+
+#[test]
+fn the_transcript_names_a_sender_like_the_sidebar_does() {
+    let mut app = app_with_titled_sender("Fix [auth] flow");
+    let shown = |app: &mut App| {
+        render_size(app, 160, 40);
+        transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines).join("\n")
+    };
+    let text = shown(&mut app);
+    assert!(text.contains("[Fix (auth) flow] please review"), "{text}");
+
+    // A new title shows although the transcript has not changed.
+    app.state.sessions.get_mut("ses_boss").unwrap().title = Some("x".repeat(60));
+    let text = shown(&mut app);
+    assert!(text.contains("xxx…] please review"), "{text}");
+    assert!(
+        !text.contains(&"x".repeat(crate::ui::TITLE_WIDTH)),
+        "{text}"
+    );
+
+    // A chosen label is the name everywhere.
+    app.state.sessions.get_mut("ses_boss").unwrap().label = "boss".into();
+    assert!(shown(&mut app).contains("[coordinator/"));
+}
+
+#[test]
+fn a_prompt_still_to_be_delivered_names_its_sender_by_title() {
+    let mut app = app_with_titled_sender("Fix the login flow");
+    app.state.pending_prompts.insert(
+        "ses_test".into(),
+        vec![ertangle_core::PendingPrompt {
+            from: Some("ses_boss".into()),
+            text: "hurry".into(),
+            sent_ms: None,
+        }],
+    );
+    let id: SessionId = "ses_test".into();
+    let text = lines_text(&crate::draw::queued_prompt_lines(&app, &id, 100));
+    assert!(text.contains("[Fix the login flow] hurry"), "{text}");
+}
+
+#[test]
+fn a_long_title_does_not_widen_the_sidebar_as_a_long_label_does() {
+    let width = |app: &mut App| {
+        render_size(app, 160, 40);
+        app.sessions_area.width
+    };
+    let mut app = app_with_titled_sender(&"x".repeat(crate::ui::TITLE_WIDTH));
+    let capped = width(&mut app);
+    app.state.sessions.get_mut("ses_boss").unwrap().title = Some("x".repeat(60));
+    assert_eq!(width(&mut app), capped);
+    app.state.sessions.get_mut("ses_boss").unwrap().label = "x".repeat(60);
+    assert!(width(&mut app) > capped);
+}
+
+#[test]
+fn the_text_of_the_bottom_lines_starts_under_the_sidebar_text() {
+    let mut app = sample_app(&["hi"]);
+    let first =
+        |term: &Terminal<TestBackend>, y: u16| row_text(term, y).chars().position(|c| c != ' ');
+    app.status = "saved".into();
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(first(&term, 23), Some(2), "status");
+    assert_eq!(first(&term, app.input_area.y + 1), Some(2), "prompt");
+    app.status.clear();
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(first(&term, 23), Some(2), "keys");
+    for mode in [Mode::Search, Mode::Jump, Mode::Command] {
+        app.mode = mode;
+        let (term, _) = render_size(&mut app, 100, 24);
+        assert_eq!(first(&term, 23), Some(2), "{mode:?}");
     }
 }

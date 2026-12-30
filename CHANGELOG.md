@@ -5,20 +5,40 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui)* Show when each prompt was sent and how long its turn took, at the right edge of its first row. `tui.prompt_times` turns it off
+- Name a session without a label after its first prompt, so sessions are easy to tell apart: the first line at once, then the title the agent gives it (Claude, Codex and ACP agents). The label stays the address for commands and mentions, and `sessions.auto_title` turns it off
+- Show what each agent `/` command does, with its argument hint, for Claude and ACP agents
+- *(tui)* Show the projects as tabs of equal width, with the current one raised and the state marks at a fixed place. Tall screens get a blank row above them
+- *(tui)* Draw tree lines from each session to its workers in the sidebar, with a little more room around the trees and before the text
+- *(tui)* Name the sender of a prompt in the transcript as the sidebar does, by its title when it has no label of its own
+- *(tui)* Pick an agent `/` command with the keyboard. The list scrolls, matches anywhere in the name and ignores case, and `Enter` on a half-typed name completes it instead of sending it
 - *(tui)* Move a prompt typed in the wrong session to another one with `Ctrl-T`, `:move` or `Space m v`. A prompt that was already sent is taken back when possible: removed from the queue, or its turn interrupted (T235)
 - *(tui)* Show the project and session that will receive the text at the start of the input box title (T235)
 - *(tui)* Keep an unsent prompt or message with its session. Selecting another session shows that session's own draft, `Esc` leaves the input box without losing the text, and `✎` marks the sessions with a draft (T237)
 - *(bus)* Tell the sender of a direct message whether the recipient was woken, is busy, waits for its user or is being resumed (T236)
+- *(tui)* Copy transcript lines selected in full with the mouse as their Markdown source, and send every copy to the terminal through OSC 52 as well, so that it shows its own notice
 
 ### 🚜 Refactor
 
-- *(tui)* `Tab` no longer cycles through the views; it returns to Overview from any of them. Open Flow with `F`, Diff with `g`, Worktrees with `Space g w` and Tasks with `Space v k`. Each has a header tab only while it is open
+- *(tui)* Simplify the main screen. The transcript keeps the full width until `b` docks Flow and Bus beside it on a wide terminal (it covers the view on a narrow one). The header shows only the projects and quotas, and `‹ Overview` in the other views. The transcript title shows the name, context and model, and other parts only when they need attention; cost, branch, effort, role and transport moved to `:quota`. Lists share one selection style, overlays share one frame, and tables, headings, tool lines and the status line are quieter
+- *(tui)* `Tab` no longer cycles through the views; it returns to Overview from any of them. Open Flow with `F`, Diff with `g`, Worktrees with `Space g w` and Tasks with `Space v k`. The header shows the way back while one is open
+- *(tui)* Give the main screen more room to breathe. Prose wraps at words, blank rows set prompts, replies and turns apart on terminals with at least 30 rows, the lines between panels are fainter with space on both sides, the session list is as wide as its names need. A wrapped paragraph selected with the mouse is copied as one line
+- *(tui)* Type `:` commands, `f` searches, `Ctrl-K` jumps and pairing codes on the bottom line, with the candidates right above it. The input box is only for talking to an agent now and keeps its height and draft meanwhile. `/` opens it with `/` typed instead of a separate command line, and an existing draft is kept
+- *(tui)* Show the keys of the view or overlay on the bottom line only, dropping whole hints when the screen is narrow, and leave the input box as it was while an overlay is open. The line above the prompt names only who receives it. Help, settings, quota and hosts share one tab style with number keys, scrollbars are thin everywhere, Flow, Diff, Tasks and Worktrees have a blank row under their title, and the ended fold counts failed sessions. The `:hosts` overlay is titled Connections and shows only the keys that act on the selected row
+- *(tui)* Move shutdown, restart and update into the `Space d` system menu (`Space d Q`, `Space d R`, `Space d U`; `Space Q`, `Space R` and `Space U` are gone) and name the menu groups in the interface language. The task details no longer repeat the status of the group, `⧗` has room around it, and empty views say what to do once
+- *(tui)* Mark prompts with a coloured bar along all their rows instead of a `❯` or `»` that sat lower than the text, and start the input box with a plain `>` between two lines. Copied prompts no longer contain the mark
+- *(tui)* Show the way back to the latest output at the bottom left of a scrolled-up transcript, where it can be clicked, instead of a flag in the header and messages in the status line
+- *(tui)* Fold tool calls and thoughts into one row each with plainer words, cut to the width of the screen, and show the running tool in the same animated last row as the current thought. Neither is repeated in the text above
+- *(tui)* Name only the hosts that are not connected in the header, at the right edge, instead of every host above the session list. A click opens `:hosts`, and a click on `@host` clears the host filter
 
 ### 🐛 Bug Fixes
 
 - *(daemon)* Stop endless restarts after an old daemon keeps the Web port while its socket no longer reaches it. Only one daemon now runs per state directory, clients find its socket even with another `TMPDIR`, and a deleted or replaced socket is bound again
 - *(daemon)* Keep the daemon running when a `[web]` or `[listen]` address cannot be opened. It retries in the background and the TUI says why. An address given with `--web` or `--listen` still fails. Turning `[listen]` off stops its retry, and a failed `:web on` keeps retrying the new address
 - *(daemon)* Do not pass `ERTANGLE_RESTARTED` on to agents, where `ertangle daemon` then exited without a word
+- *(tui)* Mark sessions that wait for you with `◆`. Many terminal fonts lack the old `⏸`, which was drawn as a wide emoji over the text next to it
+- *(tui)* Line up the input box, the status line and the command line with the project tabs and the sidebar, and show project names in the sidebar as coloured text instead of a fill that looked like a waiting project
+- *(tui)* Colour the context usage in the transcript title yellow from 80% and red from 92%, as the help says
 - *(xhost)* Retry a host that refuses the connection, for example because it disabled this one, every 10 minutes at most instead of every 30 seconds, and say so in the error. The refusing host now records which host it was, once per hour
 - *(bus)* Remind a session of messages that arrived while it was starting, waiting for its user, over its budget, out of quota or had queued prompts, or just before a failed turn or a quota wait. They were never announced before (T236)
 - *(daemon)* Keep control of a session that was resumed or cleared just as its previous process ended. It showed as busy but could no longer be stopped or prompted

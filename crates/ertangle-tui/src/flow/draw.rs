@@ -14,10 +14,10 @@ use crate::app::short;
 
 /// Below this width badges (except unread) and previews are dropped.
 const NARROW_COLS: u16 = 60;
-/// Below this height only the summary and node board are drawn.
+/// Below this height only the node board is drawn.
 const SHORT_ROWS: u16 = 10;
 
-/// Draws the Flow view: summary strip, node board, edge ribbon.
+/// Draws the Flow view: node board, edge ribbon.
 ///
 /// `cursor` is the selected index into `model.nodes` (already clamped by the caller).
 pub(crate) fn draw_flow(
@@ -26,9 +26,21 @@ pub(crate) fn draw_flow(
     model: &FlowModel,
     cursor: usize,
     focused: bool,
+    gap: u16,
     theme: &crate::theme::Theme,
 ) {
-    draw_flow_titled(f, area, model, cursor, " Flow ", focused, theme);
+    draw_flow_titled(
+        f,
+        area,
+        model,
+        cursor,
+        &super::FlowHead {
+            title: " Flow ",
+            focused,
+            gap,
+        },
+        theme,
+    );
 }
 
 pub(crate) fn draw_flow_titled(
@@ -36,35 +48,26 @@ pub(crate) fn draw_flow_titled(
     area: Rect,
     model: &FlowModel,
     cursor: usize,
-    title: &str,
-    focused: bool,
+    head: &super::FlowHead,
     theme: &crate::theme::Theme,
 ) {
-    let block = crate::draw::panel_block(theme, false).title(Line::styled(
-        title.to_string(),
-        crate::draw::panel_title_style(theme, focused),
+    let block = crate::draw::view_block(theme, head.gap).title(Line::styled(
+        head.title.to_string(),
+        crate::draw::panel_title_style(theme, head.focused),
     ));
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
         return;
     }
+    if model.nodes.is_empty() && model.ended_folded == 0 {
+        draw_empty(f, inner, theme);
+        return;
+    }
     let w = inner.width as usize;
     let narrow = inner.width < NARROW_COLS;
 
-    let summary = Rect::new(inner.x, inner.y, inner.width, 1);
-    f.render_widget(
-        Paragraph::new(Line::styled(
-            truncate(&summary_text(model), w),
-            Style::default().fg(theme.label),
-        )),
-        summary,
-    );
-    if inner.height == 1 {
-        return;
-    }
-
-    let rest = inner.height - 1;
+    let rest = inner.height;
     let board_h = if area.height < SHORT_ROWS {
         rest
     } else {
@@ -72,7 +75,7 @@ pub(crate) fn draw_flow_titled(
             .max(3)
             .min(rest)
     };
-    let board = Rect::new(inner.x, inner.y + 1, inner.width, board_h);
+    let board = Rect::new(inner.x, inner.y, inner.width, board_h);
     f.render_widget(
         Paragraph::new(node_lines(
             model,
@@ -89,48 +92,19 @@ pub(crate) fn draw_flow_titled(
     if ribbon_h == 0 {
         return;
     }
-    let ribbon = Rect::new(inner.x, inner.y + 1 + board_h, inner.width, ribbon_h);
+    let ribbon = Rect::new(inner.x, inner.y + board_h, inner.width, ribbon_h);
     f.render_widget(
         Paragraph::new(edge_lines(model, ribbon_h as usize, w, narrow, theme)),
         ribbon,
     );
 }
 
-/// One-line summary; zero counts are omitted so the line fits narrow panes.
-pub(super) fn summary_text(model: &FlowModel) -> String {
-    let s = &model.summary;
-    let mut sessions = vec![tr!("{n} 運作中", n = s.live)];
-    if s.busy > 0 {
-        sessions.push(tr!("{n} 忙碌", n = s.busy));
-    }
-    if s.waiting > 0 {
-        sessions.push(tr!("{n} 等待", n = s.waiting));
-    }
-    if s.ended > 0 {
-        sessions.push(tr!("{n} 已結束", n = s.ended));
-    }
-    let mut groups = vec![sessions.join(" · ")];
-    if s.messages_in_window > 0 {
-        groups.push(tr!("{n} 則訊息/10 分", n = s.messages_in_window));
-    }
-    // Task status words stay in English: they are the literal `:task-status` values.
-    let tasks: Vec<String> = [
-        ("todo", s.tasks_todo),
-        ("doing", s.tasks_doing),
-        ("blocked", s.tasks_blocked),
-        ("review", s.tasks_review),
-    ]
-    .iter()
-    .filter(|(_, n)| *n > 0)
-    .map(|(name, n)| format!("{n} {name}"))
-    .collect();
-    if !tasks.is_empty() {
-        groups.push(tr!("任務 {list}", list = tasks.join(" · ")));
-    }
-    if let Some(host) = &s.host {
-        groups.push(host.clone());
-    }
-    groups.join(" │ ")
+/// One paragraph saying what to do next, like the other empty views.
+fn draw_empty(f: &mut TuiFrame, area: Rect, theme: &crate::theme::Theme) {
+    let text = Paragraph::new(tr!("尚無 session。按 n 建立，或按 i 直接輸入 prompt。"))
+        .style(Style::default().fg(theme.muted))
+        .wrap(ratatui::widgets::Wrap { trim: false });
+    f.render_widget(text, area);
 }
 
 pub(super) fn status_style(status: SessionStatus, theme: &crate::theme::Theme) -> Style {
@@ -218,12 +192,6 @@ fn node_lines(
     if rows == 0 {
         return Vec::new();
     }
-    if model.nodes.is_empty() && model.ended_folded == 0 {
-        return vec![Line::styled(
-            truncate(&tr!("(沒有 session)"), w),
-            Style::default().fg(theme.muted),
-        )];
-    }
     let fold = model.ended_folded > 0;
     let visible = rows.saturating_sub(usize::from(fold)).max(1);
     let start = (cursor + 1).saturating_sub(visible);
@@ -237,7 +205,7 @@ fn node_lines(
         .collect();
     if fold && rows > 1 {
         lines.push(Line::styled(
-            truncate(&tr!("… {n} 個已結束 (E 顯示)", n = model.ended_folded), w),
+            truncate(&tr!("… {n} 個已結束", n = model.ended_folded), w),
             Style::default().fg(theme.muted),
         ));
     }
@@ -411,47 +379,4 @@ pub(super) fn truncate(s: &str, w: usize) -> String {
     }
     out.push('…');
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::flow::FlowSummary;
-
-    fn model(summary: FlowSummary) -> FlowModel {
-        FlowModel {
-            summary,
-            ..FlowModel::default()
-        }
-    }
-
-    #[test]
-    fn summary_omits_zero_counts() {
-        let text = summary_text(&model(FlowSummary {
-            live: 3,
-            ended: 1,
-            tasks_doing: 1,
-            tasks_blocked: 1,
-            ..FlowSummary::default()
-        }));
-        assert_eq!(text, "3 運作中 · 1 已結束 │ 任務 1 doing · 1 blocked");
-    }
-
-    #[test]
-    fn summary_empty_state_shows_only_live_count() {
-        assert_eq!(summary_text(&model(FlowSummary::default())), "0 運作中");
-    }
-
-    #[test]
-    fn summary_includes_messages_and_host() {
-        let text = summary_text(&model(FlowSummary {
-            live: 1,
-            busy: 1,
-            waiting: 1,
-            messages_in_window: 8,
-            host: Some("remote".into()),
-            ..FlowSummary::default()
-        }));
-        assert_eq!(text, "1 運作中 · 1 忙碌 · 1 等待 │ 8 則訊息/10 分 │ remote");
-    }
 }

@@ -16,6 +16,13 @@ use ratatui::layout::Rect;
 use ratatui::Frame as TuiFrame;
 use tr::tr;
 
+/// Title row of a Flow panel and the blank rows under it.
+pub(crate) struct FlowHead<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) focused: bool,
+    pub(crate) gap: u16,
+}
+
 /// Renders the Flow graph (with fallback to the node board) into a side pane or overlay.
 pub(crate) fn draw_flow_pane(f: &mut TuiFrame, area: Rect, app: &crate::app::App) {
     let model = build_flow_model(app, ertangle_core::now_millis());
@@ -28,10 +35,13 @@ pub(crate) fn draw_flow_pane(f: &mut TuiFrame, area: Rect, app: &crate::app::App
     } else {
         " Flow ".to_string()
     };
-    if app.flow_list
-        || !graph::draw_flow_graph_titled(f, area, &model, cursor, &title, false, &app.theme)
-    {
-        draw::draw_flow_titled(f, area, &model, cursor, &title, false, &app.theme);
+    let head = FlowHead {
+        title: &title,
+        focused: false,
+        gap: 0,
+    };
+    if app.flow_list || !graph::draw_flow_graph_titled(f, area, &model, cursor, &head, &app.theme) {
+        draw::draw_flow_titled(f, area, &model, cursor, &head, &app.theme);
     }
 }
 
@@ -49,7 +59,6 @@ pub(crate) const FLOW_PACKET_MS: u64 = 1500;
 /// Everything the Flow view renders, derived from `App` state at one instant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FlowModel {
-    pub summary: FlowSummary,
     /// Sessions in tree order (parent before children), as shown in the node board.
     pub nodes: Vec<FlowNode>,
     /// Ended sessions hidden because `show_ended` is off (0 when they are shown).
@@ -60,23 +69,6 @@ pub(crate) struct FlowModel {
     pub edges_truncated: usize,
     /// `now_ms` the model was built with; the renderer uses it for relative time and pulse.
     pub now_ms: u64,
-}
-
-/// Counts for the one-line summary strip.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct FlowSummary {
-    pub live: usize,
-    pub busy: usize,
-    pub waiting: usize,
-    pub ended: usize,
-    /// In-scope messages inside `FLOW_WINDOW_MS`.
-    pub messages_in_window: usize,
-    pub tasks_todo: usize,
-    pub tasks_doing: usize,
-    pub tasks_blocked: usize,
-    pub tasks_review: usize,
-    /// Active host name, only when connected to several hosts.
-    pub host: Option<String>,
 }
 
 /// One session row on the node board.

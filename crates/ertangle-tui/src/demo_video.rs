@@ -124,6 +124,8 @@ fn reel() -> Reel {
     let _en = ertangle_core::i18n::agent_scope();
     let mut r = Reel::default();
     let mut app = base_app();
+    // The story is told by Flow and the bus, so the right column is docked.
+    app.bus_overlay = true;
 
     let mut docs = session("ses_docs", "docs", OTHER_ROOT, AgentKind::Codex, "gpt-5");
     docs.cost = cost(0.0153, 940, 210);
@@ -241,6 +243,8 @@ fn reel() -> Reel {
             text: FOLLOWUP.into(),
             from: None,
             pending: true,
+            sent_ms: None,
+            shell: false,
         },
     );
     r.shot(&mut app, 1200);
@@ -253,6 +257,7 @@ fn reel() -> Reel {
         Event::PromptDelivered {
             session: "ses_api".into(),
             text: FOLLOWUP.into(),
+            new_turn: false,
         },
     );
     r.shot(&mut app, 900);

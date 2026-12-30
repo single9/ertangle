@@ -250,7 +250,7 @@ pub(crate) fn handle_spawn_with(
     let label = spawn
         .label
         .clone()
-        .unwrap_or_else(|| format!("{}/{}", role.id(), id.get(4..8).unwrap_or(&id)));
+        .unwrap_or_else(|| ertangle_core::default_label(&role, &id));
     // `worker_order` skips agents that are over or near quota, then falls back to the existing resolution order.
     let parent_kind = parent.as_ref().and_then(|pid| {
         lock(&shared.inner)
@@ -561,8 +561,23 @@ pub(crate) fn handle_spawn_with(
         }
     }
 
+    // A successor still does the same work; nothing of a scratch session is kept.
+    let title = spawn
+        .inherit_from
+        .as_ref()
+        .filter(|_| !is_scratch)
+        .and_then(|source| {
+            let source = shared.resolve_session(source);
+            lock(&shared.inner)
+                .state
+                .sessions
+                .get(&source)?
+                .title
+                .clone()
+        });
     let session = Session {
         id: id.clone(),
+        title,
         kind: kind.clone(),
         label,
         cwd: cwd.to_string_lossy().to_string(),
@@ -592,6 +607,7 @@ pub(crate) fn handle_spawn_with(
         quota_streak: None,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -963,7 +979,14 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
                 text: with_attachment_summary(prompt, &attachments),
                 from: prompt_from.clone(),
                 pending: false,
+                sent_ms: None,
+                shell: false,
             });
+        }
+    }
+    if prompt_from.is_none() {
+        if let Some(prompt) = prompt.as_deref() {
+            shared.title_from_prompt(&id, prompt);
         }
     }
 
@@ -1303,6 +1326,18 @@ pub(crate) fn send_prompt(
     attachments: &[ertangle_core::Attachment],
     from: Option<&str>,
 ) -> anyhow::Result<()> {
+    send_prompt_sent_at(shared, sid, text, attachments, from, None)
+}
+
+/// [`send_prompt`] for a prompt that was sent at `sent_ms` and waited in the queue since.
+pub(crate) fn send_prompt_sent_at(
+    shared: &Arc<Shared>,
+    sid: &str,
+    text: &str,
+    attachments: &[ertangle_core::Attachment],
+    from: Option<&str>,
+    sent_ms: Option<u64>,
+) -> anyhow::Result<()> {
     shared.wake_dormant(&shared.resolve_session(sid))?;
     let Some((sid, ctl)) = shared.control(sid) else {
         anyhow::bail!("{}", tr!("找不到 session {session}", session = sid));
@@ -1331,6 +1366,8 @@ pub(crate) fn send_prompt(
             text: shown.clone(),
             from: from.map(str::to_string),
             pending: turn_running,
+            sent_ms,
+            shell: false,
         });
         if was_idle {
             shared.emit(Event::SessionStatus {
@@ -1346,6 +1383,7 @@ pub(crate) fn send_prompt(
                 shared.emit(Event::PromptDelivered {
                     session: sid.clone(),
                     text: shown,
+                    new_turn: false,
                 });
             }
             shared.emit(Event::Output {
@@ -1428,6 +1466,8 @@ pub(crate) fn handle_prompt(
     }
     // Taken up front so concurrent prompts cannot both attach it; restored if this one is rejected.
     let pending = lock(&shared.shell_history).take_pending_prompt(&sid);
+    // Without the shell output that may be put in front of it.
+    let typed = text.clone();
     let text = match pending.as_ref().map(|p| p.prefix()) {
         Some(prefix) if text.trim().is_empty() => prefix,
         Some(prefix) => format!("{prefix}\n\n{text}"),
@@ -1459,6 +1499,7 @@ pub(crate) fn handle_prompt(
                     )
                 } else {
                     q.push_back(QueuedPrompt {
+                        sent_ms: Some(ertangle_core::now_millis()),
                         from: None,
                         text: text.clone(),
                         attachments: clean_attachments.clone(),
@@ -1473,6 +1514,7 @@ pub(crate) fn handle_prompt(
             match enqueue_res {
                 Ok(items) => {
                     let n = items.len();
+                    shared.title_from_prompt(&sid, &typed);
                     shared.emit(Event::QueueChanged {
                         session: sid,
                         items,
@@ -1493,6 +1535,7 @@ pub(crate) fn handle_prompt(
 
     match send_prompt(shared, &sid, &text, &clean_attachments, None) {
         Ok(()) => {
+            shared.title_from_prompt(&sid, &typed);
             let _ = reply.send(Frame::ok());
         }
         Err(e) => {
@@ -1734,6 +1777,8 @@ pub(crate) fn handle_exec(
         text: format!("{prefix} {command}"),
         from: None,
         pending: false,
+        sent_ms: None,
+        shell: true,
     });
 
     let (exec_id, live_buf) =

@@ -125,13 +125,15 @@ pub(crate) fn is_scratch_content(state: &State, event: &Event) -> bool {
     let session = match event {
         Event::UserPrompt { session, .. }
         | Event::PromptDelivered { session, .. }
+        | Event::TurnLost { session }
         | Event::Output { session, .. }
         | Event::OutputAppend { session, .. }
         | Event::ToolCall { session, .. }
         | Event::CheckpointUpdated { session, .. }
         | Event::QueueChanged { session, .. }
         | Event::PermissionResolved { session, .. }
-        | Event::QuestionResolved { session, .. } => session,
+        | Event::QuestionResolved { session, .. }
+        | Event::SessionTitle { session, .. } => session,
         Event::PermissionRequested { request } => &request.session,
         Event::QuestionRequested { question } => &question.session,
         _ => return false,
@@ -151,7 +153,10 @@ pub(crate) fn loggable(state: &State) -> State {
         .map(|s| s.id.clone())
         .collect();
     for sid in &scratch {
-        state.transcripts.remove(sid);
+        if let Some(s) = state.sessions.get_mut(sid) {
+            s.title = None;
+        }
+        state.remove_transcript(sid);
         state.checkpoints.remove(sid);
         state.queues.remove(sid);
         state.pending_prompts.remove(sid);

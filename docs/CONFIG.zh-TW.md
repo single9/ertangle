@@ -18,6 +18,7 @@ theme = "mint"                    # 僅限全域設定：TUI 主題預設或自�
 notify = ["bell", "command"]      # 通知方式："bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # 短於此秒數門檻的回合不發送通知
+prompt_times = true               # 顯示每則 prompt 的送出時間與回合花費時間
 hidden_projects = []              # 僅限全域設定：從 TUI 專案選擇器隱藏的專案路徑 (透過 Ctrl-D / Delete 管理)
 
 # [tui.theme_colors]              # 僅限全域設定：逐項覆寫語意色票 (會套用在預設 / 檔案之後)
@@ -105,6 +106,7 @@ extra = "Follow guidelines in CONTRIBUTING.md closely"
 [sessions]                        # 僅限全域設定：封存的 session 可用 :resume 找回的保留範圍
 archive_max = 100                 # 最多保留幾個封存的 session
 archive_max_days = 30             # 結束超過這個天數的封存 session 會刪除
+auto_title = true                 # 依第一則提示詞自動命名 session
 
 [playbooks.tdd]
 # 內建劇本：coord-review、tdd-pair、dual-review。同名設定會覆寫內建劇本，
@@ -221,13 +223,13 @@ agent 額度用完時，session 會停止但保留任務與排隊訊息，sessio
 | `bg` | 整體背景色 (`"reset"` 會繼承終端機透明度，`light` 等淺色主題會填滿明確底色) |
 | `surface` | 浮層背景、選取列底色 (設為黑色或 `reset` 時改用反相)、狀態徽章底色、搜尋非目前符合項底色，以及強調徽章的反差前景色 |
 | `border` | 一般視窗與彈出視窗的外框顏色 |
-| `border_focused` | 目前焦點視窗的外框顏色 |
-| `rule` | 區塊之間的水平分隔線 (`─`) |
+| `border_focused` | Flow 中所選 Session 的外框顏色 |
+| `rule` | 欄與欄之間及區塊之間的淡色分隔線 (`│`、`─`) |
 | `underline` | 分頁列底下的非作用中底線 |
 | `title` | 面板標題與重點區段標題 |
 | `text` | 主要文字 (Sessions 名稱、輸入區、清單主要項目、Agent 一般回覆) |
 | `body` | 說明面板內文、設定說明與次要段落文字 |
-| `label` | 區塊小標 (`▎…`)、次標題、捲軸滑塊 (`┃`) |
+| `label` | 區塊小標、次標題、捲軸滑塊 (`┃`) |
 | `muted` | 輔助提示、底部快速鍵列、思考過程 (`· …`)、非作用中分頁 |
 | `dim` | 摺疊項目、停用狀態與低權重輔助符號 |
 | `accent` | 主強調色 (active tab 底線、說明左欄快速鍵、作用中頁籤與重要強調標籤) |
@@ -240,8 +242,8 @@ agent 額度用完時，session 會停止但保留任務與排隊訊息，sessio
 | `diff_del` | Diff 刪除行 (`-`) |
 | `diff_hunk` | Diff 區塊標頭 (`@@ ... @@`) |
 | `code` | 行內程式碼與程式碼區塊內容 |
-| `user_prompt` | 逐字稿中你輸入的訊息 (`❯ ...`)，未指定時自動沿用 `success` |
-| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息 (`❯[name] ...`)，未指定時自動沿用 `warn` |
+| `user_prompt` | 逐字稿中你輸入的訊息左側直線 (`┃`)，未指定時自動沿用 `success` |
+| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息左側直線與名稱 (`┃ [name]`)，未指定時自動沿用 `warn` |
 | `project_palette` | 多專案區分色組 (側邊欄專案標籤與色條)，在 `[tui.theme_colors]` 中以逗號分隔 |
 
 若要建立可重複使用的自訂主題，請建立 `~/.config/ertangle/themes/<name>.toml` (檔名主幹即為 `:theme` 與設定面板使用的主題名稱)。可選的 `base = "<preset>"` 會繼承指定的內建預設主題。色票欄位可放在頂層或 `[colors]` 區段中 (`[colors]` 衝突時優先)。未知欄位、無效顏色或找不到檔案時，都會安全退回預設值。

@@ -1748,6 +1748,7 @@ mod tests {
         fs::write(wt.join("new.gd.uid"), "uid://new\n").expect("new uid");
 
         let session = Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -1779,6 +1780,7 @@ mod tests {
             token_limit: None,
             token_limit_manual: false,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -1801,6 +1803,7 @@ mod tests {
         git(&main_repo, &["commit", "-m", "init"]);
 
         let make_session = |id: &str, wt: &Path, branch: &str| Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -1832,6 +1835,7 @@ mod tests {
             token_limit: None,
             token_limit_manual: false,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,

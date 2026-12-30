@@ -39,6 +39,7 @@ mod session_end;
 pub(crate) mod shell_history;
 pub mod skill;
 mod sweep;
+mod title;
 pub mod update;
 mod util;
 mod web_devices;
@@ -127,6 +128,8 @@ pub(crate) struct QueuedPrompt {
     pub(crate) from: Option<String>,
     pub(crate) attachments: Vec<ertangle_core::Attachment>,
     pub(crate) raw_text: String,
+    /// When it was sent; `None` when an older daemon logged it without saying.
+    pub(crate) sent_ms: Option<u64>,
 }
 
 /// Linux glibc malloc tuning of the daemon: prevents multi-arena heap hoarding across short-lived
@@ -712,6 +715,10 @@ impl Shared {
                     let auto = wanted && auto_resume_eligible(s, &inner.state.quotas, now);
                     Orphan {
                         sid: s.id.clone(),
+                        is_mid_turn: matches!(
+                            s.status,
+                            SessionStatus::Busy | SessionStatus::WaitingApproval
+                        ),
                         is_resumable: s.native_id.is_some(),
                         sleeps: s.sleeps_through_restart(),
                         auto,
@@ -732,9 +739,18 @@ impl Shared {
                 is_resumable: resumable,
                 sleeps,
                 auto,
+                is_mid_turn,
                 ..
             } = orphan;
             orphan_ids.insert(sid.clone());
+            // Before any status below, which would time the turn up to the restart. Live clients
+            // of an older version break on an unknown event, so this may only be emitted here,
+            // during restore, before any client connects.
+            if is_mid_turn {
+                shared.emit(Event::TurnLost {
+                    session: sid.clone(),
+                });
+            }
             // An idle session lost nothing: it sleeps until a message or prompt resumes it.
             if sleeps {
                 shared.emit(Event::SessionStatus {
@@ -1061,13 +1077,18 @@ impl Shared {
                 session: sid.clone(),
                 model: m,
             },
-            AgentEvent::Commands(commands) => Event::SessionCommands {
+            AgentEvent::Commands(reported) => Event::SessionCommands {
                 session: sid.clone(),
-                commands,
+                commands: reported.iter().map(|c| c.name.clone()).collect(),
+                details: reported.into_iter().filter(|c| c.is_described()).collect(),
             },
             AgentEvent::NativeId(native_id) => Event::SessionNativeId {
                 session: sid.clone(),
                 native_id,
+            },
+            AgentEvent::Title(title) => match self.agent_title(sid, &title) {
+                Some(event) => event,
+                None => return,
             },
             AgentEvent::Context { used, window } => Event::SessionContext {
                 session: sid.clone(),
@@ -1089,7 +1110,7 @@ impl Shared {
                 code,
             },
             // Agents echo every message they take; only one that ends a pending prompt is logged.
-            AgentEvent::PromptTaken(text) => {
+            AgentEvent::PromptTaken { text, new_turn } => {
                 let ends_pending = lock(&self.inner)
                     .state
                     .pending_prompts
@@ -1101,6 +1122,7 @@ impl Shared {
                 Event::PromptDelivered {
                     session: sid.clone(),
                     text,
+                    new_turn,
                 }
             }
         };
@@ -1260,12 +1282,13 @@ impl Shared {
         let Some(item) = popped else {
             return false;
         };
-        match handlers::session::send_prompt(
+        match handlers::session::send_prompt_sent_at(
             self,
             sid,
             &item.text,
             &item.attachments,
             item.from.as_deref(),
+            item.sent_ms,
         ) {
             Ok(()) => {
                 let items: Vec<String> = {
@@ -1692,6 +1715,7 @@ mod tests;
 
 /// A session that was still live when the previous daemon stopped.
 struct Orphan {
+    is_mid_turn: bool,
     sid: SessionId,
     is_resumable: bool,
     sleeps: bool,

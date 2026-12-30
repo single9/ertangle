@@ -186,8 +186,8 @@ enum Event {
     SessionStatus { session, status },
     SessionLabel { session, label },
     SessionNote { session, note },
-    UserPrompt { session, text, from, pending }, // pending: 送出時 agent 忙碌，先進 State.pending_prompts
-    PromptDelivered { session, text },         // agent 讀取了 pending prompt (Claude 回放、Codex userMessage、ACP 開始送出)
+    UserPrompt { session, text, from, pending, sent_ms, shell }, // pending: 送出時 agent 忙碌，先進 State.pending_prompts
+    PromptDelivered { session, text, new_turn }, // agent 讀取了 pending prompt (Claude 回放、Codex userMessage、ACP 開始送出)
     Output { session, text },                  // 串流輸出
     ToolCall { session, name, input, ok, output },
     PermissionRequested { request },
@@ -203,6 +203,8 @@ enum Event {
 所有狀態都是 fold(Event) 的結果 (`State`) → TUI 重連時能重建畫面。
 
 `pending` 的 `UserPrompt` 不寫入逐字稿，而是放進 `State.pending_prompts`；收到內容相符的 `PromptDelivered` (回顯與 prompt 相同，或回顯的某一整行等於 prompt 的第一行；只是較長一行的一部分不算) 時，連同更早的 pending prompt 依序移入逐字稿；Session 狀態離開 `Busy` / `WaitingApproval`、結束、額度用完或被移除時全部移入，`SessionCleared` 則直接丟棄。只有能結束某個 pending prompt 的回顯才會寫成 `PromptDelivered`。各 adapter 的訊號：Claude 加 `--replay-user-messages`，以 `isReplay` 的 user 訊息回顯；Codex 以 `userMessage` thread item 回顯 (turn 進行中的 `turn/start` 會併入同一輪)；ACP 同一時間只送一個 `session/prompt`，其餘在 adapter 內排隊，前一輪結束時才送出，送出時回報 `PromptTaken`，佇列清空後才回報 `Idle` (排隊的 prompt 之間不會短暫轉為 `Idle`)；使用者中斷 (`Cancel`) 或遇到用量上限時，等待中的 prompt 不再送出，逐字稿上留一則「N 則未送出」的說明；若改用 `SendNow` (`S` / `:sendnow` / `--now`)，則會中斷目前回合並在不發出 `Idle` 與不丟棄等待清單的情況下依序送出等待中的 prompt (Claude 會自行處理 stdin 中已緩衝的訊息，只需抑制中間 `Idle`；Codex 則在 `turn/completed` 後重送未回顯的輸入；ACP 則不標記 `PromptLine::cancelled`)。只有 session 處於 `Busy` / `WaitingApproval` 時送出的 prompt 才標為 pending；送出失敗時立即移入逐字稿，後面接一則未送出的說明。PTY 不產生 `UserPrompt` 且不支援 `SendNow`。
+
+Prompt 時間放在逐字稿旁的 `State.prompt_logs`，不改逐字稿字串：每筆記錄 prompt 第一行的絕對行號 (前端裁掉的行數加索引，上限裁切與封存時一起前移)、送出時間 (`Record.ts`，經 daemon 佇列者由 `UserPrompt.sent_ms` 帶入進佇列的時間)、是否開啟了一個回合與回合花費時間。回合從 agent 開始處理 prompt 起算，到 Session 離開 `Busy` / `WaitingApproval` 為止。adapter 在前一輪結束但仍忙碌時接手排隊的 prompt，會讓 `PromptDelivered.new_turn` 為 `true`。回合結束時仍未讀取的 prompt，若 Session 在收到其他 prompt 前又從 `Idle` 回到 `Busy`，即由它開啟新回合。daemon 重啟時仍在執行的回合結束時間不明，以 `TurnLost` 事件記錄，不顯示花費時間。使用者的 `!` shell 指令 (`UserPrompt.shell`) 不開啟回合。舊版 snapshot 沒有這些欄位，對應的 prompt 不顯示時間。
 
 ### 4.4 Adapter 與 `AgentControl` (現況：同步、std thread)
 `crates/ertangle-adapter/src/lib.rs` 以**同步 trait** 實作，沒有 async runtime：
@@ -487,32 +489,34 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 
 ### 7.1 版面
 ```
-┌ Sessions ────────┬─ Transcript: worker/checkout ─────────┬─ Bus / Activity ──┐
-│ ▾ repo acme      │ ▍prompt: 修正 EU 郵遞區號驗證         │ 12:01 coord→w1   │
-│   ● main         │ ▸ Read validators.ts                  │ 12:02 w1: done    │
-│   ▾ fix/eu-zip   │ ▸ Edit validators.ts (+18 -3)         │ 12:03 w1→coord    │
-│     ● worker/…   │ ✓ 27 tests pass                        │ ...               │
-│     ○ reviewer/… │                                       │                   │
-│   ▾ feat/cart    │                                       │                   │
-│     ⏸ worker/…   │                                       │                   │
-├──────────────────┴───────────────────────────────────────┴───────────────────┤
-│ [Overview][Diff][Tasks][Logs]                                                 │
-│ > @worker/checkout 請把 reviewer 的意見套用                                   │
-└───────────────────────────────────────────────────────────────────────────────┘
+ 0 全部   1 acme ●   2 portal ●                              claude:5h 剩58%
+
+⠹ coord            │ worker-api · ctx 36k/1M 4% · claude-sonnet-4-5
+▌  ⠹ worker-api    │ » [coord] 實作 /api/login
+   ○ worker-ui     │ ▸ 3 個工具 · …
+                   │ 完成，8 個測試通過。
+───────────────────┴────────────────────────────────────────────────
+ › 按 i 或 Enter 開始輸入
+
+ Space 選單  : 命令  ? 說明  q 離開
 ```
 
-- **左**：repo → worktree → session 樹；狀態以顏色/符號表示 (●忙 ○閒 ⏸待核准 ✗失敗)。
+間距、顏色、圖示與元件規格見 [TUI-DESIGN-SYSTEM.md](TUI-DESIGN-SYSTEM.md)。
+
+- 三欄之間以一條淡色直線分隔。
+- **左**：session 樹，以縮排表示父子關係，狀態以顏色與符號表示 (●忙 ○閒 ◆待核准 ✗失敗)。
 - **中**：選定 session 的對話/工具呼叫/diff (結構化渲染；無法結構化時 fallback 成 PTY 原始輸出)。
   - 逐字稿會即時渲染 **Markdown**：標題、粗體／斜體／刪除線、行內程式碼、連結、無序／有序／工作清單、引言、分隔線、圍籬程式碼區塊 (含語言標籤與底色)、GFM 表格 (含對齊)。
-  - ertangle 的語意前綴分色：`❯` (使用者 prompt，綠色)、`💭` (思考，暗色斜體)、`▸` (工具呼叫，琥珀色)、`💬` (審查註解，洋紅)。
-  - 支援翻頁捲動與「跟隨最新」(follow-tail)，右側顯示捲軸；滾輪可捲動，滑鼠拖曳可直接選取逐字稿 (只含中央區塊) 並以 OSC 52 複製；`F2` 可關閉滑鼠擷取改用終端機原生選取；`t` 可在渲染後與原始文字間切換。
+  - ertangle 的語意前綴分色：`❯`、`»`、`⌘` (使用者、其他 agent 的 prompt 與命令，畫成左側的彩色直線 `┃`、內文粗體)、`💭` (思考，暗色斜體)、`▸` (工具呼叫，次要文字色)、`💬` (審查註解，洋紅)。
+  - 支援翻頁捲動與「跟隨最新」(follow-tail)，右側顯示捲軸；滾輪可捲動，滑鼠拖曳可直接選取逐字稿 (只含中央區塊) 並複製 (整行選取的內容為 Markdown 原始碼，部分選取的行照畫面文字，每個畫面列以 `WrapRowMeta.source` 指向其逐字稿行)；`F2` 可關閉滑鼠擷取改用終端機原生選取；`t` 可在渲染後與原始文字間切換。
   - `💭` 思考行預設隱藏 (`T` 或 `/thoughts` 切換)，避免長篇思考拖慢渲染。
-  - `Y` 或 `/copy` 以 OSC 52 複製中央主要區塊 (不含側欄與邊框)，在 SSH / tmux 下也不需終端機原生選取。
+  - `Y` 或 `/copy` 複製中央主要區塊 (不含側欄與邊框)，在 SSH / tmux 下也不需終端機原生選取。
+  - 每次複製都先送 OSC 52 (tmux 下用 passthrough)，讓終端機顯示自己的通知；非 SSH 時再以 `pbcopy` / `wl-copy` / `xclip` / `xsel` 複製。超過 74,994 位元組的序列只在沒有原生工具可用時送出。
   - Diff 視圖每行附舊／新檔行號邊欄，標題顯示 `+N -M` 統計，`{` / `}` 可跳 hunk。
-- **右**：bus 活動流 + 任務看板 (可切 tab)。
+- **右**：Flow 與 bus 活動流，預設隱藏，按 `b` 顯示 (寬度 `>= 130` 時停靠，否則覆蓋主視圖)。
 - **Tasks 視圖** (中央，`Space v k` 或 `:tasks`)：任務依狀態分組，顯示負責人與前置任務，下方是選取任務的說明；`Enter` 跳到負責人，`:task-status` 改狀態。`Task` 沒有專案欄位，只看本專案時用負責人或建立者的 session 判斷，兩者都沒有就顯示。
-- **底**：輸入框。`@session` 指定對象、`#channel` 廣播、`/` 開命令面板 (`/spawn`、`/merge`、`/task`)。
-- **標題列**：兩行——上排為視圖頁籤與 session/task 數，下排為成本、token 用量與 `md`／`think`／`mouse`／`follow` 狀態指示。
+- **底**：輸入框只放對 agent 說的話，`@session` 指定對象、`#channel` 廣播、`/` 是 agent 自己的指令。操作 ertangle 的輸入 (`:` 命令、`f` 搜尋、`Ctrl-K` 跳轉、配對碼) 在最底列，不動到輸入框的草稿。
+- **標頭**：兩列。上排為專案列與 agent 額度，下排平常留白，在其他視圖顯示 `‹ Overview`，之後是主機標籤、Bus 未讀與非預設的切換狀態。
 - **Diff 視圖**：每個 worktree 的 `git diff`，可對行下註解並送回該 agent (借用 Antigravity/Orca 的 review 迴圈概念)。
 
 ### 7.2 關鍵按鍵
@@ -521,16 +525,16 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 | 鍵 | 動作 |
 | --- | --- |
 | `j` / `k`、↑ / ↓ | 選擇 session (在 Diff 視圖則為移動 diff 行游標) |
-| 滑鼠拖曳 | 在逐字稿上選取 (只含中央區塊，不含側欄與邊框)，放開即以 OSC 52 複製 |
+| 滑鼠拖曳 | 在逐字稿上選取 (只含中央區塊，不含側欄與邊框)，放開即複製 (整行為 Markdown，部分為畫面文字) |
 | 滑鼠滾輪 | 捲動逐字稿 (Diff 視圖則移動 diff 游標) |
 | `F2` | 切換滑鼠擷取 (預設開啟；關閉後可用終端機原生拖曳選取，`Shift`+拖曳在開啟時也可原生選取) |
 | `[` / `]` | 在任何視圖切換上一個 / 下一個 session |
 | `Tab` / `F` / `g` | 從其他視圖回到 Overview / 開關 Flow / 開關 Diff。Worktrees 與 Tasks 由 `Space` 選單或命令開啟 |
 | `t` | 切換逐字稿顯示：Markdown 渲染 ↔ 原始文字 |
 | `T` (或 `/thoughts`) | 顯示 / 隱藏 agent 的思考行 (`💭`；預設隱藏以減少渲染量) |
-| `Y` 或 `/copy` | 用 OSC 52 複製中央主要區塊 (逐字稿 / diff / worktrees)，不含側欄與邊框 |
-| `PgUp` / `PgDn` (或 `Ctrl-U` / `Ctrl-D`) | 逐字稿 / diff 翻頁捲動 (捲動後暫停跟隨，狀態列會顯示 `⏸ paused`) |
-| `Home` / `End` | 跳到最前 / 回到跟隨最新輸出 (`▼ follow`) |
+| `Y` 或 `/copy` | 複製中央主要區塊 (逐字稿 / diff / worktrees)，不含側欄與邊框 |
+| `PgUp` / `PgDn` (或 `Ctrl-U` / `Ctrl-D`) | 逐字稿 / diff 翻頁捲動 (捲動後暫停跟隨，逐字稿右下角顯示 `End 回到最新 ↓`) |
+| `Home` / `End` | 跳到最前 / 回到跟隨最新輸出 |
 | `{` / `}` | (Diff 視圖) 跳到上一個 / 下一個 hunk (`@@`) |
 | `i` / `Enter` | 對選取 session 送 prompt (支援 `@peer 訊息`、`#channel 訊息`、`/命令`) |
 | `←` / `→`、`Home` / `End`、`Delete` | 在輸入框移動游標 / 跳到頭尾 / 刪除字元 (支援中文等寬字元與 bracketed paste) |
@@ -539,7 +543,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 | `c` | (Diff 視圖) 對目前選取的 diff 行下審查註解並送回 agent 修改 |
 | `M` / `G` | 合併選取 session 的 worktree 分支回主工作區 / 清理已結束 worktree |
 | `z` | 切換選取 session 的休眠 (`SIGSTOP`) / 喚醒 (`SIGCONT`) |
-| `/` 或 `Ctrl-P` | 開啟命令面板 (`spawn` / `merge` / `diff` / `gc` / `sleep` / `wake` / `task` / `copy` / `shutdown`) |
+| `:` 或 `Ctrl-P` | 在最底列開啟命令列 (`spawn` / `merge` / `diff` / `gc` / `sleep` / `wake` / `task` / `copy` / `shutdown`) |
 | `Ctrl-K` | Jump-Anywhere：關鍵字快速跳轉至任何 session |
 | `a` / `A` / `d` | 允許一次 / 這個 session 內的相同操作都允許 / 拒絕待核准請求 |
 | `x` / `K` | 中斷當前回合 / 結束 session |

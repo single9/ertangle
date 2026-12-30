@@ -7,7 +7,7 @@ use ertangle_protocol::{PeerInfo, Request, XHostPeersOp};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::Paragraph;
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -104,6 +104,60 @@ impl HostsPanel {
             .flatten()
             .filter(|p| p.is_web_device() == self.devices)
             .collect()
+    }
+
+    /// Keys for the status line. Keys that would do nothing on the selected row are left out.
+    pub(crate) fn hints(&self, app: &App) -> Vec<String> {
+        if self.confirm_forget.is_some() {
+            return vec![tr!("y 確認"), tr!("其他鍵取消")];
+        }
+        if self.form.is_some() {
+            return vec![
+                tr!("Enter 開始配對"),
+                tr!("Esc 取消"),
+                tr!("Tab/↑↓ 切換欄位"),
+            ];
+        }
+        let selected = self.selected();
+        let mut hints = vec![tr!("Esc 關閉")];
+        if let Some(peer) = selected.as_ref().filter(|_| !self.devices) {
+            match app.hosts.get(&peer.host).map(|h| &h.status) {
+                Some(HostStatus::Connected) => hints.push(tr!("d 中斷")),
+                Some(HostStatus::Reconnecting(_)) => {
+                    hints.extend([tr!("r 重試"), tr!("d 中斷")]);
+                }
+                Some(HostStatus::Disconnected) => hints.push(tr!("c 連線")),
+                None => {}
+            }
+        }
+        if !self.devices {
+            hints.push(tr!("a 配對"));
+        }
+        hints.push(if self.devices {
+            tr!("Tab 主機")
+        } else {
+            tr!("Tab Web")
+        });
+        if let Some(peer) = selected {
+            hints.push(match (self.devices, peer.disabled) {
+                (true, false) => tr!("v 撤銷"),
+                (true, true) => tr!("v 解除"),
+                (false, false) => tr!("v 停用"),
+                (false, true) => tr!("v 啟用"),
+            });
+            if !self.devices {
+                hints.push(tr!("n 改名"));
+            }
+            hints.push(tr!("x 忘記"));
+        }
+        if self.devices {
+            hints.push(tr!("R 重新整理"));
+        }
+        // Last, as the arrows go without saying.
+        if self.visible().len() > 1 {
+            hints.push(tr!("↑↓ 選"));
+        }
+        hints
     }
 
     fn selected(&self) -> Option<PeerInfo> {
@@ -250,10 +304,7 @@ fn forget(app: &mut App, host: String) {
 /// Closes the panel with the rename command typed up to the new name.
 fn prefill_rename(app: &mut App, host: &str) {
     app.hosts_panel = None;
-    app.mode = Mode::Command;
-    app.command_slash = false;
-    app.input = format!("hosts rename {host} ");
-    app.input_cursor = app.input.chars().count();
+    app.open_command_line(format!("hosts rename {host} "));
 }
 
 /// Starts pairing from the form; the code prompt follows once the host answers.
@@ -370,6 +421,9 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') => close(app),
         KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => switch_tab(app),
+        // The numbers shown on the tabs.
+        KeyCode::Char('1') if devices => switch_tab(app),
+        KeyCode::Char('2') if !devices => switch_tab(app),
         KeyCode::Up | KeyCode::Char('k') => panel.move_cursor(false),
         KeyCode::Down | KeyCode::Char('j') => panel.move_cursor(true),
         KeyCode::Char('v') => toggle_selected(app),
@@ -418,10 +472,7 @@ fn pad(s: &str, width: usize) -> String {
 /// Selection style of the row at `idx`.
 fn row_style(app: &App, selected: bool) -> Style {
     if selected {
-        Style::default()
-            .fg(app.theme.badge_fg(app.theme.surface))
-            .bg(app.theme.surface)
-            .add_modifier(Modifier::BOLD)
+        app.theme.selection()
     } else {
         Style::default()
     }
@@ -451,7 +502,10 @@ fn host_lines(app: &App, panel: &HostsPanel, inner_w: usize) -> (Vec<Line<'stati
     };
     let peers = panel.visible();
     if peers.is_empty() {
-        return (vec![note(tr!("尚無已配對的主機；按 a 開始配對"))], offsets);
+        return (
+            vec![note(tr!("尚無已配對的主機。按 a 開始配對。"))],
+            offsets,
+        );
     }
     lines.push(Line::styled(
         format!(
@@ -474,7 +528,7 @@ fn host_lines(app: &App, panel: &HostsPanel, inner_w: usize) -> (Vec<Line<'stati
             .get(&peer.host)
             .map_or_else(String::new, |h| h.state.sessions.len().to_string());
         lines.push(Line::from(vec![
-            Span::styled(if sel { "▶ " } else { "  " }, base),
+            Span::styled(if sel { "▌ " } else { "  " }, base),
             Span::styled(pad(&peer.host, 16), base.fg(app.theme.title)),
             Span::styled(pad(&addr, 24), base),
             Span::styled(pad(&label, 16), base.fg(color)),
@@ -515,7 +569,7 @@ fn device_lines(app: &App, panel: &HostsPanel) -> (Vec<Line<'static>>, Vec<usize
         let selected = idx == panel.cursor;
         offsets.push(lines.len());
         lines.push(Line::from(vec![Span::styled(
-            format!("{}{row}", if selected { "▶ " } else { "  " }),
+            format!("{}{row}", if selected { "▌ " } else { "  " }),
             row_style(app, selected),
         )]));
     }
@@ -547,23 +601,17 @@ fn form_lines(form: &PairForm, theme: &crate::theme::Theme) -> Vec<Line<'static>
     ]
 }
 
-fn tab_bar(app: &App, devices: bool) -> Line<'static> {
-    let tab = |label: String, active: bool| {
-        let style = if active {
-            Style::default()
-                .fg(app.theme.accent)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-        } else {
-            Style::default().fg(app.theme.label)
-        };
-        Span::styled(label, style)
-    };
-    Line::from(vec![
-        Span::raw("  "),
-        tab(tr!("主機"), !devices),
-        Span::raw("   "),
-        tab(tr!("Web 裝置"), devices),
-    ])
+/// The two tab rows, in the style every overlay with tabs uses.
+fn tab_rows(app: &App, devices: bool, width: u16) -> [Line<'static>; 2] {
+    let (tabs, underline) = crate::draw::underline_tab_rows(
+        &[tr!("主機"), tr!("Web 裝置")],
+        usize::from(devices),
+        Rect::new(0, 0, width, 2),
+        0,
+        &app.theme,
+        None,
+    );
+    [tabs, underline]
 }
 
 /// Render the centered `:hosts` panel.
@@ -571,7 +619,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     let Some(panel) = &app.hosts_panel else {
         return;
     };
-    let full = f.area();
+    let full = crate::draw::overlay_bounds(f.area());
     let w = full.width.saturating_sub(6).clamp(50, 100).min(full.width);
     let inner_w = usize::from(w.saturating_sub(2));
     let (body, offsets) = if panel.devices {
@@ -579,23 +627,14 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     } else {
         host_lines(app, panel, inner_w)
     };
-    // The tab bar sits above the body.
-    let mut lines = vec![tab_bar(app, panel.devices)];
+    // The tabs sit above the body.
+    let mut lines = tab_rows(app, panel.devices, w.saturating_sub(2)).to_vec();
     lines.extend(body);
-    let host_offsets: Vec<usize> = offsets.iter().map(|o| o.saturating_add(1)).collect();
+    let host_offsets: Vec<usize> = offsets.iter().map(|o| o.saturating_add(2)).collect();
     let form_start = lines.len();
-    let hint = match &panel.form {
-        Some(form) => {
-            lines.extend(form_lines(form, &app.theme));
-            tr!(" Tab/↑↓ 切換欄位 · Enter 開始配對 · Esc 取消")
-        }
-        None if panel.devices => {
-            tr!(" ↑↓/j/k 移動 · v 撤銷/解除 · x 忘記 · R 重新整理 · Tab 主機 · Esc/q 關閉")
-        }
-        None => {
-            tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 配對 · v 停用/啟用 · n 改名 · x 忘記 · Tab Web 裝置 · Esc/q 關閉")
-        }
-    };
+    if let Some(form) = &panel.form {
+        lines.extend(form_lines(form, &app.theme));
+    }
     if let Some(host) = &panel.confirm_forget {
         lines.push(Line::raw(""));
         lines.push(Line::styled(
@@ -611,8 +650,6 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    lines.push(Line::raw(""));
-    lines.push(Line::styled(hint, Style::default().fg(app.theme.label)));
 
     let rows = u16::try_from(lines.len())
         .unwrap_or(u16::MAX)
@@ -635,19 +672,10 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     });
     crate::draw::clear_overlay(f, area, &app.theme);
     f.render_widget(
-        Paragraph::new(lines)
-            .style(
-                Style::default()
-                    .fg(app.theme.badge_fg(app.theme.surface))
-                    .bg(app.theme.surface),
-            )
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(app.theme.border_focused))
-                    .title(tr!(" 主機 ")),
-            ),
+        Paragraph::new(lines).block(crate::ui::overlay_block(
+            &app.theme,
+            format!(" {} ", tr!("連線")),
+        )),
         area,
     );
     if let Some(panel) = app.hosts_panel.as_mut() {

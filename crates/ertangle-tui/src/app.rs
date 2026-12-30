@@ -56,6 +56,25 @@ pub(crate) enum Mode {
     PairCode,
 }
 
+impl Mode {
+    /// Whether what is typed goes into the input box. Overlays and menus leave the box as it was.
+    pub(crate) fn types_in_box(self) -> bool {
+        matches!(
+            self,
+            Mode::Prompt | Mode::Spawn | Mode::Message | Mode::Review
+        )
+    }
+
+    /// Whether the typed text operates ertangle itself. It goes on the bottom line, so that the
+    /// input box holds only what is said to an agent.
+    pub(crate) fn is_command_line(self) -> bool {
+        matches!(
+            self,
+            Mode::Command | Mode::Jump | Mode::Search | Mode::PairCode
+        )
+    }
+}
+
 /// Maximum time to wait for a newly spawned session before clearing `pending_spawn`.
 pub(crate) const PENDING_SPAWN_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -146,7 +165,7 @@ fn limit_hint(
         limit: *limit,
         interrupted: *interrupted,
     };
-    let label = &before.sessions.get(session)?.label;
+    let label = before.sessions.get(session)?.display_name();
     Some(tr!(
         "{label} {what}，已停止；選取後按 Enter 處理",
         label = label,
@@ -209,7 +228,7 @@ pub(crate) enum SidebarFocus {
     LogicalProjectHeader(String),
 }
 
-/// One row of the grouped sidebar (multi-host mode only).
+/// One row of the sidebar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarRow {
     /// Collapsible cross-host logical project header (Scope mode with `project_scope == None`).
@@ -218,6 +237,8 @@ pub(crate) enum SidebarRow {
     Session(usize),
     /// The "Ended (N)" fold header.
     EndedFold,
+    /// Space between trees on a tall screen; not selectable.
+    Blank,
 }
 
 /// Main area layout mode.
@@ -283,6 +304,9 @@ pub(crate) struct TranscriptStamp {
     pub(crate) front_hash: u64,
     pub(crate) back_len: usize,
     pub(crate) back_hash: u64,
+    pub(crate) live: Live,
+    /// Launched subagents, which have a row each.
+    pub(crate) background: usize,
 }
 
 /// Transcript render cache: holds a rendered stable prefix and a dynamically recomputed tail.
@@ -291,7 +315,13 @@ pub(crate) struct MdCache {
     pub(crate) stamp: TranscriptStamp,
     pub(crate) raw: bool,
     pub(crate) width: u16,
+    /// Rendered with blank rows around the prompts.
+    pub(crate) airy: bool,
     pub(crate) filter: TranscriptFilter,
+    /// Sender names it was rendered with.
+    pub(crate) names: crate::draw::SenderNames,
+    /// The date the room for prompt times was laid out on; `None` without them.
+    pub(crate) day: Option<jiff::civil::Date>,
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) links: Vec<crate::markdown::LinkTarget>,
     pub(crate) row_meta: Vec<crate::markdown::WrapRowMeta>,
@@ -379,7 +409,9 @@ pub(crate) struct GridCellCache {
     pub(crate) raw: bool,
     pub(crate) filter: TranscriptFilter,
     pub(crate) active_tools_len: usize,
+    pub(crate) day: Option<jiff::civil::Date>,
     pub(crate) lines: Vec<ratatui::text::Line<'static>>,
+    pub(crate) row_meta: Vec<crate::markdown::WrapRowMeta>,
 }
 
 /// Default question picker arm delay: long enough to swallow an IME commit burst,
@@ -455,6 +487,9 @@ pub(crate) struct App {
     pub(crate) handoff_from: Option<SessionId>,
     /// `@` file suggestions: previous query and selected index.
     pub(crate) at_sel: (String, usize),
+    /// Row the user moved to in the `/` command list, with the name typed then. `None` while the
+    /// first row is selected by default.
+    pub(crate) slash_sel: Option<(String, usize)>,
     /// Effort variants for the chosen model (Antigravity: effort is a model id suffix).
     pub(crate) spawn_variants: Vec<String>,
     /// Current path in the Space menu.
@@ -487,6 +522,8 @@ pub(crate) struct App {
     pub(crate) transcript_total: usize,
     /// Whether to show transcript as raw text (without Markdown rendering).
     pub(crate) raw_md: bool,
+    /// `[tui].prompt_times`: show when each prompt was sent and how long its turn took.
+    pub(crate) prompt_times: bool,
     /// Whether to show agent thought lines (`💭`). Hidden by default to avoid long thoughts slowing rendering.
     pub(crate) show_thoughts: bool,
     /// Expand every tool call; by default consecutive tool lines are collapsed into one.
@@ -511,9 +548,6 @@ pub(crate) struct App {
     pub(crate) input_inner_w: usize,
     pub(crate) prompt_history: crate::history::History,
     pub(crate) command_history: crate::history::History,
-    /// The command line was opened with `/`: it lists and runs the selected agent's own slash commands
-    /// instead of ertangle commands. Only meaningful in `Mode::Command`; every other entry resets it.
-    pub(crate) command_slash: bool,
     pub(crate) md_cache: Option<MdCache>,
     /// Last transcript rebuild timestamp; used for throttling during streaming (see `MD_REBUILD_INTERVAL`).
     pub(crate) last_rebuild: std::time::Instant,
@@ -521,6 +555,10 @@ pub(crate) struct App {
     pub(crate) rebuild_pending: bool,
     /// Input box rect from the last draw (for mouse clicks and drag selection/copy).
     pub(crate) input_area: Rect,
+    /// Text of the command line on the bottom line, empty while it is closed, and the index of
+    /// the first character shown.
+    pub(crate) command_area: Rect,
+    pub(crate) command_first: usize,
     /// Mouse selection range in the input box (`(anchor, current)` in char indices, inclusive-exclusive).
     pub(crate) input_sel: Option<(usize, usize)>,
     /// Timestamp recorded when typing in `Normal` mode; used to hint entering input mode.
@@ -568,6 +606,8 @@ pub(crate) struct App {
     pub(crate) sessions_offset: usize,
     /// Transcript rect, scroll offset, and inner width from the last draw (for mouse selection).
     pub(crate) transcript_area: Rect,
+    /// The screen is tall enough for blank rows between the title, prompts and replies.
+    pub(crate) airy: bool,
     /// The approval prompt of the selected session.
     pub(crate) approval: crate::approval::ApprovalView,
     pub(crate) transcript_offset: usize,
@@ -646,6 +686,10 @@ pub(crate) struct App {
     pub(crate) quota_tab: usize,
     /// Rect of the title bar quota summary (click to open `:quota`).
     pub(crate) quota_area: Rect,
+    /// Rect of the hosts that are not connected, in the header (click to open `:hosts`).
+    pub(crate) hosts_area: Rect,
+    /// Rect of the hint that leads back to the latest output (click to follow again).
+    pub(crate) jump_area: Rect,
     /// Session id to auto-focus once resume completes.
     pub(crate) pending_select: Option<SessionId>,
     /// Pending spawn to auto-focus when `SessionStarted` arrives.
@@ -763,7 +807,7 @@ impl App {
             mode: Mode::Normal,
             input: String::new(),
             input_cursor: 0,
-            status: tr!("已連線 daemon"),
+            status: String::new(),
             spawn_worktree: false,
             spawn_role: cfg
                 .defaults
@@ -793,6 +837,7 @@ impl App {
             settings: None,
             handoff_from: None,
             at_sel: (String::new(), 0),
+            slash_sel: None,
             spawn_variants: Vec::new(),
             menu_path: Vec::new(),
             picker: None,
@@ -814,6 +859,7 @@ impl App {
             transcript_viewport: 0,
             transcript_total: 0,
             raw_md: false,
+            prompt_times: cfg.tui.prompt_times.unwrap_or(true),
             show_thoughts: false,
             show_tools: false,
             show_long: false,
@@ -827,11 +873,12 @@ impl App {
             input_inner_w: 80,
             prompt_history: crate::history::History::default(),
             command_history: crate::history::History::default(),
-            command_slash: false,
             md_cache: None,
             last_rebuild: std::time::Instant::now(),
             rebuild_pending: false,
             input_area: Rect::default(),
+            command_area: Rect::default(),
+            command_first: 0,
             input_sel: None,
             input_nudge: None,
             strip_areas: Vec::new(),
@@ -862,6 +909,7 @@ impl App {
             sessions_area: Rect::default(),
             sessions_offset: 0,
             transcript_area: Rect::default(),
+            airy: false,
             approval: crate::approval::ApprovalView::default(),
             transcript_offset: 0,
             transcript_inner_w: 0,
@@ -904,6 +952,8 @@ impl App {
             quota_agents: Vec::new(),
             quota_tab: 0,
             quota_area: Rect::default(),
+            hosts_area: Rect::default(),
+            jump_area: Rect::default(),
             pending_select: None,
             pending_spawn: None,
             branch_cache: BranchCache::default(),
@@ -1268,18 +1318,33 @@ impl App {
         groups
     }
 
-    /// Rows of the grouped sidebar in multi-host mode.
+    /// The rows of the sidebar as drawn: the one mapping between list rows and sessions. A tall
+    /// screen gets blank rows between trees, as long as the list still fits the drawn sidebar.
     pub(crate) fn sidebar_rows(&self) -> Vec<SidebarRow> {
+        let rows = self.listed_rows();
+        if !self.airy {
+            return rows;
+        }
+        let nodes = self.sidebar_tree(&rows);
+        crate::sidebar::space_out(rows, &nodes, usize::from(self.sessions_area.height))
+    }
+
+    /// The tree position of each visible session among `rows`.
+    pub(crate) fn sidebar_tree(&self, rows: &[SidebarRow]) -> Vec<crate::sidebar::TreeNode> {
+        let sessions = self.visible_sessions();
+        let parents = self.tree_parents(&sessions);
+        crate::sidebar::tree_nodes(rows, &sessions, &parents)
+    }
+
+    /// The sidebar rows without the blank ones.
+    fn listed_rows(&self) -> Vec<SidebarRow> {
         let mut rows = Vec::new();
         let mut vis_idx = 0usize;
 
-        let scope = self.effective_project_scope();
-        if scope.is_some() {
+        if !self.has_multiple_hosts() || self.effective_project_scope().is_some() {
             let live_len = self.visible_sessions_with(false).len();
-            for _ in 0..live_len {
-                rows.push(SidebarRow::Session(vis_idx));
-                vis_idx += 1;
-            }
+            rows.extend((0..live_len).map(SidebarRow::Session));
+            vis_idx = live_len;
         } else {
             for (logical, items) in self.scope_logical_project_groups() {
                 rows.push(SidebarRow::LogicalProject(logical.clone()));
@@ -1292,22 +1357,17 @@ impl App {
             }
         }
 
-        let ended = self.ended_count();
-        if ended > 0 {
+        if self.ended_count() > 0 {
             rows.push(SidebarRow::EndedFold);
             if self.show_ended {
                 let total = self.visible_sessions_with(true).len();
-                let ended_len = total.saturating_sub(vis_idx);
-                for _ in 0..ended_len {
-                    rows.push(SidebarRow::Session(vis_idx));
-                    vis_idx += 1;
-                }
+                rows.extend((vis_idx..total).map(SidebarRow::Session));
             }
         }
         rows
     }
 
-    /// Sidebar row the cursor is on in grouped mode.
+    /// Sidebar row the cursor is on.
     pub(crate) fn current_sidebar_row(&self) -> Option<SidebarRow> {
         match &self.sidebar_focus {
             Some(SidebarFocus::LogicalProjectHeader(name)) => {
@@ -1319,7 +1379,7 @@ impl App {
         }
     }
 
-    /// Put the sidebar cursor on `row` (grouped mode); returns whether it changed focus.
+    /// Put the sidebar cursor on `row`; a blank row leaves it where it is.
     pub(crate) fn focus_sidebar_row(&mut self, row: &SidebarRow) {
         match row {
             SidebarRow::LogicalProject(name) => {
@@ -1331,6 +1391,7 @@ impl App {
                 self.selected = *i;
             }
             SidebarRow::EndedFold => self.sidebar_focus = Some(SidebarFocus::EndedFold),
+            SidebarRow::Blank => {}
         }
     }
 
@@ -1356,34 +1417,23 @@ impl App {
         self.visible_sessions_with(false).len()
     }
 
-    /// Sidebar list row of the ended fold header: after the live sessions when expanded
-    /// (ended sessions follow it), otherwise after all `visible` sessions.
-    pub(crate) fn ended_fold_row(&self, visible: usize) -> usize {
-        if self.show_ended {
-            self.live_visible_count().min(visible)
-        } else {
-            visible
-        }
-    }
-
-    /// Sidebar list row of the visible session at `idx`, skipping over the fold header
-    /// that is inserted between live and ended sessions.
-    pub(crate) fn session_list_row(&self, idx: usize, has_fold: bool) -> usize {
-        if has_fold && self.show_ended && idx >= self.live_visible_count() {
-            idx + 1
-        } else {
-            idx
-        }
-    }
-
     /// Number of ended (non-live) sessions in scope, across all hosts when connected to several.
     pub(crate) fn ended_count(&self) -> usize {
+        self.count_ended(|_| true)
+    }
+
+    /// Number of failed sessions among those the "ended" fold covers.
+    pub(crate) fn ended_failed_count(&self) -> usize {
+        self.count_ended(|s| s.status == ertangle_core::SessionStatus::Failed)
+    }
+
+    fn count_ended(&self, wanted: impl Fn(&ertangle_core::Session) -> bool) -> usize {
         if !self.has_multiple_hosts() {
             return self
                 .state
                 .sessions
                 .values()
-                .filter(|s| !s.status.is_live())
+                .filter(|s| !s.status.is_live() && wanted(s))
                 .filter(|s| !self.scope_here || s.project_root() == self.home_project)
                 .count();
         }
@@ -1396,6 +1446,7 @@ impl App {
                     .values()
                     .filter(|s| {
                         !s.status.is_live()
+                            && wanted(s)
                             && scope.as_ref().is_none_or(|target_proj| {
                                 self.resolve_logical_project(name, s.project_root()) == *target_proj
                             })
@@ -1923,6 +1974,14 @@ impl App {
             && !self.xhost.pairing_in_progress()
     }
 
+    /// Text and cursor the input box draws. A picker that took the draft aside still shows it.
+    pub(crate) fn box_text(&self) -> (&str, usize) {
+        match &self.pending_prompt_draft {
+            Some((text, _)) if self.mode == Mode::Pick => (text, text.chars().count()),
+            _ => (&self.input, self.input_cursor),
+        }
+    }
+
     /// What to show instead of an old daemon's parse error.
     fn outdated_daemon_hint(&self, host: &str, message: &str) -> Option<String> {
         let daemon = self.hosts.get(host)?.daemon_version.as_deref()?;
@@ -1964,18 +2023,13 @@ impl App {
         }
 
         match frame {
-            Frame::Ready {
-                pid,
-                version,
-                epoch,
-                ..
-            } => {
+            Frame::Ready { version, epoch, .. } => {
                 if let Some(entry) = self.hosts.get_mut(host) {
                     entry.daemon_epoch = Some(epoch.clone());
                     entry.daemon_version = Some(version.clone());
                 }
                 if is_active {
-                    self.status = format!("{host} pid={pid} v{version}");
+                    self.status.clear();
                     self.daemon_epoch = Some(epoch);
                 }
                 if host == "local" && std::mem::take(&mut self.local_reconnected) {
@@ -2298,14 +2352,19 @@ impl App {
             .map(|s| s.kind.id().to_string())
     }
 
-    /// Whether the input is on the agent side of the command split: the `/` command line,
-    /// or prompt input whose text starts with `/`.
+    /// Whether the input box holds a slash command for the agent.
     pub(crate) fn on_slash_side(&self) -> bool {
-        match self.mode {
-            Mode::Command => self.command_slash,
-            Mode::Prompt => self.input.trim_start().starts_with('/'),
-            _ => false,
-        }
+        self.mode == Mode::Prompt && self.input.trim_start().starts_with('/')
+    }
+
+    /// Open the ertangle command line on the bottom line with `text` typed.
+    pub(crate) fn open_command_line(&mut self, text: String) {
+        self.mode = Mode::Command;
+        self.input_cursor = text.chars().count();
+        self.input = text;
+        self.input_sel = None;
+        // The line shows the status next to the text; an old one says nothing about it.
+        self.status.clear();
     }
 
     pub(crate) fn selected_id(&self) -> Option<SessionId> {
@@ -2446,7 +2505,7 @@ impl App {
             .state
             .sessions
             .get(&target_session)
-            .map_or_else(|| short(&target_session), |s| s.label.clone());
+            .map_or_else(|| short(&target_session), |s| s.display_name().to_string());
         self.status = if cross_project {
             tr!(
                 "已跳到其他專案的 {label} (已切換為顯示全部專案)",
@@ -2605,7 +2664,11 @@ impl App {
 
     /// Toggle Bus display: swaps the right column between Project and Bus in 3-column layout; toggles overlay in other layouts.
     pub(crate) fn toggle_bus(&mut self) {
-        let on = if self.rendered_layout == LayoutMode::Three {
+        // The automatic layout docks the overlay (see `draw`), so only a chosen three-column
+        // layout switches what its right column shows.
+        let pinned_right =
+            self.layout == LayoutMode::Three && self.rendered_layout == LayoutMode::Three;
+        let on = if pinned_right {
             self.right_bus = !self.right_bus;
             self.right_bus
         } else {
@@ -2672,72 +2735,11 @@ impl App {
         }
     }
 
-    /// Move sidebar selection from top to bottom: `Sessions` list and `EndedFold`.
+    /// Move the sidebar selection over its rows, landing on the fold and project headers too.
     pub(crate) fn move_selection(&mut self, delta: isize) {
-        if delta == 0 {
-            return;
-        }
-        if self.has_multiple_hosts() {
-            self.move_selection_grouped(delta);
-            return;
-        }
-        let steps = delta.abs();
-        for _ in 0..steps {
-            let n = self.visible_sessions().len();
-            let ended = self.ended_count();
-
-            if delta > 0 {
-                match self.sidebar_focus {
-                    None => {
-                        let live = self.live_visible_count();
-                        let at_live_end = self.show_ended && ended > 0 && self.selected + 1 == live;
-                        if at_live_end {
-                            self.sidebar_focus = Some(SidebarFocus::EndedFold);
-                        } else if n > 0 && self.selected + 1 < n {
-                            self.selected += 1;
-                        } else if ended > 0 && !self.show_ended {
-                            self.sidebar_focus = Some(SidebarFocus::EndedFold);
-                        }
-                    }
-                    Some(SidebarFocus::LogicalProjectHeader(_)) => self.sidebar_focus = None,
-                    Some(SidebarFocus::EndedFold) => {
-                        let live = self.live_visible_count();
-                        if self.show_ended && n > live {
-                            // Expanded: the ended sessions sit right below the fold header.
-                            self.sidebar_focus = None;
-                            self.selected = live;
-                        }
-                    }
-                }
-            } else {
-                match self.sidebar_focus {
-                    None => {
-                        let live = self.live_visible_count();
-                        if self.show_ended && ended > 0 && self.selected == live && live > 0 {
-                            self.sidebar_focus = Some(SidebarFocus::EndedFold);
-                        } else if self.selected > 0 {
-                            self.selected = self.selected.saturating_sub(1);
-                        }
-                    }
-                    Some(SidebarFocus::LogicalProjectHeader(_)) => self.sidebar_focus = None,
-                    Some(SidebarFocus::EndedFold) => {
-                        let live = self.live_visible_count();
-                        let last = if self.show_ended { live } else { n };
-                        if last > 0 {
-                            self.sidebar_focus = None;
-                            self.selected = last - 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// `move_selection` for the host-grouped sidebar: walks `sidebar_rows()`, landing on
-    /// host headers too.
-    fn move_selection_grouped(&mut self, delta: isize) {
         for _ in 0..delta.unsigned_abs() {
-            let rows = self.sidebar_rows();
+            let mut rows = self.sidebar_rows();
+            rows.retain(|r| *r != SidebarRow::Blank);
             let Some(first) = rows.first().cloned() else {
                 return;
             };
@@ -2747,9 +2749,8 @@ impl App {
             let target = match (pos, delta > 0) {
                 (None, true) => Some(first),
                 (None, false) => None,
-                (Some(p), true) => rows.get(p + 1).cloned(),
-                (Some(0), false) => None,
-                (Some(p), false) => rows.get(p - 1).cloned(),
+                (Some(p), true) => rows.get(p.saturating_add(1)).cloned(),
+                (Some(p), false) => p.checked_sub(1).and_then(|p| rows.get(p)).cloned(),
             };
             if let Some(row) = target {
                 self.focus_sidebar_row(&row);
@@ -3097,6 +3098,15 @@ impl App {
         format!("{current_file} ({line_no}{})", truncate(line_text, 48))
     }
 
+    /// Applies `[tui].prompt_times` as the active project has it.
+    pub(crate) fn reload_prompt_times(&mut self) {
+        let Some(global_dir) = self.global_config_path.parent() else {
+            return;
+        };
+        let cfg = ertangle_daemon::config::Config::load(global_dir, &self.active_project);
+        self.prompt_times = cfg.tui.prompt_times.unwrap_or(true);
+    }
+
     /// Switch the active project, refresh related state, and persist it to the global config.
     pub(crate) fn set_active_project(&mut self, path: &std::path::Path) -> Result<(), String> {
         if !path.exists() || !path.is_dir() {
@@ -3118,6 +3128,7 @@ impl App {
         self.selected = 0;
         self.md_cache = None;
         self.rebuild_pending = true;
+        self.reload_prompt_times();
 
         self.status = tr!(
             "已切換專案：{project}",
@@ -3130,16 +3141,14 @@ impl App {
 pub(crate) fn main_pane_text(app: &App) -> String {
     match app.view {
         CenterView::Transcript => {
-            let active = app
+            // Without a live row in the text, nothing may be left out for it.
+            let now = app
                 .selected_id()
                 .and_then(|id| app.state.sessions.get(&id))
-                .map(|s| s.active_tools.as_slice())
-                .unwrap_or(&[]);
+                .map_or_else(Now::default, |s| Now::of(s).without_live_row());
             app.selected_id()
                 .and_then(|id| app.state.transcripts.get(&id))
-                .map(|buf| {
-                    visible_transcript(buf.iter(), &app.transcript_filter(), active).join("\n")
-                })
+                .map(|buf| visible_transcript(buf.iter(), &app.transcript_filter(), now).join("\n"))
                 .unwrap_or_default()
         }
         CenterView::Diff => app.diff_lines.join("\n"),
@@ -3163,9 +3172,66 @@ pub(crate) fn main_pane_text(app: &App) -> String {
     }
 }
 
+/// What the live row below the transcript shows, so that the transcript does not repeat it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Live {
+    #[default]
+    Nothing,
+    Thinking,
+    Tool,
+}
+
+/// What a session is doing while its transcript is shown.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Now<'a> {
+    pub(crate) live: Live,
+    pub(crate) tools: &'a [ertangle_core::ActiveTool],
+}
+
+impl<'a> Now<'a> {
+    /// The live row shows a call in flight before a thought, and nothing while the session waits.
+    pub(crate) fn of(session: &'a ertangle_core::Session) -> Self {
+        let live = if session.status != ertangle_core::SessionStatus::Busy {
+            Live::Nothing
+        } else if tool_in_flight(&session.active_tools).is_some() {
+            Live::Tool
+        } else {
+            Live::Thinking
+        };
+        Self {
+            live,
+            tools: &session.active_tools,
+        }
+    }
+
+    /// The same without a live row: the transcript shows everything itself.
+    pub(crate) fn without_live_row(self) -> Self {
+        Self {
+            live: Live::Nothing,
+            ..self
+        }
+    }
+}
+
+/// The latest call that has no result yet.
+pub(crate) fn tool_in_flight(
+    tools: &[ertangle_core::ActiveTool],
+) -> Option<&ertangle_core::ActiveTool> {
+    tools.iter().rev().find(|t| !t.launched)
+}
+
+/// `name: summary` of a call.
+pub(crate) fn tool_label(tool: &ertangle_core::ActiveTool) -> String {
+    if tool.summary.is_empty() {
+        tool.name.clone()
+    } else {
+        format!("{}: {}", tool.name, tool.summary)
+    }
+}
+
+/// Consecutive calls folded into one row.
 struct ToolRun<'a> {
     calls: usize,
-    ok: usize,
     last: Cow<'a, str>,
     prev_completed: Option<Cow<'a, str>>,
 }
@@ -3225,15 +3291,16 @@ pub(crate) fn shell_block_len<'a>(lines: impl IntoIterator<Item = &'a String>) -
 }
 
 /// Replace over-long prompt and shell output blocks with summary lines.
-fn fold_long_blocks<'a>(lines: &[&'a String]) -> Vec<Block<'a>> {
+fn fold_long_blocks<'a>(lines: &[&'a String]) -> Vec<(usize, Block<'a>)> {
     let mut out = Vec::with_capacity(lines.len());
     let mut rest = lines;
     while let Some((&first, tail)) = rest.split_first() {
+        let index = lines.len().saturating_sub(rest.len());
         let prompt = prompt_block_len(rest);
         let shell = shell_block_len(rest.iter().copied());
         let len = prompt.max(shell);
         if len <= LONG_BLOCK_LINES {
-            out.push(Block::Line(first));
+            out.push((index, Block::Line(first)));
             rest = tail;
             continue;
         }
@@ -3247,16 +3314,17 @@ fn fold_long_blocks<'a>(lines: &[&'a String]) -> Vec<Block<'a>> {
                 n = len,
                 preview = fold_preview(text)
             );
-            out.push(Block::Folded(format!("{mark}{summary}")));
+            out.push((index, Block::Folded(format!("{mark}{summary}"))));
         } else {
             let preview = block.get(1).map_or("", |l| l.as_str());
-            out.push(Block::Folded(tr!(
+            let summary = tr!(
                 "⋯ Shell 輸出 ({n} 行 · 按 U 展開) · {preview}",
                 n = len,
                 preview = fold_preview(preview)
-            )));
+            );
+            out.push((index, Block::Folded(summary)));
             if let Some(&exit) = block.last() {
-                out.push(Block::Line(exit));
+                out.push((index, Block::Line(exit)));
             }
         }
         rest = after;
@@ -3275,16 +3343,27 @@ pub(crate) struct TranscriptFilter {
 /// Filter the transcript by display settings. Consecutive thought lines fold into a single
 /// summary when hidden; consecutive tool calls/results fold when tools are collapsed
 /// (failed `✗` lines stay visible). Long prompts and shell output fold into a summary unless
-/// `show_long` is set. An unfinished tool call is always shown on its own at
-/// the bottom instead of being folded into the summary.
+/// `show_long` is set. What the live row shows is left out, and launched subagents are listed at
+/// the end.
 pub(crate) fn visible_transcript<'a>(
     lines: impl Iterator<Item = &'a String>,
     filter: &TranscriptFilter,
-    active_tools: &[ertangle_core::ActiveTool],
+    now: Now<'_>,
+) -> Vec<Cow<'a, str>> {
+    visible_transcript_marking(lines, filter, now, &mut Vec::new())
+}
+
+/// [`visible_transcript`], also noting in `prompts` where each prompt went: the index of its
+/// first line in the result and in `lines`.
+pub(crate) fn visible_transcript_marking<'a>(
+    lines: impl Iterator<Item = &'a String>,
+    filter: &TranscriptFilter,
+    now: Now<'_>,
+    prompts: &mut Vec<(usize, usize)>,
 ) -> Vec<Cow<'a, str>> {
     let mut out: Vec<Cow<'a, str>> = Vec::with_capacity(lines.size_hint().0);
     let mut run: Option<ToolRun<'a>> = None;
-    let mut thought_run: Option<(usize, &'a str)> = None;
+    let mut thought_run: Option<&'a str> = None;
     fn flush<'a>(out: &mut Vec<Cow<'a, str>>, run: &mut Option<ToolRun<'a>>) {
         if let Some(r) = run.take() {
             if r.calls == 1 {
@@ -3292,39 +3371,47 @@ pub(crate) fn visible_transcript<'a>(
             } else {
                 let last_str = r.last.trim_start_matches("▸ ");
                 out.push(Cow::Owned(tr!(
-                    "▸ 工具 ×{calls} (✓{ok})· 最後：{last}",
+                    "▸ {calls} 個工具 · {last}",
                     calls = r.calls,
-                    ok = r.ok,
                     last = last_str
                 )));
             }
         }
     }
-    fn flush_thoughts<'a>(out: &mut Vec<Cow<'a, str>>, run: &mut Option<(usize, &'a str)>) {
-        if let Some((count, last)) = run.take() {
-            let preview = fold_preview(last);
-            if preview.is_empty() {
-                out.push(Cow::Owned(tr!("⋯ 思考 ({n} 行)", n = count)));
+    fn flush_thoughts<'a>(out: &mut Vec<Cow<'a, str>>, run: &mut Option<&'a str>) {
+        if let Some(last) = run.take() {
+            let last = last.trim();
+            out.push(Cow::Owned(if last.is_empty() {
+                tr!("▸ 思考")
             } else {
-                out.push(Cow::Owned(tr!(
-                    "⋯ 思考 ({n} 行) · {last}",
-                    n = count,
-                    last = preview
-                )));
-            }
+                tr!("▸ 思考 · {last}", last = last)
+            }));
         }
     }
     let blocks = if filter.show_long {
-        lines.map(Block::Line).collect()
+        lines.map(Block::Line).enumerate().collect()
     } else {
         fold_long_blocks(&lines.collect::<Vec<_>>())
     };
-    for block in blocks {
+    // The prompt pushed last, noted once it is in `out`.
+    let mut prompt = None;
+    for (index, block) in blocks {
+        if let Some(index) = prompt.take() {
+            prompts.push((out.len().saturating_sub(1), index));
+        }
         let l = match block {
-            Block::Line(l) => l,
+            Block::Line(l) => {
+                if ertangle_core::parse_prompt_line(l).is_some() {
+                    prompt = Some(index);
+                }
+                l
+            }
             Block::Folded(summary) => {
                 flush_thoughts(&mut out, &mut thought_run);
                 flush(&mut out, &mut run);
+                if ertangle_core::parse_prompt_line(&summary).is_some() {
+                    prompt = Some(index);
+                }
                 out.push(Cow::Owned(summary));
                 continue;
             }
@@ -3334,13 +3421,12 @@ pub(crate) fn visible_transcript<'a>(
                 flush_thoughts(&mut out, &mut thought_run);
                 out.push(Cow::Borrowed(l.as_str()));
             } else {
-                let count = thought_run.map_or(1, |(n, _)| n + 1);
-                let last = if rest.trim().is_empty() {
-                    thought_run.map_or("", |(_, last)| last)
+                // The latest thought that says something stands for all of them.
+                thought_run = Some(if rest.trim().is_empty() {
+                    thought_run.unwrap_or("")
                 } else {
                     rest
-                };
-                thought_run = Some((count, last));
+                });
             }
             continue;
         }
@@ -3348,87 +3434,47 @@ pub(crate) fn visible_transcript<'a>(
         if filter.show_tools {
             out.push(Cow::Borrowed(l.as_str()));
         } else if l.starts_with("▸ ") {
-            let (calls, ok, prev) = match run.take() {
-                Some(r) => (r.calls + 1, r.ok, Some(r.last)),
-                None => (1, 0, None),
+            let (calls, prev) = match run.take() {
+                Some(r) => (r.calls.saturating_add(1), Some(r.last)),
+                None => (1, None),
             };
             run = Some(ToolRun {
                 calls,
-                ok,
                 last: Cow::Borrowed(l.as_str()),
                 prev_completed: prev,
             });
         } else if l.starts_with("  ✓") {
-            if let Some(r) = run.as_mut() {
-                r.ok += 1;
-            }
+            // A result without its call belongs to no run and says nothing.
         } else {
             flush(&mut out, &mut run);
             out.push(Cow::Borrowed(l.as_str()));
         }
     }
 
-    flush_thoughts(&mut out, &mut thought_run);
+    if let Some(index) = prompt {
+        prompts.push((out.len().saturating_sub(1), index));
+    }
 
-    // Calls still in flight take the status line; launched subagents only fill it when idle.
-    let in_flight = active_tools.iter().rev().find(|t| !t.launched);
-    if let Some(tool) = in_flight.or_else(|| active_tools.last()) {
-        // A launched call already has its result line, so the run must not drop it.
-        if tool.launched {
-            flush(&mut out, &mut run);
+    if now.live != Live::Thinking {
+        flush_thoughts(&mut out, &mut thought_run);
+    }
+    if now.live == Live::Tool {
+        if let Some(r) = run.take() {
+            run = r.prev_completed.map(|last| ToolRun {
+                calls: r.calls.saturating_sub(1),
+                last,
+                prev_completed: None,
+            });
+        } else if matches!(out.last(), Some(Cow::Borrowed(l)) if l.starts_with("▸ ")) {
+            out.pop();
         }
-        let elapsed_secs = (ertangle_core::now_millis().saturating_sub(tool.started_ms)) / 1000;
-        let tag = if tool.launched {
-            "subagent·launched"
-        } else if tool.is_subagent {
-            "subagent"
-        } else {
-            &tr!("執行中")
-        };
-        let sum_part = if tool.summary.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", tool.summary)
-        };
-        let active_line = format!("▸ [{tag}] {}{sum_part} ({elapsed_secs}s)", tool.name);
-
-        if tool.launched {
-            out.push(Cow::Owned(active_line));
-        } else if filter.show_tools {
-            if let Some(last) = out.last_mut() {
-                if last.starts_with("▸ ") {
-                    *last = Cow::Owned(active_line);
-                } else {
-                    out.push(Cow::Owned(active_line));
-                }
-            } else {
-                out.push(Cow::Owned(active_line));
-            }
-        } else if let Some(r) = run.take() {
-            let completed_calls = r.calls.saturating_sub(1);
-            if completed_calls == 1 {
-                if let Some(p) = r.prev_completed {
-                    out.push(p);
-                }
-            } else if completed_calls > 1 {
-                let last_str = r
-                    .prev_completed
-                    .as_deref()
-                    .unwrap_or("")
-                    .trim_start_matches("▸ ");
-                out.push(Cow::Owned(tr!(
-                    "▸ 工具 ×{calls} (✓{ok})· 最後：{last}",
-                    calls = completed_calls,
-                    ok = r.ok,
-                    last = last_str
-                )));
-            }
-            out.push(Cow::Owned(active_line));
-        } else {
-            out.push(Cow::Owned(active_line));
-        }
-    } else {
-        flush(&mut out, &mut run);
+    }
+    flush(&mut out, &mut run);
+    for tool in now.tools.iter().filter(|t| t.launched) {
+        out.push(Cow::Owned(tr!(
+            "▸ 背景執行中 · {tool}",
+            tool = tool_label(tool)
+        )));
     }
     out
 }
@@ -3475,7 +3521,8 @@ pub(crate) fn toggle_long(app: &mut App) {
 
 /// Page-scroll the transcript: `dir < 0` up, `dir > 0` down; resumes follow-latest at the bottom.
 pub(crate) fn scroll_transcript(app: &mut App, dir: i32) {
-    let page = app.transcript_viewport.max(1);
+    // The row of the way back takes one row of the page.
+    let page = app.transcript_viewport.saturating_sub(1).max(1);
     let max_off = app.transcript_total.saturating_sub(app.transcript_viewport);
     let cur = match app.transcript_scroll {
         Some(o) => o.min(max_off),
@@ -3488,10 +3535,8 @@ pub(crate) fn scroll_transcript(app: &mut App, dir: i32) {
     };
     if next >= max_off {
         app.transcript_scroll = None;
-        app.status = tr!("逐字稿：跟隨最新");
     } else {
         app.transcript_scroll = Some(next);
-        app.status = tr!("逐字稿：第 {next} 行 (End 回到最新)", next = next);
     }
 }
 

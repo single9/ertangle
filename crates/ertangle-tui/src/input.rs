@@ -91,12 +91,7 @@ fn handle_ctrl_key(app: &mut App, key: KeyEvent) -> Result<bool> {
             Ok(true)
         }
         KeyCode::Char('p') => {
-            app.mode = Mode::Command;
-            app.command_slash = false;
-            app.input.clear();
-            app.input_cursor = 0;
-            app.status =
-                tr!("命令：spawn / merge / diff / gc / sleep / wake / task / broadcast / copy / shutdown");
+            app.open_command_line(String::new());
             Ok(true)
         }
         KeyCode::Char('k') => {
@@ -343,23 +338,13 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         }
         KeyCode::Char(' ') => crate::menu::open_menu(app),
         KeyCode::Char('?') => crate::help::open_help(app),
-        KeyCode::Char(':') => {
-            app.mode = Mode::Command;
-            app.command_slash = false;
-            app.input.clear();
-            app.input_cursor = 0;
-            app.status =
-                tr!("ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …");
-        }
+        KeyCode::Char(':') => app.open_command_line(String::new()),
         KeyCode::Char('/') => {
-            app.mode = Mode::Command;
-            app.command_slash = true;
-            app.input.clear();
-            app.input_cursor = 0;
+            crate::drafts::open_line(app, '/');
             app.status = crate::commands::slash_line_status(app);
         }
         KeyCode::Char('!') => {
-            crate::drafts::open_shell(app);
+            crate::drafts::open_line(app, '!');
             app.status = tr!("在選取 session 的工作目錄執行 shell 命令 (!<命令>)");
         }
         KeyCode::Enter if app.view == CenterView::Grid => app.view = CenterView::Transcript,
@@ -492,7 +477,6 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
                 app.task_cursor = 0;
             } else {
                 app.transcript_scroll = Some(0);
-                app.status = tr!("逐字稿：已到最前");
             }
         }
         KeyCode::End => {
@@ -503,7 +487,6 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
                 crate::tasks::move_task_cursor(app, i32::MAX);
             } else {
                 app.transcript_scroll = None;
-                app.status = tr!("逐字稿：跟隨最新");
             }
         }
         KeyCode::Char('{') => jump_hunk(app, false),
@@ -531,6 +514,12 @@ pub(crate) fn handle_input_mode(
 ) -> Result<()> {
     // Any keystroke invalidates mouse selection (char indices have changed).
     app.input_sel = None;
+    // A chosen row belongs to the name typed when it was chosen.
+    let typed = crate::commands::slash_name(app).map(str::to_string);
+    app.slash_sel = app
+        .slash_sel
+        .take()
+        .filter(|(name, _)| Some(name) == typed.as_ref());
     // `@` file suggestions: reset selection index on query change; Up/Down/Ctrl-N/Ctrl-P move, Tab accepts.
     if let Some((start, cands)) = at_candidates(app) {
         let tok = at_token_text(app);
@@ -538,24 +527,11 @@ pub(crate) fn handle_input_mode(
             app.at_sel = (tok, 0);
         }
         let n = cands.len();
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Some(row) = list_step(&key, app.at_sel.1, n) {
+            app.at_sel.1 = row;
+            return Ok(());
+        }
         match key.code {
-            KeyCode::Down => {
-                app.at_sel.1 = (app.at_sel.1 + 1) % n;
-                return Ok(());
-            }
-            KeyCode::Up => {
-                app.at_sel.1 = (app.at_sel.1 + n - 1) % n;
-                return Ok(());
-            }
-            KeyCode::Char('n') if ctrl => {
-                app.at_sel.1 = (app.at_sel.1 + 1) % n;
-                return Ok(());
-            }
-            KeyCode::Char('p') if ctrl => {
-                app.at_sel.1 = (app.at_sel.1 + n - 1) % n;
-                return Ok(());
-            }
             KeyCode::Tab | KeyCode::Enter if key.modifiers.is_empty() => {
                 if let Some(cand) = cands.get(app.at_sel.1.min(n.saturating_sub(1))) {
                     accept_at_candidate(app, start, cand);
@@ -565,8 +541,33 @@ pub(crate) fn handle_input_mode(
             _ => {}
         }
     }
+    if let Some(list) = crate::commands::slash_list(app) {
+        if let Some(row) = list_step(&key, list.selected, list.names.len()) {
+            let typed = crate::commands::slash_name(app).unwrap_or_default();
+            app.slash_sel = Some((typed.to_string(), row));
+            return Ok(());
+        }
+        let picks = match key.code {
+            KeyCode::Tab => key.modifiers.is_empty(),
+            // A half-typed name is completed first, so `/cl` never runs `/clear` by itself.
+            KeyCode::Enter => {
+                !list.sends
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL)
+            }
+            _ => false,
+        };
+        if picks {
+            if let Some(name) = list.names.get(list.selected) {
+                accept_slash_command(app, name);
+            }
+            return Ok(());
+        }
+    }
     match key.code {
         KeyCode::Esc => {
+            app.slash_sel = None;
             if matches!(app.mode, Mode::Prompt | Mode::Message) {
                 crate::drafts::leave(app);
             }
@@ -796,11 +797,7 @@ pub(crate) fn handle_input_mode(
                 Mode::PairCode => crate::xhost::submit_code(app, writer, &text)?,
                 Mode::Command => {
                     app.command_history.push(&text);
-                    if app.command_slash {
-                        crate::commands::execute_slash(app, writer, &text)?;
-                    } else {
-                        execute_command(app, writer, &text)?;
-                    }
+                    execute_command(app, writer, &text)?;
                 }
                 Mode::Jump => execute_jump(app, writer, &text)?,
                 Mode::Normal
@@ -818,6 +815,28 @@ pub(crate) fn handle_input_mode(
         _ => {}
     }
     Ok(())
+}
+
+/// The row `key` moves to in an open suggestion list of `n` rows, wrapping around; `None` when
+/// the key does not move in it.
+fn list_step(key: &KeyEvent, row: usize, n: usize) -> Option<usize> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let down = match key.code {
+        KeyCode::Down => true,
+        KeyCode::Up => false,
+        KeyCode::Char('n') if ctrl => true,
+        KeyCode::Char('p') if ctrl => false,
+        _ => return None,
+    };
+    let step = if down { 1 } else { n.saturating_sub(1) };
+    row.saturating_add(step).checked_rem(n)
+}
+
+/// Puts `/name ` in the box, for its arguments or a second `Enter`.
+fn accept_slash_command(app: &mut App, name: &str) {
+    app.input = format!("/{name} ");
+    app.input_cursor = app.input.chars().count();
+    app.slash_sel = None;
 }
 
 /// Content of the current `@token` (without `@`).
@@ -1120,7 +1139,7 @@ pub(crate) fn handle_paste_with(
     // input box and look unresponsive.
     if app.mode == Mode::Normal && !text.trim().is_empty() {
         crate::drafts::open_at_end(app, Mode::Prompt);
-        app.status = tr!("已切換到輸入模式 (Enter 送出 · Esc 離開並保留草稿)");
+        app.status = tr!("已切換到輸入模式");
     }
     // Dropping a file into the terminal pastes its path: convert to an `@path` attachment reference.
     if matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) {

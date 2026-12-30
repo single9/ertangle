@@ -311,6 +311,7 @@ mod tests {
         status: SessionStatus,
     ) -> Session {
         Session {
+            title: None,
             id: id.into(),
             kind: AgentKind::OpenCode,
             label: label.into(),
@@ -341,6 +342,7 @@ mod tests {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,

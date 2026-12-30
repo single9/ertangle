@@ -94,11 +94,12 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
     let participates =
         |id: &str| has_parent.contains(id) || children.contains_key(id) || held.contains_key(id);
     let mut collab: Vec<Line<'static>> = Vec::new();
+    // `lead` is drawn before the row itself, `below` before the rows under it.
     fn walk(
         app: &App,
         sessions: &HashMap<&str, &Cow<'_, Session>>,
         id: &str,
-        depth: usize,
+        (lead, below): (&str, &str),
         children: &HashMap<&str, Vec<&str>>,
         held: &HashMap<&str, Vec<&ertangle_core::Task>>,
         out: &mut Vec<Line<'static>>,
@@ -106,19 +107,16 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
         let Some(s) = sessions.get(id) else {
             return;
         };
-        let indent = "  ".repeat(depth);
+        let is_child = !lead.is_empty();
         let mut spans = vec![
+            Span::styled(lead.to_string(), dim(&app.theme)),
             Span::styled(
-                format!(
-                    "{indent}{}{} ",
-                    if depth > 0 { "↳ " } else { "" },
-                    s.glyph()
-                ),
+                format!("{} ", s.glyph()),
                 Style::default().fg(session_color(s, &app.theme)),
             ),
-            Span::raw(truncate(&s.label, 22)),
+            Span::raw(truncate(s.display_name(), 22)),
         ];
-        if s.role != Role::Worker || depth > 0 {
+        if s.role != Role::Worker || is_child {
             spans.push(Span::styled(
                 format!(" [{}]", s.role.id()),
                 Style::default().fg(app.theme.accent_secondary),
@@ -131,9 +129,11 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             ));
         }
         out.push(Line::from(spans));
+        let kids = children.get(id).map_or(&[][..], Vec::as_slice);
+        let stroke = if kids.is_empty() { "  " } else { "│ " };
         for t in held.get(id).into_iter().flatten() {
             out.push(Line::from(vec![
-                Span::raw(format!("{indent}   ")),
+                Span::styled(format!("{below}{stroke}"), dim(&app.theme)),
                 Span::styled(
                     format!("● {}: ", t.status.id()),
                     Style::default().fg(crate::tasks::status_color(t.status, &app.theme)),
@@ -141,14 +141,20 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                 Span::raw(truncate(&t.title, 28)),
             ]));
         }
-        for c in children.get(id).into_iter().flatten() {
-            walk(app, sessions, c, depth + 1, children, held, out);
+        for (i, c) in kids.iter().enumerate() {
+            let (branch, line) = if i.saturating_add(1) < kids.len() {
+                ("├─", "│ ")
+            } else {
+                ("└─", "  ")
+            };
+            let (lead, below) = (format!("{below}{branch}"), format!("{below}{line}"));
+            walk(app, sessions, c, (&lead, &below), children, held, out);
         }
     }
     for (s, _) in &tree {
         let id = s.id.as_str();
         if !has_parent.contains(id) && participates(id) {
-            walk(app, &sessions, id, 0, &children, &held, &mut collab);
+            walk(app, &sessions, id, ("", ""), &children, &held, &mut collab);
         }
     }
     if !collab.is_empty() {
@@ -174,7 +180,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                         app.theme.accent
                     }),
                 ),
-                Span::raw(truncate(&s.label, 12)),
+                Span::raw(truncate(s.display_name(), 12)),
             ];
             if !t.summary.is_empty() {
                 spans.push(Span::styled(
@@ -200,7 +206,10 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                     }),
                 ),
                 Span::raw(truncate(&p.name, 14)),
-                Span::styled(format!(" {}", truncate(&s.label, 12)), dim(&app.theme)),
+                Span::styled(
+                    format!(" {}", truncate(s.display_name(), 12)),
+                    dim(&app.theme),
+                ),
             ]));
         }
     }
@@ -223,7 +232,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             app.state
                 .sessions
                 .get(sid)
-                .map(|s| truncate(&s.label, 12))
+                .map(|s| truncate(s.display_name(), 12))
                 .unwrap_or_else(|| short(sid))
         };
         for m in msgs.iter().skip(msgs.len().saturating_sub(2)) {
@@ -246,7 +255,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
     }
     if lines.is_empty() {
         lines.push(Line::styled(
-            tr!("目前沒有協作或執行中的項目。b 切換 Bus。"),
+            tr!("目前沒有協作或執行中的項目。"),
             dim(&app.theme),
         ));
     }
@@ -329,29 +338,41 @@ fn grid_cell_lines(app: &mut App, id: &SessionId, inner_w: usize) -> Vec<Line<'s
         .sessions
         .get(id)
         .map_or(0, |s| s.active_tools.len());
-    if let Some(c) = app.grid_cache.get(id) {
-        if c.stamp == stamp
+    let day = crate::draw::prompt_time_day(app);
+    let is_cached = app.grid_cache.get(id).is_some_and(|c| {
+        c.stamp == stamp
             && c.width == inner_w
             && c.raw == app.raw_md
             && c.filter == app.transcript_filter()
             && c.active_tools_len == active_tools_len
-        {
-            return c.lines.clone();
-        }
+            && c.day == day
+    });
+    if !is_cached {
+        let (lines, _, row_meta) = build_transcript_lines(app, id, inner_w);
+        app.grid_cache.insert(
+            id.clone(),
+            crate::app::GridCellCache {
+                stamp,
+                width: inner_w,
+                raw: app.raw_md,
+                filter: app.transcript_filter(),
+                active_tools_len,
+                day,
+                lines,
+                row_meta,
+            },
+        );
     }
-    let (lines, _) = build_transcript_lines(app, id, inner_w);
-    app.grid_cache.insert(
-        id.clone(),
-        crate::app::GridCellCache {
-            stamp,
-            width: inner_w,
-            raw: app.raw_md,
-            filter: app.transcript_filter(),
-            active_tools_len,
-            lines: lines.clone(),
-        },
-    );
-    lines
+    app.grid_cache.get(id).map_or_else(Vec::new, |c| {
+        let meta = |i| c.row_meta.get(i);
+        c.lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                crate::draw::paint_prompt_time(app, Some(id), line.clone(), meta(i), inner_w)
+            })
+            .collect()
+    })
 }
 
 fn has_pending_question(app: &App, id: &SessionId) -> bool {
@@ -378,7 +399,7 @@ fn grid_cell_title(
     slot: usize,
     page_info: Option<(usize, usize)>,
 ) -> GridTitle {
-    let mut name = format!("[{}] {} {}", slot + 1, s.glyph(), s.label);
+    let mut name = format!("[{}] {} {}", slot + 1, s.glyph(), s.display_name());
     if has_pending_question(app, &s.id) {
         name.push_str(" [?]");
     } else if s.status == SessionStatus::WaitingApproval {
@@ -497,7 +518,7 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
     if ids.is_empty() {
         app.grid_cache.clear();
         f.render_widget(
-            Paragraph::new(tr!("尚無 session：按 n 建立，或直接輸入 prompt")).block(
+            Paragraph::new(tr!("尚無 session。按 n 建立，或按 i 直接輸入 prompt。")).block(
                 crate::draw::panel_block(&app.theme, false).title(Line::styled(
                     " Grid ",
                     crate::draw::panel_title_style(&app.theme, true),

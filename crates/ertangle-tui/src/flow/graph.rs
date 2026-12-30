@@ -13,7 +13,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame as TuiFrame;
 use unicode_width::UnicodeWidthStr;
 
-use super::draw::{box_badges, edge_lines, status_style, summary_text, truncate};
+use super::draw::{box_badges, edge_lines, status_style, truncate};
 use super::{FlowEdgeKind, FlowEndpoint, FlowModel, FlowNode, FLOW_PACKET_MS};
 
 /// Node box height: border, label, badges, border.
@@ -28,7 +28,7 @@ const RIBBON_ROWS: u16 = 4;
 /// Message edges newer than this are drawn in their kind color; older ones dim.
 const HOT_EDGE_MS: u64 = 60_000;
 /// Packet glyph; distinct from every `SessionStatus::glyph()`.
-pub(super) const PACKET: &str = "◆";
+pub(super) const PACKET: &str = "•";
 /// Green shades a busy node's border cycles through (256-color palette).
 const BREATH: [u8; 8] = [22, 28, 34, 40, 46, 40, 34, 28];
 
@@ -159,9 +159,21 @@ pub(crate) fn draw_flow_graph(
     model: &FlowModel,
     cursor: usize,
     focused: bool,
+    gap: u16,
     theme: &crate::theme::Theme,
 ) -> bool {
-    draw_flow_graph_titled(f, area, model, cursor, " Flow ", focused, theme)
+    draw_flow_graph_titled(
+        f,
+        area,
+        model,
+        cursor,
+        &super::FlowHead {
+            title: " Flow ",
+            focused,
+            gap,
+        },
+        theme,
+    )
 }
 
 pub(crate) fn draw_flow_graph_titled(
@@ -169,19 +181,19 @@ pub(crate) fn draw_flow_graph_titled(
     area: Rect,
     model: &FlowModel,
     cursor: usize,
-    title: &str,
-    focused: bool,
+    head: &super::FlowHead,
     theme: &crate::theme::Theme,
 ) -> bool {
-    let block = crate::draw::panel_block(theme, false).title(Line::styled(
-        title.to_string(),
-        crate::draw::panel_title_style(theme, focused),
+    let block = crate::draw::view_block(theme, head.gap).title(Line::styled(
+        head.title.to_string(),
+        crate::draw::panel_title_style(theme, head.focused),
     ));
     let inner = block.inner(area);
-    if inner.height < 2 || inner.width == 0 {
+    let empty = model.nodes.is_empty() && model.ended_folded == 0;
+    if empty || inner.height < 2 || inner.width == 0 {
         return false;
     }
-    let body = Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 1);
+    let body = inner;
     let ribbon_rows = RIBBON_ROWS.min(model.edges.len() as u16);
     let (graph_area, ribbon_h, laid) = match fit(model, body, ribbon_rows) {
         Some(v) => v,
@@ -189,13 +201,6 @@ pub(crate) fn draw_flow_graph_titled(
     };
 
     f.render_widget(block, area);
-    f.render_widget(
-        Paragraph::new(Line::styled(
-            truncate(&summary_text(model), inner.width as usize),
-            Style::default().fg(theme.label),
-        )),
-        Rect::new(inner.x, inner.y, inner.width, 1),
-    );
     draw_links(f, graph_area, model, &laid, theme);
     for (i, node) in model.nodes.iter().enumerate() {
         if let Some(r) = laid.rects.get(i) {
@@ -204,7 +209,7 @@ pub(crate) fn draw_flow_graph_titled(
     }
     if model.ended_folded > 0 {
         let hint = truncate(
-            &tr::tr!("… {n} 個已結束 (E 顯示)", n = model.ended_folded),
+            &tr::tr!("… {n} 個已結束", n = model.ended_folded),
             graph_area.width as usize,
         );
         let y = graph_area.y + graph_area.height.saturating_sub(1);
@@ -583,16 +588,17 @@ fn draw_box(
     now_ms: u64,
     theme: &crate::theme::Theme,
 ) {
-    let mut style = border_style(node.status, now_ms, theme);
-    let border = if selected {
-        style = style.add_modifier(Modifier::BOLD);
-        BorderType::Double
+    // The status is in the glyph and the label, so the border is free to show the selection.
+    let style = if selected {
+        Style::default()
+            .fg(theme.border_focused)
+            .add_modifier(Modifier::BOLD)
     } else {
-        BorderType::Rounded
+        border_style(node.status, now_ms, theme)
     };
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(border)
+        .border_type(BorderType::Rounded)
         .border_style(style);
     let inner_w = r.width.saturating_sub(2) as usize;
     let label = truncate(&format!("{} {}", node.status.glyph(), node.label), inner_w);
@@ -616,7 +622,7 @@ fn draw_box(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow::{FlowEdge, FlowSummary};
+    use crate::flow::FlowEdge;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
@@ -652,7 +658,6 @@ mod tests {
 
     fn model(nodes: Vec<FlowNode>, edges: Vec<FlowEdge>, now_ms: u64) -> FlowModel {
         FlowModel {
-            summary: FlowSummary::default(),
             nodes,
             ended_folded: 0,
             edges,
@@ -665,7 +670,7 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut drawn = false;
         term.draw(|f| {
-            drawn = draw_flow_graph(f, f.area(), m, 0, true, &crate::theme::Theme::default())
+            drawn = draw_flow_graph(f, f.area(), m, 0, true, 0, &crate::theme::Theme::default())
         })
         .unwrap();
         let text = term
@@ -715,7 +720,7 @@ mod tests {
     fn graph_draws_boxes_and_cursor() {
         let (drawn, text) = render(&model(tree(), Vec::new(), 1_000), 80, 24);
         assert!(drawn);
-        for want in ["coord", "worker/a", "worker/b", "╔", "╭"] {
+        for want in ["coord", "worker/a", "worker/b", "╭"] {
             assert!(text.contains(want), "missing {want:?}");
         }
     }

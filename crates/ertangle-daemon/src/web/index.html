@@ -3149,6 +3149,15 @@
       return typeof k === "string" && k.length > 0 && k !== "__proto__" && k !== "constructor" && k !== "prototype";
     }
 
+    // The title stands in only for a label nobody chose (`<role>/<4 of the id>`, also after a handoff).
+    function displayName(s) {
+      const label = s.label || "";
+      const slash = label.indexOf("/");
+      const generated = slash > 0 && (label.slice(slash + 1) === String(s.id || "").slice(4, 8)
+        || /^[^/]+\/[0-9a-f]{4}→/i.test(label));
+      return s.title && generated ? s.title : label;
+    }
+
     function getOwn(map, key) {
       return (map && isSafeKey(key) && Object.prototype.hasOwnProperty.call(map, key)) ? map[key] : null;
     }
@@ -3382,6 +3391,9 @@
       } else if (kind === "session_label") {
         const x = getOwn(state.sessions, event.session);
         if (x) x.label = event.label;
+      } else if (kind === "session_title") {
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.title = event.title;
       } else if (kind === "session_handed_off") {
         const x = getOwn(state.sessions, event.from);
         if (x) x.handed_off_to = event.to;
@@ -3409,6 +3421,8 @@
         if (x) x.status_note = event.note;
       } else if (kind === "session_cleared") {
         if (state.pending_prompts) delOwn(state.pending_prompts, event.session);
+        const cleared = getOwn(state.sessions, event.session);
+        if (cleared) delete cleared.title;
       } else if (kind === "session_removed") {
         flushPendingPrompts(event.session, Infinity);
         const removed = getOwn(state.sessions, event.session);
@@ -4756,7 +4770,7 @@
       const modelEl = document.getElementById("header-model");
       const statusBadge = document.getElementById("header-status-badge");
 
-      if (labelEl) labelEl.innerText = current ? (current.label || activeSession) : "ertangle";
+      if (labelEl) labelEl.innerText = current ? (displayName(current) || activeSession) : "ertangle";
       if (projectEl) {
         const sc = curScope();
         const pe = getAllProjects().find(x => x.root === sc);
@@ -5130,7 +5144,7 @@
             <span class="${statusClass}">${escapeHtml(statusText)}</span>
           </div>
           <div class="session-card-body">
-            <span class="session-card-title">${escapeHtml(s.label || id)}</span>
+            <span class="session-card-title">${escapeHtml(displayName(s) || id)}</span>
           </div>
           <div class="session-card-footer">
             <div class="session-card-stats">
@@ -5224,7 +5238,7 @@
               <span class="header-status-tag">已封存</span>
             </div>
             <div class="session-card-body">
-              <span class="session-card-title">${escapeHtml(s.label || id)}</span>
+              <span class="session-card-title">${escapeHtml(displayName(s) || id)}</span>
               ${s.status_note ? `<div style="font-size:12px; line-height:1.4; color:var(--text-dim); word-break:break-word;">${escapeHtml(sessionNote(s))}</div>` : ""}
             </div>
             <div class="session-card-footer">
@@ -5354,7 +5368,7 @@
       const bodyEl = document.getElementById("archived-sheet-body");
       const resumeBtn = document.getElementById("archived-sheet-resume-btn");
 
-      titleEl.innerText = s.label || id;
+      titleEl.innerText = displayName(s) || id;
       const endedTime = formatEndedTime(s.ended_ms || s.created_ms);
       infoEl.innerText = `${s.kind || "agent"}${endedTime ? " • 結束於 " + endedTime : ""}`;
 
@@ -5436,7 +5450,7 @@
               <span class="${statusClass}">${escapeHtml(statusText)}</span>
             </div>
             <div class="session-card-body">
-              <span class="session-card-title">${escapeHtml(s.label || id)}</span>
+              <span class="session-card-title">${escapeHtml(displayName(s) || id)}</span>
             </div>
             <div class="session-card-footer" style="padding-top:4px;">
               <span class="session-kind-badge">${escapeHtml(s.kind || "agent")}</span>

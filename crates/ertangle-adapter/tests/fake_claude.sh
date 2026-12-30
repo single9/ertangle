@@ -14,7 +14,20 @@ done
 while IFS= read -r line; do
   case "$line" in
     *'"subtype":"initialize"'*)
-      printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ertangle-init","response":{"commands":[{"name":"compact"},{"name":"context"}]}}}'
+      printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ertangle-init","response":{"commands":[{"name":"compact","description":"Summarize the conversation","argumentHint":"<focus>"},{"name":"context"}]}}}'
+      continue
+      ;;
+    *'"subtype":"generate_session_title"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      case "$line" in
+        *title-silent*) ;;
+        *title-error*)
+          printf '%s\n' '{"type":"control_response","response":{"subtype":"error","request_id":"'"$id"'","error":"Unsupported control request subtype"}}'
+          ;;
+        *)
+          printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"'"$id"'","response":{"title":"Fake title"}}}'
+          ;;
+      esac
       continue
       ;;
   esac

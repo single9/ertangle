@@ -8,7 +8,7 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 
 ## Layouts and Views
 
-- **Layout Modes**: On wide terminals (`>= 130` cols), `ertangle` automatically expands to a **Three-pane** layout (`Sessions` on the left, main view in the center, and right split with `Flow` graph on top and `Bus / Tasks` below). Press `L` to pin and cycle through **Two-pane**, **Tabs** (top session tabs + center), and **Three-pane**; run `:layout auto` to restore adaptive sizing, and press `b` to toggle the right pane between `Flow + Bus` and `Project`.
+- **Layout Modes**: The default is **Two-pane**: the session list on the left and all other space for the main view. Press `b` to show the `Flow` graph and `Bus / Tasks`, and `b` again or `Esc` to hide them. On wide terminals (`>= 130` cols) they dock on the right, on narrower ones they cover the main view. Press `L` to pin and cycle through Two-pane, **Tabs** (top session tabs + center) and **Three-pane**. While Three-pane is pinned, `b` toggles the right pane between `Flow + Bus` and `Project`. Run `:layout auto` to restore the default.
 - **Center Views**: **Overview** is the main view. The others open on demand, and `Tab` returns from them to Overview:
   1. **Overview**: Real-time streaming transcript with Markdown rendering (headers, lists, tables, code blocks). Code blocks tagged with a known language are syntax highlighted, also in rendered Markdown previews and the web UI (the web UI colours a block once it is closed). Highlighting runs in the background for what is on or near the screen, so text may appear plain for a moment. Only the start of a very large block is coloured. `diff` blocks and `.diff`/`.patch` files colour whole added and removed lines.
   2. **Diff** (`g` or `:diff`): Real-time colored Git Diff view with inline review comments and hunk discard.
@@ -16,45 +16,56 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
   4. **Tasks** (`Space v k` or `:tasks`): Collaborative task board grouped by status (`doing`, `review`, `todo`, `blocked`, `done`) with dependency markers (`⧗`). Press `Enter` to jump to the assignee's session.
   5. **Flow** (`F` or `:flow`): Orthogonal 90-degree node graph with packet animation showing real-time Coordinator/Worker topology and message flow.
 - **Theme & Appearance**: Press `Space ,` to open Settings, then go to `Interface -> Theme` to switch themes (global-only). Browsing the Theme submenu previews live; `Enter` saves to global `config.toml`, and `Esc` restores the previous theme. You can also run `:theme` to show the current theme and available names, or `:theme <name>` to apply one directly (with Tab completion). Built-in presets: `mint` (default), `amber`, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`; custom themes can be loaded from `~/.config/ertangle/themes/<name>.toml` (see [CONFIG.md](CONFIG.md#tui-theme-tui-global-only)).
-- **Panels**: The main panels have no boxes. Each has a one-row title, columns are divided by one vertical line, and the right column's Flow and Bus panels by one horizontal line that carries the Bus title. The focused panel's title is in the accent colour. The Transcript title lists, most important first, the session (label and branch), context usage, agent and model, cost (with `CR <pct>%` prompt cache hit rate and a `cold` warning badge when idle or sleeping >= 60 minutes with at least `[auto_compact].cold_hint_min_tokens` of context (150k by default), meaning the prompt cache has probably expired and the next message reprocesses the whole conversation at full price), background processes (click the title to open `:ps`), effort, role, permission, scroll position and the transport; parts that do not fit are dropped whole from the end, and the project is named only when all projects are shown. In Grid, the selected cell's title row is tinted with a bar on its left, and a cell's title colour shows selection (accent), waiting (warning) or the session status.
-- **Input**: One line separates the input from the panels; the text follows a `›` prompt (`:` on the ertangle command line, `/` on the agent command line) and grows with the text up to 8 rows. A nudge colours the line and the prompt with the warning colour, an input mode (prompt, `:`, `!`, spawn, search…) with the accent colour. The mode's hint is shown in an empty input and moves onto the line once you type.
+- **Panels**: The main panels have no boxes. Each except the session list has a one-row title, and one faint vertical line divides the columns. The session list is as wide as its longest name needs, within limits. The focused panel's title is in the accent colour. The Transcript title normally shows only the session name, context usage (warning colour from 80%, error colour from 92%) and model. Other parts appear when they need attention: usage near or at its limit, a low prompt cache hit rate (`CR <pct>%`), `cold` (idle or sleeping >= 60 minutes with at least `[auto_compact].cold_hint_min_tokens` of context (150k by default), meaning the prompt cache has probably expired and the next message reprocesses the whole conversation at full price), background processes (click the title to open `:ps`), a non-default permission, and a branch unrelated to the session name. Parts that do not fit are dropped whole from the end, and the project is named only when all projects are shown. Cost, branch, effort, role and transport are in `:quota`. In Grid, the selected cell's title row is tinted with a bar on its left, and a cell's title colour shows selection (accent), waiting (warning) or the session status.
+- **Reading Width & Spacing**: The transcript uses the full width of its panel. Wrapping keeps words whole. Tool calls and thoughts are folded into one row each, cut with `…` when they are too long (`O` and `T` expand them), and only failures have a row of their own. While the agent works, the last row shows the running tool with its time, or the current thought. On terminals with at least 30 rows, one blank row follows the title and separates a prompt from its reply, and two separate turns. Shorter terminals and Grid keep the compact spacing. A coloured bar `┃` runs along every row of a prompt: yours, another agent's (with its name) or a command. A wrapped paragraph selected with the mouse is copied as the one line it was.
+- **Input**: A line above and a line below enclose the input; the text follows a `>` prompt and grows with the text up to 8 rows. A nudge colours the lines and the prompt with the warning colour, an input mode (prompt, message, `!`, `/`, spawn…) with the accent colour. The mode's hint is shown in an empty input. Once you type, the upper line shows only who receives the text.
+- **Key hints**: The keys of the current view or overlay are listed on the bottom line only. When space is short, the least important ones are left out as a whole. While an overlay is open, the input box and its draft stay as they were.
+- **Command line**: What operates ertangle itself is typed on the bottom line instead of the key hints: `:` commands, `f` search, `Ctrl-K` jump and pairing codes. Command candidates open right above it. The input box keeps its height and its draft meanwhile.
 - **Help & Overlays**: Overlays (help, settings, pickers, questions, the `Space` menu, QR code, previews) keep their boxes. The Help overlay (`?` / `:help` / `Space ?`) is organized by category tabs and supports live `/` search; long overlay content (including the Help overlay) uses a subtle monochrome scrollbar.
-- **Version Identification**: Both `ert --version` and the TUI status bar display `v<semver>+<short_hash>` for easy build identification.
+- **Version Identification**: `ert --version` displays `v<semver>+<short_hash>` for easy build identification.
 
 ---
 
 ## Header
 
-The top two rows show where you are and what you are looking at:
+The top two rows show where you are and the way back from another view:
 
 ```
- 0 全部   1 p01 ●1   2 p02 ●1   3 p03 ●1                   claude:5h 58% left · 3/3 live · 0 tasks · $0.00
- Overview
+ 0 全部   1 p01 ●1   2 p02 ●1   3 p03 ●1                                                   claude:5h 58% left
+ ‹ Overview
 ```
 
-- **First row**: the project strip on the left (see below); with fewer than two projects, the project name instead. When several hosts are connected and a host filter is set, `@host` follows. On the right: the agent quota summary (in the warning colour when low; click to open `:quota`), live / total sessions, open tasks and the total cost. Token counts are in `:quota`.
-- **Second row**: the view tabs, the current view underlined in the accent colour. Flow, Diff, Worktrees, Tasks and Grid have a tab only while they are open; click `Overview` to return. After the tabs come the host pills (several hosts; click to filter), unread Bus messages and toggles that differ from their default.
-- On narrow terminals the summary drops the quota first, then the cost, then the open tasks, then the session count, and the view tabs shorten to their first letters.
+- **First row**: the project strip on the left (see below); with fewer than two projects, the project name instead. When several hosts are connected and a host filter is set, `@host` follows (click to clear it). On the right: the agent quota summary (in the warning colour when low; click to open `:quota`). Cost and token counts are in `:quota`.
+- **Second row**: blank in Overview. Flow, Diff, Worktrees, Tasks and Grid show `‹ Overview`; click it to return. On the right: hosts that are not connected (click to open `:hosts`), unread Bus messages and toggles that differ from their default.
+- On narrow terminals the quota summary is left out when it does not fit, and `‹ Overview` shortens to `‹`.
 
 ---
 
 ## Project Strip
 
-With two or more projects, the first row of the Header lists `全部` (all projects) and every project, in every layout, so you can see which one needs you without opening the picker.
+With two or more projects, the first row of the Header lists `全部` (all projects) and every project as tabs of equal width, in every layout, so you can see which one needs you without opening the picker. Terminals with at least 30 rows leave a blank row above the tabs.
 
 | Mark | Meaning |
 |---|---|
-| Chip filled with the warning colour, `⏸N` | N sessions are waiting for your answer or approval |
+| Tab filled with the warning colour, `◆N` | N sessions are waiting for your answer or approval |
 | `✗` | A session failed or ran out of quota and you have not looked at it yet; it goes away once you switch to that project or select that session |
 | `●` | Sessions are running |
-| Chip filled with the accent colour | Current project scope |
-| `+N` | N projects do not fit; `+N ⏸` means one of them is waiting |
+| Raised background, bold name | Current project scope |
+| `+N` | N projects do not fit; `+N ◆` means one of them is waiting |
 
-The digit before each project is its key: press `Space 1`–`Space 9` to switch straight to that project and `Space 0` for `全部`; projects after the ninth have no number. You can also click a project, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, names are shortened first, then idle projects are hidden before those that need attention.
+The digit before each project is its key: press `Space 1`–`Space 9` to switch straight to that project and `Space 0` for `全部`; projects after the ninth have no number. You can also click anywhere on a tab, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, all tabs narrow together (shortening names), and only then are projects hidden, idle ones before those that need attention.
 
 With several hosts connected, the projects registered on each host (`[tui].projects`) are all listed, and a project removed from the list on its host is not listed on the others either, unless it still has live sessions or another host lists a project of the same name. Changes sync in about 2 seconds.
 
 ---
+
+## Session Names
+
+A session you did not label is called `<role>/<4 characters>`. After you type its first meaningful prompt, the screen shows a title instead: the first line of the prompt at once, then the agent's own title when it can make one (Claude does). Slash commands, `!` commands and very short prompts (such as `ok`) do not name a session. After `/clear`, the next prompt names it again.
+
+- The label does not change: commands and `@` mentions still use it. Select the session and run `:quota` to see it, and the pickers show it after the title.
+- A label you chose (including with `:rename <label>`) always wins over the title.
+- To turn this off, disable "Name sessions automatically" (`sessions.auto_title`) in `:settings`.
 
 ## Multi-Host Sidebar
 
@@ -62,7 +73,7 @@ When two or more hosts are connected, the left sidebar is filtered with an ortho
 
 - **`p`** opens the logical project picker (`全部專案` plus aggregated logical projects); selecting one narrows the sidebar to that project across hosts.
 - **`P`** toggles between the current project and all projects, preserving the host filter.
-- **`H`** cycles the host filter (`all → local → remote… → all`). You can also click the host pills in the top Header to toggle `host_filter` directly.
+- **`H`** cycles the host filter (`all → local → remote… → all`). `:host <name>` picks one directly, and a click on `@host` in the Header clears the filter.
 
 Logical projects are named after the session root's directory, so identically named projects aggregate across hosts.
 
@@ -70,7 +81,7 @@ Logical projects are named after the session root's directory, so identically na
 - With all projects selected, sessions are grouped by logical project across the matching hosts, and remote sessions carry a right-aligned cyan `@host` tag.
 - A worker spawned on another host (`project@host`, `@host`, scratch) is listed under the local session that spawned it and follows that parent's project scope. While its host is not connected, a dimmed `label@host` row stands in: its contents cannot be viewed, but it can still be killed.
 - The other direction (a session another host spawned on this one): while live it is listed whatever the project scope is, tagged with the spawner's `@host` unless the row already carries an `@host` tag.
-- Offline or empty hosts are omitted from the left list; they remain visible in the Header and `:hosts`.
+- Offline or empty hosts are omitted from the left list. The Header names the hosts that are not connected, and `:hosts` lists all of them.
 - `Ended (N)` honours the same `(project × host)` scope.
 
 The current chip of the project strip (or the project name, with a single project) and the `@host` after it mirror the active scope.
@@ -128,7 +139,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
           └── Calls ertangle_task_update(T2, status="done", report="Added login form")
 ```
 
-- **Left Sessions Pane**: Displays parent-child hierarchy (`↳ worker-backend [worker]`), worktree branch names, and active tool indicators.
+- **Left Sessions Pane**: Displays the parent-child hierarchy with tree lines (`├─`, `└─`) and animates running sessions. On terminals with at least 30 rows, while the list fits, a blank row sets a tree with children apart from its neighbours and precedes the ended fold.
 - **Center Tasks View (`Space v k`)**: Shows T1 and T2 in `doing`. As soon as both T1 and T2 reach `done`, the daemon automatically unlocks T3 from `blocked` (`⧗`) to `todo` and wakes its assignee.
 - **Token-Efficient Protocol**: Inter-agent messages follow a strict English protocol (`TASK_DONE`, `TASK_BLOCKED`, `QUERY:`, `ANSWER:`) with zero pleasantries—once a worker sends `TASK_DONE`, it terminates its turn immediately.
 
@@ -153,9 +164,9 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 
 | Key | Action |
 | --- | --- |
-| `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `?` help) |
-| `:` | Open the **command line** for ertangle commands (supports `Tab` completion) |
-| `/` | Open the **agent command line** for the selected session's own slash commands (supports `Tab` completion) |
+| `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `d` system: `Space d Q` shuts the daemon down and leaves, `Space d R` restarts it, `Space d U` updates ertangle, `?` help) |
+| `:` | Open the **command line** at the bottom for ertangle commands (supports `Tab` completion) |
+| `/` | Open the input box with `/` typed, for the selected session's own **agent commands** (pick one with `↑`/`↓`). A draft is kept |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
 | `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using a known remote cwd) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing). On a session stopped at a usage limit (`⊘`), opens a menu to raise the limit and continue, hand off, or end it |
@@ -164,7 +175,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Space 0`–`Space 9` | Switch to the project with that number on the project strip (`0` is all projects) |
 | `p` (or click the strip's `+N`) | Open the wide mouse-enabled **Project Picker** overlay (All Projects + active-first, recency-sorted projects across all connected hosts with `@host` tags on remote entries, display-width-aligned styled rows, live/total counts, search filter, scrollbar, click to switch, wheel to scroll, `Ctrl-D` / `Delete` to remove inactive local projects into `[tui].hidden_projects`, click outside to close; `Ctrl-B` / `:project open` stay local-only). In multi-host Scope mode, selecting a logical project sets the `Scope` project across hosts. Launching without `--project` in an unknown directory prompts to confirm opening it or choosing another (with a warning for `$HOME` / system roots) |
 | `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) project headers or the ended fold (`▸ Ended (N)`) in the sidebar (`Space` toggles) |
-| `w` | Jump to the next pending approval or question (`⏸N` badge) across all projects and connected hosts (auto-switches host and widens `here` scope to `all` if needed) |
+| `w` | Jump to the next pending approval or question (`◆N` badge) across all projects and connected hosts (auto-switches host and widens `here` scope to `all` if needed) |
 | `[` / `]` | Jump to previous / next session |
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
 | `Space s m` (or `:model`) | Open the **Model Picker** for the selected session (type any substring/subsequence to filter, `Enter` to switch) |
@@ -187,11 +198,11 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 
 | Key | Action |
 | --- | --- |
-| `t` | Toggle transcript mode: Markdown rendering ↔ Raw text (the Transcript title bar also displays the session's current `@branch` when in a git repo) |
-| `T` (or `:thoughts`) | Toggle agent thought lines (`⋯`, folded by default with animated live spinner) |
+| `t` | Toggle transcript mode: Markdown rendering ↔ Raw text |
+| `T` (or `:thoughts`) | Toggle agent thought lines (folded into one row by default) |
 | `O` (or `:tools`) | Fold / unfold tool calls (consecutive successful calls are folded by default) |
 | `f` (or `:find <text>`) | **Incremental search** in transcript or diff (`Enter`/`↓` next, `↑` previous, `Esc` exit) |
-| Mouse Drag | Select text in center pane; release to copy via **OSC 52** |
+| Mouse Drag | Select text in center pane; release to copy. Transcript lines selected in full are copied as Markdown, a part of a line as shown |
 | Left Click Link / File Path | Links open in the browser and files open in the centered **File Preview** overlay (`file://` links, Markdown links and plain/backticked paths, including wrapped lines, code blocks and table cells, with `#L<start>-L<end>`, `:line` and `(lines A-B)` suffixes). Links inside the overlay are clickable too |
 | `Ctrl`+Left Click | Alternative to a plain click: opens on button press without starting a selection, and reports files it cannot find in the status line. Some macOS terminals show a context menu instead |
 | Mouse Hover | Clickable links and file paths are underlined in bold, and the target shows in the status line when it holds no other message |
@@ -201,9 +212,27 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Y` (or `:copy`) | Copy current center pane content (excluding the title, separators and sidebars) |
 | `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |
 | `PgUp` / `PgDn` | Scroll transcript up / down (pauses auto-scroll) |
-| `Home` / `End` | Jump to top / jump to bottom and resume auto-following (`▼ follow`) |
-| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`). In multi-host Scope mode this toggles the `Scope` project while preserving the host filter; `⏸N` badges surface pending items in other projects/hosts |
+| `Home` / `End` | Jump to top / jump to bottom and follow the latest output again. While you are scrolled up, `↓ Jump to latest (End)` stands at the bottom left of the transcript and can be clicked |
+| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`). In multi-host Scope mode this toggles the `Scope` project while preserving the host filter; `◆N` badges surface pending items in other projects/hosts |
 | `H` | (Multi-host) Cycle the host filter: all hosts → local → each remote → all hosts. |
+
+A drag copy in the transcript follows the selection:
+
+- A line selected in full is copied as its Markdown source, including headings, emphasis, links, table rows and code. Wrapped rows come out as one line, and a tool or thought row cut to the width gives its full text.
+- Code selected on its own comes without fences. A selection that reaches beyond the code includes them.
+- Marks that ertangle adds, such as the prompt bar and the `⎿` gutter, are not copied. In the raw view (`t`) the text is copied as shown.
+
+Every copy goes to the terminal through OSC 52, so the terminal can show its own notice. Outside SSH, `pbcopy`, `wl-copy`, `xclip` or `xsel` copies it as well. Very long text is sent to the terminal only when none of these tools works.
+
+#### Prompt times
+
+The first row of each prompt shows, at its right edge, when it was sent and how long its turn took: `14:32 · 3m12s`. This covers your prompts, prompts from other agents and agent commands.
+
+- The time is when you sent the prompt, also for a prompt that had to wait. A time from another day has its date (`12/30 14:32`).
+- The duration runs from when the agent starts on the prompt to the end of the turn, including waits for approval. It appears when the turn ends and is left out under one second. Background commands and workers that go on afterwards do not count.
+- When several prompts share a turn, only the first has a duration.
+- A narrow pane drops the duration first, then the time. The raw view (`t`) has no times, and copying never includes them.
+- Turn it off with **Show prompt times** in Settings (`tui.prompt_times`). The change applies at once.
 
 ### Prompt Input & Queuing
 
@@ -288,7 +317,7 @@ Shell commands (`!<cmd>`) are not moved. `@file` references keep pointing to the
 
 ## TUI Command-Line (`:command`)
 
-Press `:` to open the command line with `Tab` completion:
+Press `:` to open the command line at the bottom of the screen, with `Tab` completion:
 
 - `:spawn [--role <role>] <agent>[:model] <prompt>` — Spawn a new agent session (e.g., `:spawn --role coordinator claude:opus "plan architecture"`)
 - `:model [name]` — Switch the selected session's model from the next turn (no args opens the picker; also `Space s m`)
@@ -302,7 +331,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:handoff <agent> [note]` — Hand over current session to another agent
 - `:resume [prompt]` — Reconnect to an exited session and continue dialogue
 - `:restart` — Re-execute daemon and automatically resume in-flight sessions (`:restart!` when sessions would be interrupted). If a new version was installed, this TUI also reloads itself once the daemon is back. With text in the input box or a dialog open, and in other open TUIs, the status bar asks you to reopen the TUI instead
-- `:update` (or `Space U`) — Install the latest version on this machine, even while another host is shown. It runs in the background, keeps sessions running and never restarts the daemon. It goes on after you leave the TUI or close the terminal, with its output in `update.log` in the state directory; see [Updating](CLI.md#updating). While the local daemon is older than the installed binary, the status bar shows "<version> installed · :restart to apply", also after an update made with `ertangle update` or from another TUI. Source builds and `ERTANGLE_REMOTE` show no such notice
+- `:update` (or `Space d U`) — Install the latest version on this machine, even while another host is shown. It runs in the background, keeps sessions running and never restarts the daemon. It goes on after you leave the TUI or close the terminal, with its output in `update.log` in the state directory; see [Updating](CLI.md#updating). While the local daemon is older than the installed binary, the status bar shows "<version> installed · :restart to apply", also after an update made with `ertangle update` or from another TUI. Source builds and `ERTANGLE_REMOTE` show no such notice
 - **New version notice** — While a TUI is open, the status bar shows "New version <version> · :update" once a newer release has been out for 3 days, naming the latest one. Turn it off with `:settings` → Check for new versions, or see [`[update]`](CONFIG.md#new-version-check-update-global-only)
 - `:merge [--dry-run] [--resolve] [--strategy merge|squash|rebase]` — Merge session branch back to main
 - `:discard` / `:discard!` — (Diff view) Revert the hunk or entire file at cursor
@@ -313,7 +342,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:budget [session] <amount>` — Raise a session's usage limit: a plain number is USD, `30M` / `500k` are tokens. Without arguments, opens the limit menu of a session stopped at its limit
 - `:hosts` — Paired-host panel with two tabs (`Tab` switches): **Hosts** (address, live status, last error and session count) and **Web devices**. `c` connect, `d` disconnect, `r` retry now, `a` pair a new host, `v` disable/enable, `n` rename, `x` forget (then `y`), `R` refresh. Offline hosts retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand
 - `:hosts pair <name> [host:port]` — Pair a host with a 6-digit code. Also: `:hosts status`, `:hosts rename <host> <new name>`, `:hosts enable|disable|forget <host>`
-- `:quota` — Display rate limit windows and reset countdowns for all agent accounts, and the cost and token totals of all sessions
+- `:quota` — Display rate limit windows and reset countdowns for all agent accounts, the cost and token totals of all sessions, and the cost, branch, effort, role and transport of the selected session
 - The note of a session that ran out of quota shows when it resumes by itself, see `resume_after_quota` in [CONFIG](CONFIG.md)
 - `:task <title>` / `:tasks` — Create task / switch to Tasks board view
 - `:task-status <todo|doing|blocked|review|done>` — Update status of selected task
@@ -323,7 +352,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)
 - `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)
 
-**Agent commands**: `/` opens the agent command line, which lists only the slash commands the selected session's agent reported; its hint box is titled with the agent (for example `claude command`). Typing `/name` at the start of the prompt input (`i`) works the same way, with the same hints and `Tab` completion. `/name` goes to the selected session unchanged, also when ertangle has a command of the same name (`/model` reaches the agent, `:model` stays ertangle's); `//name` still works. The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter.
+**Agent commands**: `/` opens the input box with `/` typed and lists only the slash commands the selected session's agent reported. The hint box is titled with the agent (for example `claude command`). Typing `/name` at the start of the prompt input (`i`) works the same way. The list ignores case and shows names that start with what you typed first, then names that contain it. `↑`/`↓` or `Ctrl-P`/`Ctrl-N` move, and `Tab` puts the selected command in the box. `Enter` sends when the typed name is exactly a command and you did not move the selection. Otherwise it only fills in the command, and the next `Enter` sends it. A history entry recalled with `↑` opens no list until you edit it. When the agent provides them, the argument hint and description follow the name (Claude and agents connected over ACP), cut to the width of the box. `/name` goes to the selected session unchanged, also when ertangle has a command of the same name (`/model` reaches the agent, `:model` stays ertangle's); `//name` still works. The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter.
 
 | You type | Result |
 | --- | --- |

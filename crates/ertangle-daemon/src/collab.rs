@@ -274,6 +274,7 @@ mod tests {
 
     fn sess(id: &str, label: &str, role: Role) -> Session {
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -304,6 +305,7 @@ mod tests {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,

@@ -383,6 +383,7 @@ pub(crate) enum Item {
     HandoffAuto,
     SessionsArchiveMax,
     SessionsArchiveDays,
+    AutoTitle,
     ReviewerAutoCompactMaxTokens,
     AutoCompactIdleMinTokens,
     DefaultMaxAgentPermission,
@@ -408,6 +409,7 @@ pub(crate) enum Item {
     TuiLayout,
     TuiNotifyCommand,
     TuiNotifyMinTurn,
+    TuiPromptTimes,
     WebAcceptMasterToken,
     XHostName,
     XHostAllowPairing,
@@ -420,7 +422,7 @@ pub(crate) enum Item {
     PlaybookDescription(usize),
 }
 
-pub(crate) const ITEMS: [Item; 132] = [
+pub(crate) const ITEMS: [Item; 134] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -535,6 +537,7 @@ pub(crate) const ITEMS: [Item; 132] = [
     Item::UpdateCheck,
     Item::SessionsArchiveMax,
     Item::SessionsArchiveDays,
+    Item::AutoTitle,
     Item::SandboxMode,
     Item::SandboxNetwork,
     Item::List(ListKey::SandboxExtraRwPaths),
@@ -552,6 +555,7 @@ pub(crate) const ITEMS: [Item; 132] = [
     Item::List(ListKey::Notify),
     Item::TuiNotifyCommand,
     Item::TuiNotifyMinTurn,
+    Item::TuiPromptTimes,
     Item::List(ListKey::HiddenProjects),
 ];
 
@@ -872,6 +876,7 @@ impl Item {
             | Item::Autostart
             | Item::AutoResume
             | Item::ResumeAfterQuota
+            | Item::AutoTitle
             | Item::UpdateCheck
             | Item::SessionsArchiveMax
             | Item::SessionsArchiveDays
@@ -889,6 +894,7 @@ impl Item {
             | Item::TuiLayout
             | Item::TuiNotifyCommand
             | Item::TuiNotifyMinTurn
+            | Item::TuiPromptTimes
             | Item::List(ListKey::ThemeColors | ListKey::Notify | ListKey::HiddenProjects) => 8,
         }
     }
@@ -987,6 +993,7 @@ impl Item {
             Item::SpawnMaxEffort => tr!("免確認的 effort 上限"),
             Item::AutoResume => tr!("自動接續中斷的 session"),
             Item::ResumeAfterQuota => tr!("額度重置後自動接續"),
+            Item::AutoTitle => tr!("自動命名 session"),
             Item::SharedCargoTarget => tr!("共用 cargo target"),
             Item::MergeStrategy => tr!("worktree 合併策略"),
             Item::ReviewMode => tr!("自動審查觸發時機"),
@@ -1055,6 +1062,7 @@ impl Item {
             Item::List(ListKey::Notify) => tr!("通知方式"),
             Item::TuiNotifyCommand => tr!("通知指令"),
             Item::TuiNotifyMinTurn => tr!("完成通知的最短回合秒數"),
+            Item::TuiPromptTimes => tr!("顯示 prompt 時間"),
             Item::List(ListKey::HiddenProjects) => tr!("隱藏的專案"),
             Item::TrustProject => tr!("信任此專案"),
             Item::List(ListKey::TrustedProjects) => tr!("信任的專案"),
@@ -1104,6 +1112,7 @@ impl Item {
             Item::SpawnMaxEffort => c.agent_spawn.max_effort().to_string(),
             Item::AutoResume => on_off(c.agent_spawn.auto_resume()),
             Item::ResumeAfterQuota => on_off(c.agent_spawn.resume_after_quota()),
+            Item::AutoTitle => on_off(c.sessions.auto_title()),
             Item::AutoCompact => on_off(c.auto_compact.enabled()),
             Item::AutoCompactMidTurn => on_off(c.auto_compact.mid_turn()),
             Item::AutoCompactIdle => c.auto_compact.idle_minutes().unwrap_or(0).to_string(),
@@ -1228,6 +1237,7 @@ impl Item {
             Item::TuiLayout => c.tui.layout.clone().unwrap_or_default(),
             Item::TuiNotifyCommand => c.tui.notify_command.clone().unwrap_or_default(),
             Item::TuiNotifyMinTurn => number_or_unset(c.tui.notify_min_turn_secs),
+            Item::TuiPromptTimes => on_off(c.tui.prompt_times.unwrap_or(true)),
             Item::WebAcceptMasterToken => on_off(c.web.accept_master_token.unwrap_or(true)),
             Item::XHostName => c.cross_host.host_name.clone().unwrap_or_default(),
             Item::XHostAllowPairing => on_off(c.cross_host.allow_unauthenticated_pairing()),
@@ -1350,6 +1360,8 @@ impl Item {
             | Item::TokenHints
             | Item::AutoResume
             | Item::ResumeAfterQuota
+            | Item::TuiPromptTimes
+            | Item::AutoTitle
             | Item::AutoCompact
             | Item::AutoCompactMidTurn
             | Item::SharedCargoTarget
@@ -1639,6 +1651,7 @@ impl Item {
             ),
             Item::TuiNotifyCommand => tr!("tui.notify_command：tui.notify 含 command 時以 shell 執行的指令，內容在環境變數 ERTANGLE_NOTIFY_TEXT。下次啟動 TUI 生效。僅限全域。"),
             Item::TuiNotifyMinTurn => tr!("tui.notify_min_turn_secs：回合短於此秒數時不發出完成通知。下次啟動 TUI 生效。"),
+            Item::TuiPromptTimes => tr!("tui.prompt_times：在每則 prompt 第一列右側顯示送出時間與該回合花費的時間。立即生效。"),
             Item::List(ListKey::HiddenProjects) => tr!(
                 "tui.hidden_projects：不顯示在專案選擇器的專案路徑。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除即可重新顯示。僅限全域。"
             ),
@@ -1724,6 +1737,7 @@ impl Item {
             Item::SpawnMaxEffort => tr!("超過此 effort 等級的 spawn 請求會依上方策略要求確認。"),
             Item::AutoResume => tr!("daemon 意外結束或電腦重新開機後，自動接續執行到一半的 session，會消耗配額。`:restart` 一律會接續，不受此設定影響。"),
             Item::ResumeAfterQuota => tr!("agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗額度。`[handoff] auto` 有可用的 fallback 時改為交接。"),
+            Item::AutoTitle => tr!("sessions.auto_title：沒有指定標籤的 session，依第一則提示詞自動取名顯示。指令仍使用標籤。僅限全域。"),
             Item::SharedCargoTarget => tr!("多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"),
             Item::MergeStrategy => tr!("Coordinator 執行 ertangle_merge 時預設使用的 git 合併策略 (merge / squash / rebase)。"),
             Item::ReviewMode => tr!(
@@ -1874,6 +1888,8 @@ impl Item {
                 | Item::TokenHints
                 | Item::AutoResume
                 | Item::ResumeAfterQuota
+                | Item::AutoTitle
+                | Item::TuiPromptTimes
                 | Item::AutoCompact
                 | Item::AutoCompactMidTurn
                 | Item::SharedCargoTarget
@@ -1922,6 +1938,7 @@ impl Item {
                 | Item::SpawnMaxEffort
                 | Item::AutoResume
                 | Item::ResumeAfterQuota
+                | Item::AutoTitle
                 | Item::LimitWorkerTokens
                 | Item::LimitSessionUsd
                 | Item::LimitTreeUsd
@@ -1958,6 +1975,7 @@ impl Item {
             Item::List(ListKey::Notify) => l.tui.notify.is_some(),
             Item::TuiLayout => l.tui.layout.is_some(),
             Item::TuiNotifyMinTurn => l.tui.notify_min_turn_secs.is_some(),
+            Item::TuiPromptTimes => l.tui.prompt_times.is_some(),
             Item::PlaybookEnabled(n) => l
                 .playbooks
                 .get(&s.playbook_name(n))
@@ -2037,6 +2055,7 @@ impl Item {
             | Item::SpawnMaxEffort
             | Item::AutoResume
             | Item::ResumeAfterQuota
+            | Item::AutoTitle
             | Item::LimitWorkerTokens
             | Item::LimitSessionUsd
             | Item::LimitTreeUsd
@@ -2114,6 +2133,7 @@ impl Item {
             Item::SpawnMaxEffort => (&["agent_spawn"], "max_effort"),
             Item::AutoResume => (&["agent_spawn"], "auto_resume"),
             Item::ResumeAfterQuota => (&["agent_spawn"], "resume_after_quota"),
+            Item::AutoTitle => (&["sessions"], "auto_title"),
             Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
             Item::MergeStrategy => (&["git"], "merge_strategy"),
             Item::ReviewMode => (&["review"], "mode"),
@@ -2163,6 +2183,7 @@ impl Item {
             Item::TuiLayout => (&["tui"], "layout"),
             Item::TuiNotifyCommand => (&["tui"], "notify_command"),
             Item::TuiNotifyMinTurn => (&["tui"], "notify_min_turn_secs"),
+            Item::TuiPromptTimes => (&["tui"], "prompt_times"),
             Item::WebAcceptMasterToken => (&["web"], "accept_master_token"),
             Item::XHostName => (&["cross_host"], "host_name"),
             Item::XHostAllowPairing => (&["cross_host"], "allow_unauthenticated_pairing"),
@@ -3397,6 +3418,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::TokenHints => (&["collab"], "token_hints"),
         Item::AutoResume => (&["agent_spawn"], "auto_resume"),
         Item::ResumeAfterQuota => (&["agent_spawn"], "resume_after_quota"),
+        Item::AutoTitle => (&["sessions"], "auto_title"),
         Item::AutoCompact => (&["auto_compact"], "enabled"),
         Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
         Item::AutoCompactIdle
@@ -3427,6 +3449,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::TuiNotifyCommand | Item::XHostName => return,
         Item::PlaybookEnabled(_) | Item::PlaybookDescription(_) => return,
         Item::TuiLayout => (&["tui"], "layout"),
+        Item::TuiPromptTimes => (&["tui"], "prompt_times"),
         Item::WebAcceptMasterToken => (&["web"], "accept_master_token"),
         Item::XHostAllowPairing => (&["cross_host"], "allow_unauthenticated_pairing"),
         Item::DefaultMaxAgentPermission => (&["defaults"], "max_agent_permission"),
@@ -3484,6 +3507,11 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 app.status = tr!("已儲存到 {path}", path = path.display());
                 return;
             }
+            if item == Item::TuiPromptTimes {
+                app.prompt_times = s.project_cfg().tui.prompt_times.unwrap_or(true);
+                app.status = tr!("已儲存到 {path}", path = path.display());
+                return;
+            }
             if item == Item::TuiLayout {
                 app.status = tr!("已儲存到 {path} (下次啟動 TUI 生效)", path = path.display());
                 return;
@@ -3492,6 +3520,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 item,
                 Item::AutoResume
                     | Item::ResumeAfterQuota
+                    | Item::AutoTitle
                     | Item::WebAcceptMasterToken
                     | Item::XHostAllowPairing
             ) {
@@ -4089,6 +4118,9 @@ fn clear_project_override(app: &mut App) {
             if item == Item::AutoCompactColdHintMinTokens {
                 app.cold_hint_min_tokens = s.cold_hint_min_tokens();
                 app.cold_hint_by_project.clear();
+            }
+            if item == Item::TuiPromptTimes {
+                app.prompt_times = s.project_cfg().tui.prompt_times.unwrap_or(true);
             }
             tr!("已清除專案覆寫，改為繼承全域設定")
         }
@@ -5082,6 +5114,36 @@ mod tests {
         let s = app.settings.as_ref().unwrap();
         assert!(!s.item().unwrap().is_project_overridden(s));
         assert!(Config::load_file(&path).playbooks()["tdd-pair"].is_enabled());
+    }
+
+    #[test]
+    fn the_prompt_time_switch_takes_effect_at_once() {
+        let dir = ertangle_test_support::temp_dir("settings-prompt-times");
+        let (mut app, path) = app_with_settings(&dir, Item::TuiPromptTimes);
+        assert!(app.prompt_times);
+        apply_value(&mut app, None, "off".to_string());
+        assert_eq!(Config::load_file(&path).tui.prompt_times, Some(false));
+        assert!(!app.prompt_times);
+    }
+
+    #[test]
+    fn clearing_the_project_prompt_time_override_applies_at_once() {
+        let dir = ertangle_test_support::temp_dir("settings-prompt-times-clear");
+        let mut s = settings_with(None);
+        s.scope = Scope::Project(dir.clone());
+        s.project_root = dir.clone();
+        s.global_path = dir.join("global.toml");
+        s.cursor = ITEMS
+            .iter()
+            .position(|i| *i == Item::TuiPromptTimes)
+            .unwrap();
+        let mut app = App::new();
+        app.settings = Some(s);
+
+        apply_value(&mut app, None, "off".into());
+        assert!(!app.prompt_times);
+        clear_project_override(&mut app);
+        assert!(app.prompt_times);
     }
 
     #[test]

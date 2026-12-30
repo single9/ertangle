@@ -1,6 +1,9 @@
 //! All rendering functions (layout, header, sessions, transcript, diff, bus, input box).
 
+use std::borrow::Cow;
+
 use super::*;
+use crate::prompt_time::{TimeSlot, TimeSlots};
 use tr::tr;
 
 /// Braille spinner frames for live thinking indicators.
@@ -28,6 +31,9 @@ pub(crate) fn clear_overlay(f: &mut TuiFrame, area: Rect, theme: &crate::theme::
     }
 }
 
+/// Narrowest screen on which the automatic layout docks Flow / Bus instead of overlaying them.
+const DOCK_MIN_WIDTH: u16 = 130;
+
 pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     crate::hyperlink::reset();
     crate::hover::validate(app);
@@ -41,31 +47,42 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     }
     app.load_cold_hint();
     app.input_inner_w = crate::inputbox::text_width(f.area().width);
-    let input_h = crate::inputbox::height_for(&app.input, f.area().width)
+    app.command_area = Rect::default();
+    let boxed = if app.mode.is_command_line() {
+        ""
+    } else {
+        app.box_text().0
+    };
+    let input_h = crate::inputbox::height_for(boxed, f.area().width)
         .min(f.area().height.saturating_sub(10).max(3));
     crate::strip::mark_seen_failures(app);
     let strip = crate::strip::entries(app);
+    app.airy = f.area().height >= crate::ui::AIRY_MIN_HEIGHT;
+    // A tall screen has room for a blank row above the project tabs.
+    let header_h = if app.airy { 3 } else { 2 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),       // projects and summary, then view tabs
-            Constraint::Min(6),          // main area
-            Constraint::Length(input_h), // input
-            Constraint::Length(1),       // line between the input and the status
-            Constraint::Length(1),       // status
+            Constraint::Length(header_h), // projects and quota, then notices or a blank row
+            Constraint::Min(6),           // main area
+            Constraint::Length(input_h),  // input
+            Constraint::Length(1),        // line below the input
+            Constraint::Length(1),        // status
         ])
         .split(f.area());
 
     // Adjust three-column ratios by terminal width: wider sidebars on wide screens, more space for center on narrow screens.
     let w = f.area().width;
-    let desired_layout = if !app.layout_pinned && app.layout == LayoutMode::Two && w >= 130 {
-        LayoutMode::Three
-    } else {
-        app.layout
-    };
+    // The transcript has the room to itself until the user asks for Flow / Bus. In the automatic
+    // layout a wide screen then docks them beside the transcript instead of covering it.
+    let dock = app.bus_overlay
+        && !app.layout_pinned
+        && app.layout == LayoutMode::Two
+        && w >= DOCK_MIN_WIDTH;
+    let desired_layout = if dock { LayoutMode::Three } else { app.layout };
     let layout = effective_layout(desired_layout, w);
     app.rendered_layout = layout;
-    let right_bus = layout == LayoutMode::Three && app.right_bus;
+    let right_bus = layout == LayoutMode::Three && (dock || app.right_bus);
     app.bus_visible = right_bus || app.bus_overlay;
     if app.bus_visible {
         app.bus_seen = app.state.messages.len();
@@ -90,18 +107,24 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.tasks_area = Rect::default();
     app.task_rows.clear();
 
-    let header_chunk = chunks.first().copied().unwrap_or(f.area());
-    draw_header(f, header_chunk, app, &strip);
-
-    let (side_l, side_r) = if w >= 140 {
-        (36, 46)
+    let (max_l, side_r) = if w >= 140 {
+        (41, 46)
     } else if w >= 110 {
-        (32, 40)
+        (37, 40)
     } else if w >= 84 {
-        (26, 32)
+        (27, 32)
     } else {
-        (22, 24)
+        (23, 24)
     };
+    let side_l = sidebar_width(app, max_l);
+    let header_chunk = chunks.first().copied().unwrap_or(f.area());
+    // Where the center column starts its text, past the line dividing it from the session list.
+    let center_x = if layout == LayoutMode::Tabs {
+        0
+    } else {
+        side_l
+    };
+    draw_header(f, header_chunk, app, &strip, center_x);
     let main = chunks.get(1).copied().unwrap_or(f.area());
     let mut bus_area = None;
     let center = match layout {
@@ -116,6 +139,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
                 .split(main);
             if let Some(&c0) = cols.first() {
                 draw_sessions(f, c0, app);
+                draw_divider(f, main, c0.right().saturating_sub(1), app.theme.rule, app);
             }
             if let Some(&c2) = cols.get(2) {
                 bus_area = Some(c2);
@@ -129,6 +153,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
                 .split(main);
             if let Some(&c0) = cols.first() {
                 draw_sessions(f, c0, app);
+                draw_divider(f, main, c0.right().saturating_sub(1), app.theme.rule, app);
             }
             cols.get(1).copied().unwrap_or(main)
         }
@@ -185,10 +210,13 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
             let model = crate::flow::build_flow_model(app, ertangle_core::now_millis());
             let cursor = app.flow_cursor.min(model.nodes.len().saturating_sub(1));
             let focused = app.sidebar_focus.is_none();
+            let gap = view_gap(app);
             if app.flow_list
-                || !crate::flow::draw_flow_graph(f, center, &model, cursor, focused, &app.theme)
+                || !crate::flow::draw_flow_graph(
+                    f, center, &model, cursor, focused, gap, &app.theme,
+                )
             {
-                crate::flow::draw_flow(f, center, &model, cursor, focused, &app.theme);
+                crate::flow::draw_flow(f, center, &model, cursor, focused, gap, &app.theme);
             }
         }
     }
@@ -206,23 +234,23 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         let ow = (main.width * 2 / 5).max(30).min(main.width);
         let r = Rect::new(main.x + main.width - ow, main.y, ow, main.height);
         clear_overlay(f, r, &app.theme);
-        let r = right_column(f, r, app);
+        let r = overlay_column(f, r, app);
         draw_right_flow_and_bus(f, r, app);
     }
     let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
-    // A line under the input, so the prompt and the status do not read as one block. It takes
-    // the colour of the separator above the input, so the two frame the input together.
-    if let Some(&rule) = chunks.get(3) {
-        let color = input_state_color(app).unwrap_or(app.theme.border);
-        let line = "─".repeat(rule.width as usize);
-        f.render_widget(Paragraph::new(line).style(Style::default().fg(color)), rule);
-    }
     let status_chunk = chunks.get(4).copied().unwrap_or(f.area());
     draw_input(f, input_chunk, app);
-    draw_status(f, status_chunk, app);
+    if let Some(&below) = chunks.get(3) {
+        draw_input_bottom(f, below, app);
+    }
+    if app.mode.is_command_line() {
+        draw_command_line(f, status_chunk, app);
+    } else {
+        draw_status(f, status_chunk, app);
+    }
     match app.mode {
         Mode::Menu => draw_menu(f, input_chunk, app),
-        Mode::Command => draw_command_hints(f, input_chunk, app),
+        Mode::Command => draw_command_hints(f, status_chunk, app),
         // Prompt input starting with `/` is an agent slash command: list the agent's commands while the name is typed.
         Mode::Prompt if app.on_slash_side() && !app.input.trim().contains(char::is_whitespace) => {
             draw_command_hints(f, input_chunk, app)
@@ -266,11 +294,20 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     crate::hyperlink::flush(f.buffer_mut());
 }
 
+/// The screen without its status line, where the key hints of an overlay are shown.
+pub(crate) fn overlay_bounds(screen: Rect) -> Rect {
+    Rect {
+        height: screen.height.saturating_sub(1),
+        ..screen
+    }
+}
+
 /// Helix-style which-key overlay: anchored above-right of the input box, listing next available keys.
 pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let Some((title, items)) = crate::menu::menu_items(&app.menu_path) else {
         return;
     };
+    let title = ertangle_core::tr_dyn!(title);
     let labels: Vec<String> = items
         .iter()
         .map(|i| ertangle_core::tr_dyn!(i.label))
@@ -281,7 +318,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
         .max()
         .unwrap_or(10);
     let w = (label_w + 8)
-        .max(title.len() + 6)
+        .max(UnicodeWidthStr::width(title.as_str()) + 6)
         .min(f.area().width as usize) as u16;
     let h = (items.len() as u16 + 2).min(input_area.y);
     let x = f.area().right().saturating_sub(w);
@@ -303,28 +340,21 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
         .collect();
     clear_overlay(f, area, &app.theme);
     f.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(app.theme.border_focused))
-                .title(format!(" {title} ")),
-        ),
+        Paragraph::new(lines).block(crate::ui::overlay_block(&app.theme, format!(" {title} "))),
         area,
     );
 }
 
-/// Command-line hint overlay: anchored above-left of the input box, listing the active side's matching commands
-/// (ertangle commands and usage on `:`, the agent's slash commands on `/`).
+/// Candidates right above `input_area`: ertangle commands and their usage above the command line,
+/// the agent's slash commands above the input box.
 pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let hints = crate::commands::line_hints(app);
     if hints.is_empty() {
         return;
     }
-    let shown = hints
-        .len()
-        .min(input_area.y.saturating_sub(2) as usize)
-        .min(12);
+    let selected = crate::commands::slash_list(app).map(|list| list.selected);
+    let max_rows = usize::from(input_area.y.saturating_sub(2)).min(12);
+    let (offset, shown) = suggestion_window(selected.unwrap_or(0), hints.len(), max_rows);
     let name_w = hints.iter().map(|(n, _)| n.len()).max().unwrap_or(4);
     let text_w = hints
         .iter()
@@ -332,59 +362,67 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
         .max()
         .unwrap_or(20);
     let title = if app.on_slash_side() {
-        crate::commands::slash_line_title(app)
+        let title = crate::commands::slash_line_title(app);
+        match selected {
+            Some(sel) if hints.len() > shown => {
+                format!("{title}({}/{}) ", sel + 1, hints.len())
+            }
+            _ => title,
+        }
     } else {
-        tr!(" ertangle 命令 (Tab 自動完成) ")
+        tr!(" ertangle 命令 ")
     };
     // Wide enough for the title so the agent name is never cut.
     let w = (text_w + 4)
         .max(UnicodeWidthStr::width(title.as_str()) + 2)
         .min(f.area().width as usize) as u16;
+    // Above the command line it lies over the input box, which must not show at its side.
+    let w = if app.mode.is_command_line() {
+        f.area().width
+    } else {
+        w
+    };
     let h = shown as u16 + 2;
     let area = Rect::new(f.area().x, input_area.y.saturating_sub(h), w, h);
+    let row_w = usize::from(w.saturating_sub(2));
     let lines: Vec<Line> = hints
         .iter()
+        .enumerate()
+        .skip(offset)
         .take(shown)
-        .map(|(n, d)| {
-            Line::from(vec![
-                Span::styled(
-                    format!(" {n:<name_w$}  "),
-                    Style::default()
-                        .fg(app.theme.warn)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(d.clone(), Style::default().fg(app.theme.label)),
-            ])
+        .map(|(i, (n, d))| {
+            let name = Span::styled(
+                format!("{n:<name_w$}  "),
+                Style::default()
+                    .fg(app.theme.warn)
+                    .add_modifier(Modifier::BOLD),
+            );
+            // Two mark columns, the name and its gap come before the description.
+            let room = row_w.saturating_sub(name_w + 4);
+            let desc = Span::styled(
+                truncate_width(d, room),
+                Style::default().fg(app.theme.label),
+            );
+            match selected {
+                Some(sel) => crate::ui::select_row(vec![name, desc], i == sel, row_w, &app.theme),
+                None => Line::from(vec![Span::raw(" "), name, desc]),
+            }
         })
         .collect();
     clear_overlay(f, area, &app.theme);
     f.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(app.theme.border_focused))
-                .title(title),
-        ),
+        Paragraph::new(lines).block(crate::ui::overlay_block(&app.theme, title)),
         area,
     );
 }
 
-/// Compute the visible window `(sel, offset, shown)` for the `@` file-suggestion overlay.
-fn suggestion_window(app: &App, total: usize, max_rows: usize) -> (usize, usize, usize) {
-    let current_tok = crate::attach::current_at_token(&app.input, app.input_cursor)
-        .map(|(_, t)| t)
-        .unwrap_or_default();
-    let sel = if app.at_sel.0 == current_tok {
-        app.at_sel.1.min(total.saturating_sub(1))
-    } else {
-        0
-    };
+/// The visible window `(offset, shown)` of a suggestion list with `sel` selected.
+fn suggestion_window(sel: usize, total: usize, max_rows: usize) -> (usize, usize) {
     let shown = total.min(max_rows);
     let offset = sel
         .saturating_sub(shown / 2)
         .min(total.saturating_sub(shown));
-    (sel, offset, shown)
+    (offset, shown)
 }
 
 /// `@` file-suggestion overlay: anchored above-left of the input box, supporting directory browsing and fuzzy search scrolling.
@@ -394,7 +432,15 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
     };
     let total = cands.len();
     let max_rows = (input_area.y.saturating_sub(2) as usize).clamp(1, 12);
-    let (sel, offset, shown) = suggestion_window(app, total, max_rows);
+    let current_tok = crate::attach::current_at_token(&app.input, app.input_cursor)
+        .map(|(_, t)| t)
+        .unwrap_or_default();
+    let sel = if app.at_sel.0 == current_tok {
+        app.at_sel.1.min(total.saturating_sub(1))
+    } else {
+        0
+    };
+    let (offset, shown) = suggestion_window(sel, total, max_rows);
     let visible: Vec<(usize, &String)> =
         cands.iter().enumerate().skip(offset).take(shown).collect();
     let text_w = visible
@@ -403,13 +449,9 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
         .max()
         .unwrap_or(10);
     let title = if total > shown {
-        tr!(
-            " 檔案瀏覽 ({pos}/{total} · Enter/Tab 進入/採用) ",
-            pos = sel + 1,
-            total = total
-        )
+        tr!(" 檔案瀏覽 ({pos}/{total}) ", pos = sel + 1, total = total)
     } else {
-        tr!(" 檔案瀏覽 (Enter/Tab 進入/採用) ")
+        tr!(" 檔案瀏覽 ")
     };
     let title_w = UnicodeWidthStr::width(title.as_str()) + 2;
     let w = (text_w + 6)
@@ -421,38 +463,28 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
     let lines: Vec<Line> = visible
         .into_iter()
         .map(|(i, c)| {
-            let style = if i == sel {
-                Style::default()
-                    .fg(app.theme.badge_fg(app.theme.accent))
-                    .bg(app.theme.accent)
-            } else if c.ends_with('/') {
-                Style::default().fg(app.theme.accent)
-            } else {
-                Style::default()
-            };
-            Line::from(Span::styled(
-                format!("{} {c}", if i == sel { "▸" } else { " " }),
-                style,
-            ))
+            crate::ui::select_row(
+                vec![Span::raw(c.clone())],
+                i == sel,
+                usize::from(w.saturating_sub(2)),
+                &app.theme,
+            )
         })
         .collect();
     clear_overlay(f, area, &app.theme);
     f.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(app.theme.border_focused))
-                .title(title),
-        ),
+        Paragraph::new(lines).block(crate::ui::overlay_block(&app.theme, title)),
         area,
     );
 }
 
+/// Puts the first tab under the first character of the overlay title, which has a space before it.
+const TAB_INDENT: u16 = 1;
+
 /// Tab labels shown as `1 Label`, `2 Label`, ... with a `━` underline under the active tab.
 /// Returns the numbered tab row and the underline indicator row. Overflowing tabs scroll
 /// horizontally with `‹` / `›` while keeping `selected` visible.
-fn underline_tab_rows(
+pub(crate) fn underline_tab_rows(
     labels: &[String],
     selected: usize,
     inner: Rect,
@@ -460,7 +492,6 @@ fn underline_tab_rows(
     theme: &crate::theme::Theme,
     mut register: Option<&mut Vec<(Rect, usize)>>,
 ) -> (Line<'static>, Line<'static>) {
-    let width = inner.width as usize;
     let item_widths: Vec<usize> = labels
         .iter()
         .enumerate()
@@ -468,7 +499,15 @@ fn underline_tab_rows(
         .collect();
     let total =
         item_widths.iter().sum::<usize>() + item_widths.len().saturating_sub(1).saturating_mul(2);
-    let overflow = total > width;
+    let overflow = total.saturating_add(usize::from(TAB_INDENT)) > usize::from(inner.width);
+    // When the tabs scroll, the column of the `‹` mark is the indent.
+    let indent = if overflow { 0 } else { TAB_INDENT };
+    let inner = Rect {
+        x: inner.x.saturating_add(indent),
+        width: inner.width.saturating_sub(indent),
+        ..inner
+    };
+    let width = inner.width as usize;
     let avail = if overflow {
         width.saturating_sub(2)
     } else {
@@ -503,7 +542,7 @@ fn underline_tab_rows(
         (0, last)
     };
 
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut spans: Vec<Span<'static>> = vec![Span::raw(" ".repeat(usize::from(indent)))];
     let mut x = inner.x;
     if overflow {
         spans.push(Span::styled(
@@ -554,7 +593,10 @@ fn underline_tab_rows(
         ));
     }
 
-    let mut underline: Vec<Span<'static>> = Vec::new();
+    let mut underline: Vec<Span<'static>> = vec![Span::styled(
+        "─".repeat(usize::from(indent)),
+        Style::default().fg(theme.underline),
+    )];
     let before = active
         .map(|(start, _)| start.saturating_sub(inner.x) as usize)
         .unwrap_or(0);
@@ -589,7 +631,6 @@ fn underline_tab_rows(
     (Line::from(spans), Line::from(underline))
 }
 
-/// Help panel: category tabs, live search, and scrollable filtered content.
 /// Render a subtle monochrome scrollbar along the right border of an overlay body area.
 pub(crate) fn render_overlay_scrollbar(
     f: &mut TuiFrame,
@@ -600,17 +641,28 @@ pub(crate) fn render_overlay_scrollbar(
     pos: usize,
     theme: &crate::theme::Theme,
 ) {
-    if max_scroll == 0 || body_h == 0 || overlay_area.width == 0 {
-        return;
-    }
-    let sb_area = Rect {
+    let column = Rect {
         x: overlay_area.x + overlay_area.width.saturating_sub(1),
         y: body_y,
-        width: 1,
+        width: overlay_area.width.min(1),
         height: body_h,
     };
-    let mut sb_state =
-        ScrollbarState::new(max_scroll.saturating_add(1)).position(pos.min(max_scroll));
+    render_scrollbar(f, column, max_scroll, pos, theme);
+}
+
+/// The only scrollbar of the TUI: a thin track with a heavier thumb, one column wide, in the
+/// right column of `area`. Nothing is drawn when there is nothing to scroll.
+pub(crate) fn render_scrollbar(
+    f: &mut TuiFrame,
+    area: Rect,
+    max_scroll: usize,
+    pos: usize,
+    theme: &crate::theme::Theme,
+) {
+    if max_scroll == 0 || area.width == 0 || area.height == 0 {
+        return;
+    }
+    let mut state = ScrollbarState::new(max_scroll.saturating_add(1)).position(pos.min(max_scroll));
     f.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
@@ -619,14 +671,14 @@ pub(crate) fn render_overlay_scrollbar(
             .track_style(Style::default().fg(theme.border))
             .thumb_symbol("┃")
             .thumb_style(Style::default().fg(theme.label)),
-        sb_area,
-        &mut sb_state,
+        area,
+        &mut state,
     );
 }
 
 pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     let theme = &app.theme.clone();
-    let full = f.area();
+    let full = overlay_bounds(f.area());
     let w = full.width.saturating_sub(6).clamp(40, 110);
     let h = full.height.saturating_sub(4).max(8);
     let area = Rect::new(
@@ -711,7 +763,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
             item_starts.push(body_lines.len());
             if is_title {
                 body_lines.push(Line::from(Span::styled(
-                    format!(" ▎{k}"),
+                    format!(" {k}"),
                     Style::default()
                         .fg(theme.label)
                         .add_modifier(Modifier::BOLD),
@@ -734,23 +786,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
         }
     }
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.border))
-        .title(Line::styled(
-            tr!(" 說明 "),
-            Style::default()
-                .fg(theme.title)
-                .add_modifier(Modifier::BOLD),
-        ))
-        .title_bottom(
-            Line::styled(
-                tr!(" Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "),
-                Style::default().fg(theme.muted),
-            )
-            .centered(),
-        );
+    let block = crate::ui::overlay_block(theme, tr!(" 說明 "));
     clear_overlay(f, area, &app.theme);
     f.render_widget(block, area);
 
@@ -821,7 +857,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
         .filter(|(_, item)| item.tab() == active_tab)
         .collect();
 
-    let full = f.area();
+    let full = overlay_bounds(f.area());
     let w = full.width.saturating_sub(6).clamp(40, 100);
     let box_w = w.min(full.width);
     let inner_w = box_w.saturating_sub(2) as usize;
@@ -849,7 +885,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
             }
             first_section = false;
             let sec_start = lines.len();
-            let sec_text = truncate_width(&format!(" ▎{title}"), inner_w.max(1));
+            let sec_text = truncate_width(&format!(" {title}"), inner_w.max(1));
             lines.push(Line::from(Span::styled(
                 sec_text,
                 Style::default()
@@ -902,7 +938,11 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
                 base.fg(theme.text)
             };
             let mut spans = vec![
-                Span::styled(format!("   {label}{}  ", " ".repeat(pad)), base),
+                Span::styled(
+                    if sel { crate::ui::SELECT_BAR } else { " " },
+                    base.fg(theme.accent),
+                ),
+                Span::styled(format!("  {label}{}  ", " ".repeat(pad)), base),
                 Span::styled(value, val_style),
             ];
             if overridden {
@@ -948,25 +988,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
             tr!(" 設定 [專案：{name}/.ertangle/config.toml] ", name = name)
         }
     };
-    let hint = match s.scope {
-        crate::settings::Scope::Global => {
-            tr!(" ↑↓ 選 · Tab/1-9 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 ")
-        }
-        crate::settings::Scope::Project(_) => {
-            tr!(" ↑↓ 選 · Tab/1-9 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 ")
-        }
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.border))
-        .title(Line::styled(
-            title,
-            Style::default()
-                .fg(theme.title)
-                .add_modifier(Modifier::BOLD),
-        ))
-        .title_bottom(Line::styled(hint, Style::default().fg(theme.muted)).centered());
+    let block = crate::ui::overlay_block(theme, title);
     let inner = block.inner(area);
     clear_overlay(f, area, &app.theme);
     f.render_widget(block, area);
@@ -1054,16 +1076,17 @@ fn draw_settings_sub(
     let Some(item) = s.item() else {
         return Rect::default();
     };
+    let screen = overlay_bounds(f.area());
     let all = s.sub_visible();
     let w = panel.width.saturating_sub(8).clamp(30, 80);
     // Filter row (1) + divider (1) + items + borders (2).
     let h = (all.len() as u16 + 4)
         .clamp(6, panel.height.max(6))
-        .min(f.area().height);
+        .min(screen.height);
     let area = Rect::new(
         panel.x + panel.width.saturating_sub(w) / 2,
         panel.y + 1,
-        w.min(f.area().width),
+        w.min(screen.width),
         h,
     );
     let inner_w = area.width.saturating_sub(2) as usize;
@@ -1127,7 +1150,15 @@ fn draw_settings_sub(
         if y < area.bottom().saturating_sub(1) {
             row_areas.push((Rect::new(area.x.saturating_add(1), y, inner_w as u16, 1), i));
         }
-        let mut spans = vec![Span::styled(format!(" {mark} "), style)];
+        let bar = if i == sub.cursor {
+            crate::ui::SELECT_BAR
+        } else {
+            " "
+        };
+        let mut spans = vec![
+            Span::styled(bar, style.fg(theme.accent)),
+            Span::styled(format!("{mark} "), style),
+        ];
         let swatch = s.picker_swatch(value, theme);
         if !swatch.is_empty() {
             let color = |c| Span::styled("██", Style::default().fg(c));
@@ -1140,14 +1171,9 @@ fn draw_settings_sub(
     let loading = item == crate::settings::Item::Model && s.loading_models_pub();
     let title = if let Some(title) = s.picker_title() {
         title
-    } else if item.is_list() {
-        tr!(
-            " {item} · Enter 新增 · Del 刪除 · Esc 返回 ",
-            item = item.label(s)
-        )
     } else {
         tr!(
-            " {item}{loading} · Enter 選定 · Esc 返回 ",
+            " {item}{loading} ",
             item = item.label(s),
             loading = if loading {
                 tr!("(載入中…)")
@@ -1158,18 +1184,7 @@ fn draw_settings_sub(
     };
     clear_overlay(f, area, theme);
     f.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(theme.border))
-                .title(Line::styled(
-                    title,
-                    Style::default()
-                        .fg(theme.title)
-                        .add_modifier(Modifier::BOLD),
-                )),
-        ),
+        Paragraph::new(lines).block(crate::ui::overlay_block(theme, title)),
         area,
     );
     render_overlay_scrollbar(
@@ -1189,19 +1204,17 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     let Some(modal) = app.qr_modal.as_ref() else {
         return;
     };
-    let full = f.area();
+    let full = overlay_bounds(f.area());
     let url_label = tr!("連線網址：");
     let (hint_text, hint_color) = if let Some(pairing) = &modal.pairing {
-        let close = tr!("r 更新 · c 複製 · Esc / q 關閉");
         match pairing.remaining() {
             Some(left) => {
                 let secs = left.as_secs();
                 (
                     tr!(
-                        "剩 {m}:{s} 有效，限用一次 · {close}",
+                        "剩 {m}:{s} 有效，限用一次",
                         m = secs / 60,
-                        s = format!("{:02}", secs % 60),
-                        close = close
+                        s = format!("{:02}", secs % 60)
                     ),
                     if modal.copied {
                         app.theme.success
@@ -1210,21 +1223,12 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
                     },
                 )
             }
-            None => (
-                tr!("配對連結已過期，按 r 產生新的 · {close}", close = close),
-                app.theme.warn,
-            ),
+            None => (tr!("配對連結已過期"), app.theme.warn),
         }
     } else if modal.copied {
-        (
-            tr!("已複製網址到剪貼簿 · 按 c 再次複製 · Esc / Enter / q 關閉"),
-            app.theme.success,
-        )
+        (tr!("已複製網址到剪貼簿"), app.theme.success)
     } else {
-        (
-            tr!("按 c 複製網址 · Esc / Enter / Space / q 關閉"),
-            app.theme.muted,
-        )
+        (String::new(), app.theme.muted)
     };
     let qr_w = modal
         .qr_lines
@@ -1248,16 +1252,7 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     );
 
     clear_overlay(f, area, &app.theme);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(app.theme.border_focused))
-        .title(Span::styled(
-            format!(" {} ", modal.title),
-            Style::default()
-                .fg(app.theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ));
+    let block = crate::ui::overlay_block(&app.theme, format!(" {} ", modal.title));
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -1311,8 +1306,9 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
                 | crate::menu::PickStage::NoSessionPrompt { .. }
                 | crate::menu::PickStage::ConfirmStartupProject { .. }
         );
+    let screen = overlay_bounds(f.area());
     let max_w = if is_wide { 96 } else { 72 };
-    let w = max_w.min(f.area().width.saturating_sub(2));
+    let w = max_w.min(screen.width.saturating_sub(2));
     let extra_h: u16 = if is_resume { 5 } else { 4 };
     // Place model query issues (e.g. agy not logged in) below the input box and wrap them so they stay visible regardless of list length.
     let warn_lines: Vec<String> = p
@@ -1324,10 +1320,10 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     let warn_h = warn_lines.len() as u16;
     let h = (vis.len() as u16 + extra_h + warn_h)
         .clamp(6, 18 + warn_h)
-        .min(f.area().height);
+        .min(screen.height);
     let area = Rect::new(
-        f.area().x + (f.area().width.saturating_sub(w)) / 2,
-        f.area().y + (f.area().height.saturating_sub(h)) / 3,
+        screen.x + (screen.width.saturating_sub(w)) / 2,
+        screen.y + (screen.height.saturating_sub(h)) / 3,
         w,
         h,
     );
@@ -1354,7 +1350,6 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
             Span::styled(format!(" [ {} ] ", tr!("本專案")), here_style),
             Span::raw(" "),
             Span::styled(format!(" [ {} ] ", tr!("全部專案")), all_style),
-            Span::styled(tr!(" (Tab 切換)"), Style::default().fg(app.theme.muted)),
         ]));
     }
     let cur = p.filter_cursor.min(p.filter.chars().count());
@@ -1391,45 +1386,28 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
                 selected,
                 ..
             } => {
-                let check = if selected.contains(value) {
+                if selected.contains(value) {
                     "[x] "
                 } else {
                     "[ ] "
-                };
-                format!("{} {check}", if sel { "▸" } else { " " })
+                }
             }
-            _ => format!("{} ", if sel { "▸" } else { " " }),
+            _ => "",
         };
+        let row_inner = usize::from(w.saturating_sub(2));
         if let Some(row) = p.project_rows.get(value).filter(|_| is_project) {
-            // Inner width minus borders and the selection prefix.
-            let row_w = (w as usize).saturating_sub(2 + prefix.width());
-            let mut spans = vec![Span::raw(prefix)];
-            spans.extend(project_row_spans(row, row_w, home.as_deref(), &app.theme));
-            if sel {
-                spans = spans
-                    .into_iter()
-                    .map(|s| {
-                        let style = s
-                            .style
-                            .fg(app.theme.badge_fg(app.theme.accent))
-                            .bg(app.theme.accent);
-                        Span::styled(s.content, style)
-                    })
-                    .collect();
-            }
-            lines.push(Line::from(spans));
+            // Inner width minus the two mark columns.
+            let row_w = row_inner.saturating_sub(2);
+            let spans = project_row_spans(row, row_w, home.as_deref(), &app.theme);
+            lines.push(crate::ui::select_row(spans, sel, row_inner, &app.theme));
             continue;
         }
-        lines.push(Line::from(Span::styled(
-            format!("{prefix}{label}"),
-            if sel {
-                Style::default()
-                    .fg(app.theme.badge_fg(app.theme.accent))
-                    .bg(app.theme.accent)
-            } else {
-                Style::default()
-            },
-        )));
+        lines.push(crate::ui::select_row(
+            vec![Span::raw(format!("{prefix}{label}"))],
+            sel,
+            row_inner,
+            &app.theme,
+        ));
     }
     if loading {
         lines.push(Line::from(Span::styled(
@@ -1466,32 +1444,19 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     } else {
         format!(" {} ", p.title)
     };
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(app.theme.border_focused))
-        .title(title);
-    if let Some(hint) = p.hint() {
-        block = block.title_bottom(
-            Line::styled(format!(" {hint} "), Style::default().fg(app.theme.muted)).right_aligned(),
-        );
-    }
+    let block = crate::ui::overlay_block(&app.theme, title);
     f.render_widget(Paragraph::new(lines).block(block), area);
     if overflow {
         let list_y = area.y + 1 + header_lines;
-        let mut sb_state = ScrollbarState::new(total.saturating_sub(room)).position(start);
-        let sb_area = Rect {
-            x: area.x + area.width.saturating_sub(1),
-            y: list_y,
-            width: 1,
-            height: (room as u16).min(area.height.saturating_sub(1 + header_lines + 1)),
-        };
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .begin_symbol(None)
-                .end_symbol(None),
-            sb_area,
-            &mut sb_state,
+        let height = (room as u16).min(area.height.saturating_sub(1 + header_lines + 1));
+        render_overlay_scrollbar(
+            f,
+            area,
+            list_y,
+            height,
+            total.saturating_sub(room),
+            start,
+            &app.theme,
         );
     }
     // Record the overlay geometry so mouse clicks can hit-test picker rows.
@@ -1722,20 +1687,12 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
         } else {
             ""
         };
-        let text = format!(
-            "{} {}. {mark}{}",
-            if sel { "▸" } else { " " },
-            i + 1,
-            opt.label
-        );
-        let style = if sel {
-            Style::default()
-                .fg(app.theme.badge_fg(app.theme.accent))
-                .bg(app.theme.accent)
-        } else {
-            Style::default()
-        };
-        lines.push(Line::from(Span::styled(text, style)));
+        lines.push(crate::ui::select_row(
+            vec![Span::raw(format!("{}. {mark}{}", i + 1, opt.label))],
+            sel,
+            inner_w,
+            &app.theme,
+        ));
         if let Some(d) = opt.description.as_deref().filter(|d| !d.is_empty()) {
             for l in wrap_display(d, inner_w.saturating_sub(5)) {
                 lines.push(Line::from(Span::styled(format!("     {l}"), dim)));
@@ -1747,26 +1704,17 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
         if sel {
             cursor_line = lines.len();
         }
-        let style = if sel && !*custom_mode {
-            Style::default()
-                .fg(app.theme.badge_fg(app.theme.accent))
-                .bg(app.theme.accent)
-        } else {
-            Style::default()
-        };
         let num = if n_opts < 9 {
             format!("{}. ", n_opts + 1)
         } else {
             String::new()
         };
-        lines.push(Line::from(Span::styled(
-            format!(
-                "{} {num}{}",
-                if sel { "▸" } else { " " },
-                tr!("✎ 自訂答案…")
-            ),
-            style,
-        )));
+        lines.push(crate::ui::select_row(
+            vec![Span::raw(format!("{num}{}", tr!("✎ 自訂答案…")))],
+            sel,
+            inner_w,
+            &app.theme,
+        ));
         if *custom_mode {
             // Wrap the answer into rows so a long text keeps the cursor visible.
             let rows = crate::inputbox::rows(custom_text, inner_w.saturating_sub(7).max(2));
@@ -1783,43 +1731,15 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
             }
         }
     }
-    let hint = if *custom_mode {
-        tr!("輸入自訂答案 · Enter 送出 · Esc 返回選項")
-    } else if *multi_select {
-        tr!("↑↓ 移動 · 1-9 或 Space 勾選 · Enter 送出 · Esc 稍後回答")
-    } else {
-        tr!("↑↓ 移動 · 1-9 直接選擇 · Enter 選擇 · Esc 稍後回答")
-    };
-    let hint = if questions.len() > 1 && !*custom_mode {
-        format!("{hint} · {}", tr!("Ctrl+S 跳過此題"))
-    } else if questions.len() > 1 && q.options.is_empty() {
-        format!("{hint} · {}", tr!("留空 Enter 跳過此題"))
-    } else {
-        hint
-    };
-    let hint_lines: Vec<Line> = wrap_display(&hint, inner_w)
-        .into_iter()
-        .map(|l| Line::from(Span::styled(l, dim)))
-        .collect();
     // Anchored directly above the input box, growing upward up to half the screen height so it never covers the whole transcript.
     let avail = input_area.y.saturating_sub(f.area().y);
-    let layout = question_layout(
-        f.area().height,
-        avail,
-        q_lines.len(),
-        lines.len(),
-        hint_lines.len(),
-    );
+    let layout = question_layout(f.area().height, avail, q_lines.len(), lines.len());
     let h = layout.height;
     if h < 3 {
         return;
     }
     let area = Rect::new(input_area.x, input_area.y.saturating_sub(h), w, h);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(app.theme.border_focused))
-        .title(format!(" {} ", p.title));
+    let block = crate::ui::overlay_block(&app.theme, format!(" {} ", p.title));
     let inner = block.inner(area);
     clear_overlay(f, area, &app.theme);
     f.render_widget(block, area);
@@ -1868,11 +1788,6 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let scroll = (cursor_line + 1).saturating_sub(room);
     let body_rect = Rect::new(inner.x, y, inner.width, to_u16(room));
     f.render_widget(Paragraph::new(lines).scroll((to_u16(scroll), 0)), body_rect);
-    y = y.saturating_add(body_rect.height);
-    f.render_widget(
-        Paragraph::new(hint_lines),
-        Rect::new(inner.x, y, inner.width, to_u16(layout.hint_rows)),
-    );
     // Put the terminal cursor at the edit point so the IME preedit anchors there.
     if let Some((start, (r, col))) = custom_cursor_at {
         let row_y = (start + r).saturating_sub(scroll);
@@ -1903,8 +1818,6 @@ pub(crate) struct QuestionLayout {
     pub indicator: bool,
     /// Rows for the options/custom answer pane.
     pub body_rows: usize,
-    /// Rows for the key hints.
-    pub hint_rows: usize,
 }
 
 impl QuestionLayout {
@@ -1923,15 +1836,11 @@ pub(crate) fn question_layout(
     avail: u16,
     question_len: usize,
     body_len: usize,
-    hint_len: usize,
 ) -> QuestionLayout {
     let cap = (screen_h / 2)
         .clamp(QUESTION_MIN_H, QUESTION_MAX_H)
         .min(avail);
-    let want = question_len
-        .saturating_add(body_len)
-        .saturating_add(hint_len)
-        .saturating_add(2);
+    let want = question_len.saturating_add(body_len).saturating_add(2);
     let height = to_u16(want).min(cap);
     let room = usize::from(height.saturating_sub(2));
     if want.saturating_sub(2) <= room {
@@ -1940,11 +1849,9 @@ pub(crate) fn question_layout(
             question_rows: question_len,
             indicator: false,
             body_rows: body_len,
-            hint_rows: hint_len,
         };
     }
-    let hint_rows = hint_len.min(2).min(room.saturating_sub(2));
-    let rest = room - hint_rows;
+    let rest = room;
     let body_min = body_len.min(rest / 2);
     let question_rows = question_len.min(rest - body_min);
     let indicator = question_rows < question_len && question_rows >= 2;
@@ -1953,7 +1860,6 @@ pub(crate) fn question_layout(
         question_rows,
         indicator,
         body_rows: rest - question_rows,
-        hint_rows,
     }
 }
 
@@ -2000,7 +1906,7 @@ pub(crate) fn format_banner_label(app: &App, host: &str, session: &str) -> Strin
     } else {
         app.state_for_host(host)
             .and_then(|s| s.sessions.get(session))
-            .map_or_else(|| short(session), |s| s.label.clone())
+            .map_or_else(|| short(session), |s| s.display_name().to_string())
     };
     if app.has_multiple_hosts() {
         format!("[{host}] {label}")
@@ -2063,7 +1969,7 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         let default_header = tr!("提問");
         let header_str = q.header.as_deref().unwrap_or(&default_header);
         let text = tr!(
-            "⏸ {label} 提問 {header}：{question}{more} {keys}",
+            "◆ {label} 提問 {header}：{question}{more} {keys}",
             label = label,
             header = header_str,
             question = truncate(&q.question, 40),
@@ -2074,8 +1980,8 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
             Paragraph::new(Line::styled(
                 text,
                 Style::default()
-                    .fg(app.theme.badge_fg(app.theme.accent))
-                    .bg(app.theme.accent)
+                    .fg(app.theme.badge_fg(app.theme.warn))
+                    .bg(app.theme.warn)
                     .add_modifier(Modifier::BOLD),
             )),
             area,
@@ -2100,7 +2006,7 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         String::new()
     };
     let keys = tr!("[w] 查看並回答");
-    let head = tr!("⏸ {label} 等待核准：", label = label);
+    let head = tr!("◆ {label} 等待核准：", label = label);
     let width = |s: &str| UnicodeWidthStr::width(s);
     let room = usize::from(area.width)
         .saturating_sub(width(&head) + width(&more) + width(&keys) + 2)
@@ -2125,7 +2031,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
     if ids.is_empty() || area.width == 0 {
         f.render_widget(
             Paragraph::new(Span::styled(
-                tr!(" (尚無 session，按 n 建立或輸入 prompt)"),
+                tr!(" (尚無 session)"),
                 Style::default().fg(app.theme.muted),
             )),
             area,
@@ -2164,9 +2070,9 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
         };
         let label = if multi_host {
             let hname = vis.get(i).map(|(h, _)| h.as_str()).unwrap_or("");
-            format!(" {} [{hname}] {} {mark}", s.glyph(), s.label)
+            format!(" {} [{hname}] {} {mark}", s.glyph(), s.display_name())
         } else {
-            format!(" {} {} {mark}", s.glyph(), s.label)
+            format!(" {} {} {mark}", s.glyph(), s.display_name())
         };
         items.push((label, style));
     }
@@ -2273,29 +2179,35 @@ pub(crate) fn quota_spans(app: &App) -> Vec<Span<'static>> {
 /// Columns kept free between the left of the scope row and its summary.
 const HEADER_GAP: usize = 2;
 
-/// Header, two rows. The first is the scope: the project strip (or, with fewer than two
-/// projects, the project name) with the session / task / cost summary on the right. The second
-/// holds the view tabs, then the host pills, quota, unread bus messages and non-default toggles.
+/// Header: two rows, under a blank one on a tall screen. The first is the scope: the project strip (or, with fewer than two
+/// projects, the project name) with the agent quotas on the right. The second is blank unless
+/// there is something to say: the way back from another view on the left, and on the right hosts
+/// that are not connected, unread bus messages and non-default toggles.
 pub(crate) fn draw_header(
     f: &mut TuiFrame,
     area: Rect,
     app: &mut App,
     strip: &[crate::strip::Entry],
+    center_x: u16,
 ) {
     app.header_host_areas.clear();
     app.view_tab_areas.clear();
     app.quota_area = Rect::default();
+    app.hosts_area = Rect::default();
+    app.jump_area = Rect::default();
+    let top = area.height.saturating_sub(2);
     let scope_row = Rect {
+        y: area.y.saturating_add(top),
         height: area.height.min(1),
         ..area
     };
     let view_row = Rect {
-        y: area.y.saturating_add(1),
+        y: scope_row.y.saturating_add(1),
         height: area.height.saturating_sub(1).min(1),
         ..area
     };
     draw_scope_row(f, scope_row, app, strip);
-    draw_view_row(f, view_row, app);
+    draw_view_row(f, view_row, app, center_x);
 }
 
 /// The scope as text, for when there is no strip to show it.
@@ -2312,86 +2224,34 @@ fn header_host_label(app: &App) -> Option<String> {
     if !app.has_multiple_hosts() {
         return None;
     }
-    app.host_filter.as_deref().map(|h| format!(" @{h}"))
+    app.host_filter
+        .as_deref()
+        .map(|h| format!(" @{}", short_host(h)))
 }
 
-/// The scope row's right-hand summary: agent quotas, session count, open tasks and cost, joined
-/// by ` · `. It drops the quotas, then the cost, then the open tasks, then the session count until
-/// it fits in `room` columns. Also returns the width of the leading quota text (0 when dropped),
-/// which is the click target for the quota panel.
-fn header_summary(app: &App, room: usize) -> (Vec<Span<'static>>, usize) {
-    const SEP: &str = " · ";
-    let sep = || Span::styled(SEP, Style::default().fg(app.theme.muted));
-    // Sessions and cost follow the project scope like the task count next to them and the lists
-    // below, so the summary describes what is on screen.
-    let (mut live, mut total, mut cost) = (0usize, 0usize, ertangle_core::Cost::default());
-    for s in app.state.sessions.values() {
-        if !app.root_in_scope(s.project_root()) {
-            continue;
-        }
-        total = total.saturating_add(1);
-        live = live.saturating_add(usize::from(s.status.is_live()));
-        cost.accumulate(s.cost);
-    }
-    let base: [Vec<Span<'static>>; 3] = [
-        vec![Span::styled(
-            format!("{live}/{total} live"),
-            Style::default().fg(app.theme.success),
-        )],
-        vec![Span::styled(
-            format!("{} tasks", crate::tasks::open_task_count(app)),
-            Style::default().fg(app.theme.label),
-        )],
-        vec![Span::styled(
-            format!("${:.2}", cost.usd),
-            Style::default().fg(app.theme.warn),
-        )],
-    ];
-    // Each agent keeps its own colour (warning or error when low); agents are separated like parts.
+/// The scope row's right-hand side: the agent quotas, when they fit in `room` columns. Session
+/// states are in the sidebar and the cost is in the quota panel, which a click here opens.
+fn header_quota(app: &App, room: usize) -> Vec<Span<'static>> {
     let mut quota: Vec<Span<'static>> = Vec::new();
+    // Each agent keeps its own colour (warning or error when low).
     for q in quota_spans(app) {
         if !quota.is_empty() {
-            quota.push(sep());
+            quota.push(Span::styled(" · ", crate::ui::meta(&app.theme)));
         }
         quota.push(Span::styled(q.content.trim_start().to_string(), q.style));
     }
-    let mut candidates: Vec<Vec<&Vec<Span<'static>>>> = Vec::new();
-    if !quota.is_empty() {
-        candidates.push(std::iter::once(&quota).chain(base.iter()).collect());
+    if quota.is_empty() {
+        return quota;
     }
-    for n in (1..=base.len()).rev() {
-        candidates.push(base.iter().take(n).collect());
+    quota.push(Span::raw(" "));
+    let width: usize = quota.iter().map(Span::width).sum();
+    if width > room {
+        return Vec::new();
     }
-    for kept in candidates {
-        let width = kept
-            .iter()
-            .flat_map(|p| p.iter())
-            .map(Span::width)
-            .sum::<usize>()
-            .saturating_add(SEP.width().saturating_mul(kept.len().saturating_sub(1)))
-            .saturating_add(1); // trailing space
-        if width > room {
-            continue;
-        }
-        let quota_w = if kept.len() > base.len() {
-            quota.iter().map(Span::width).sum()
-        } else {
-            0
-        };
-        let mut spans = Vec::new();
-        for (i, part) in kept.into_iter().enumerate() {
-            if i > 0 {
-                spans.push(sep());
-            }
-            spans.extend(part.iter().cloned());
-        }
-        spans.push(Span::raw(" "));
-        return (spans, quota_w);
-    }
-    (Vec::new(), 0)
+    quota
 }
 
-/// First header row: projects on the left, summary on the right.
+/// First header row: projects on the left, quotas on the right.
 fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::strip::Entry]) {
     if area.height == 0 {
         return;
@@ -2401,15 +2261,15 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
     let host_w = host.as_deref().map_or(0, UnicodeWidthStr::width);
     let label = strip
         .is_empty()
-        .then(|| format!(" {}", header_scope_label(app)));
+        .then(|| format!("  {}", header_scope_label(app)));
     let left_need = match &label {
         Some(l) => l.width(),
         // The strip shortens names on its own; it claims at most two thirds of the row before the
-        // summary gives way, past that it hides chips by its own rules.
+        // quotas give way, past that it hides chips by its own rules.
         None => crate::strip::min_width(strip).min(width.saturating_mul(2) / 3),
     }
     .saturating_add(host_w);
-    let (summary, quota_w) = header_summary(
+    let summary = header_quota(
         app,
         width.saturating_sub(left_need).saturating_sub(HEADER_GAP),
     );
@@ -2446,6 +2306,14 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
             left.x.saturating_add(used)
         }
     };
+    if let (Some(name), Some(rect)) = (
+        &app.host_filter,
+        header_hit_rect(left, usize::from(text_x.saturating_sub(left.x)), host_w),
+    ) {
+        if host.is_some() {
+            app.header_host_areas.push((rect, name.clone()));
+        }
+    }
     if let Some(h) = host {
         text.push(Span::styled(h, Style::default().fg(app.theme.accent)));
     }
@@ -2463,35 +2331,9 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
         ..area
     };
     f.render_widget(Paragraph::new(Line::from(summary)), summary_area);
-    if let Some(rect) = header_hit_rect(summary_area, 0, quota_w) {
+    if let Some(rect) = header_hit_rect(summary_area, 0, usize::from(summary_w).saturating_sub(1)) {
         app.quota_area = rect;
     }
-}
-
-/// Views listed in the header, in tab order: Overview, then the view opened on demand while it is
-/// shown.
-fn header_views(current: CenterView) -> Vec<(CenterView, &'static str)> {
-    let mut views = vec![(CenterView::Transcript, "Overview")];
-    let on_demand = match current {
-        CenterView::Transcript => None,
-        CenterView::Flow => Some("Flow"),
-        CenterView::Diff => Some("Diff"),
-        CenterView::Worktrees => Some("Worktrees"),
-        CenterView::Tasks => Some("Tasks"),
-        CenterView::Grid => Some("Grid"),
-    };
-    views.extend(on_demand.map(|label| (current, label)));
-    views
-}
-
-/// One view tab as drawn: padded like a strip chip, or only its first letter when `short`.
-fn view_tab_text(label: &str, short: bool) -> String {
-    let label: String = if short {
-        label.chars().take(1).collect()
-    } else {
-        label.to_string()
-    };
-    format!(" {label} ")
 }
 
 /// What a click on a span of the view row does.
@@ -2499,33 +2341,39 @@ fn view_tab_text(label: &str, short: bool) -> String {
 enum HeaderHit {
     None,
     View(CenterView),
-    Host(String),
+    Hosts,
 }
 
-/// Everything right of the view tabs: host pills, unread bus messages, toggles, log state.
+/// A host name without the suffix that every machine on a local network has.
+fn short_host(name: &str) -> &str {
+    name.strip_suffix(".local")
+        .filter(|short| !short.is_empty())
+        .unwrap_or(name)
+}
+
+/// The hosts that are not connected, or `None` when there is nothing to say about hosts.
+fn hosts_notice(app: &App) -> Option<String> {
+    if !app.has_multiple_hosts() {
+        return None;
+    }
+    let away: Vec<&str> = app
+        .hosts
+        .iter()
+        .filter(|(_, data)| data.status != crate::hosts::HostStatus::Connected)
+        .map(|(name, _)| short_host(name))
+        .collect();
+    (!away.is_empty()).then(|| tr!("◌ {hosts} 未連線", hosts = away.join(", ")))
+}
+
+/// Everything else on the view row: hosts that are not connected, unread bus messages, toggles, log state.
 fn header_extras(app: &App) -> Vec<(Span<'static>, HeaderHit)> {
     let mut out = Vec::new();
-    if app.has_multiple_hosts() {
-        out.push((Span::raw(" "), HeaderHit::None));
-        for (hname, hdata) in &app.hosts {
-            let (sym, color) = match hdata.status {
-                crate::hosts::HostStatus::Connected => ("●", app.theme.success),
-                crate::hosts::HostStatus::Reconnecting(_) => ("◌", app.theme.warn),
-                crate::hosts::HostStatus::Disconnected => ("◌", app.theme.muted),
-            };
-            let is_filtered = app.host_filter.as_deref() == Some(hname.as_str());
-            let (name, name_color) = if is_filtered {
-                (format!(" [{hname}]"), app.theme.accent)
-            } else {
-                (format!(" {hname}"), app.theme.title)
-            };
-            let hit = HeaderHit::Host(hname.clone());
-            out.push((
-                Span::styled(format!(" {sym}"), Style::default().fg(color)),
-                hit.clone(),
-            ));
-            out.push((Span::styled(name, Style::default().fg(name_color)), hit));
-        }
+    if let Some(text) = hosts_notice(app) {
+        out.push((Span::raw("  "), HeaderHit::None));
+        out.push((
+            Span::styled(text, crate::ui::meta(&app.theme)),
+            HeaderHit::Hosts,
+        ));
     }
     let unread = app.unread_bus();
     if unread > 0 {
@@ -2544,8 +2392,6 @@ fn header_extras(app: &App) -> Vec<(Span<'static>, HeaderHit)> {
         app.show_tools.then(|| tr!("工具展開")),
         app.show_long.then(|| tr!("長訊息展開")),
         (!app.mouse_capture).then(|| tr!("滑鼠關")),
-        (app.view == CenterView::Transcript && app.transcript_scroll.is_some())
-            .then(|| tr!("⏸暫停跟隨")),
     ]
     .into_iter()
     .flatten()
@@ -2580,38 +2426,40 @@ fn header_hit_rect(area: Rect, start: usize, w: usize) -> Option<Rect> {
     (w > 0 && area.height > 0).then(|| Rect::new(area.x.saturating_add(start), area.y, w, 1))
 }
 
-/// Second header row: the view tabs (current view underlined in the accent colour, so it does
-/// not compete with the filled project chip above), then the extras. The tabs shorten to their first letters before the extras are cut off.
-fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App) {
+/// Second header row: the way back to the Overview while another view is open, and the extras at
+/// the right edge, clear of the session list and the title below.
+/// The label shortens to its arrow before the extras are cut off.
+fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App, indent: u16) {
     if area.height == 0 {
         return;
     }
-    let views = header_views(app.view);
     let extras = header_extras(app);
     let extras_w: usize = extras.iter().map(|(s, _)| s.width()).sum();
-    let tabs_w = |short: bool| -> usize {
-        views
-            .iter()
-            .map(|(_, l)| view_tab_text(l, short).width().saturating_add(1))
-            .sum()
-    };
-    let short = tabs_w(false).saturating_add(extras_w) > usize::from(area.width);
-
     let mut row: Vec<(Span<'static>, HeaderHit)> = Vec::new();
-    for (view, label) in views {
-        let style = if view == app.view {
-            Style::default()
-                .fg(app.theme.accent)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-        } else {
-            Style::default().fg(app.theme.muted)
-        };
+    if app.view != CenterView::Transcript {
+        const BACK: &str = " ‹ Overview ";
+        let fits = BACK.width().saturating_add(extras_w) <= usize::from(area.width);
+        // Over the center column, clear of the session list below.
+        let room = usize::from(area.width).saturating_sub(BACK.width().saturating_add(extras_w));
+        let pad = usize::from(indent).min(room);
+        if pad > 0 {
+            row.push((Span::raw(" ".repeat(pad)), HeaderHit::None));
+        }
         row.push((
-            Span::styled(view_tab_text(label, short), style),
-            HeaderHit::View(view),
+            Span::styled(
+                if fits { BACK } else { " ‹ " },
+                Style::default().fg(app.theme.accent),
+            ),
+            HeaderHit::View(CenterView::Transcript),
         ));
-        row.push((Span::raw(" "), HeaderHit::None));
     }
+    let used: usize = row.iter().map(|(s, _)| s.width()).sum();
+    // One column stays free at the edge, as after the quotas above.
+    let gap = usize::from(area.width)
+        .saturating_sub(used)
+        .saturating_sub(extras_w)
+        .saturating_sub(1);
+    row.push((Span::raw(" ".repeat(gap)), HeaderHit::None));
     row.extend(extras);
 
     // Merge neighbouring spans with the same target into one hit rect (a host pill is two spans).
@@ -2632,7 +2480,7 @@ fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App) {
         match hit {
             HeaderHit::None => {}
             HeaderHit::View(view) => app.view_tab_areas.push((rect, view)),
-            HeaderHit::Host(name) => app.header_host_areas.push((rect, name)),
+            HeaderHit::Hosts => app.hosts_area = rect,
         }
     }
     let spans: Vec<Span<'static>> = row.into_iter().map(|(s, _)| s).collect();
@@ -2680,17 +2528,17 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     } else {
         multi_project || !app.scope_here
     };
-    let show_remote_host_badge = multi_host && app.host_filter.is_none();
     let show_project_guide = multi_host && app.effective_project_scope().is_none();
-    // The padding column and the separator take 2 columns.
-    let inner_w = area.width.saturating_sub(2) as usize;
+    // Without the padding column.
+    let inner_w = usize::from(sessions_list_area(area).width.saturating_sub(1));
+    let rows = app.sidebar_rows();
+    let tree = app.sidebar_tree(&rows);
 
     // Single row per session: status + label + a few alert markers.
     // Model, branch, context, cost, etc. are shown in the transcript footer below, not repeated in the sidebar.
     // In the host-grouped sidebar the host header replaces the per-row `[host]` tag; only
     // ended sessions (listed below the shared fold header, outside their host group) keep it.
     let live_count = app.live_visible_count();
-    let mut chips: Vec<Option<ProjectChip>> = Vec::with_capacity(sessions.len());
     let session_items: Vec<ListItem> = sessions
         .iter()
         .enumerate()
@@ -2698,11 +2546,12 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             let color = crate::project::session_color(s, &theme);
             let dim = Style::default().fg(theme.muted);
             let is_ended = !s.status.is_live();
-            let depth = app.session_tree_depth(host_name, &s.id);
+            let node = tree.get(row_idx).cloned().unwrap_or_default();
             // A cross-host worker whose host is not reachable: a read-only stand-in.
             let placeholder = app.is_remote_placeholder(host_name, &s.id);
             let mut spans: Vec<Span<'static>> = Vec::new();
             let mut used = 0usize;
+            push_span(&mut spans, &mut used, ROW_PAD, dim);
 
             if is_ended {
                 push_span(&mut spans, &mut used, "  ", dim);
@@ -2712,34 +2561,30 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 ));
                 push_span(&mut spans, &mut used, "│", Style::default().fg(guide_color));
             }
-            if depth > 0 {
-                let indent = if !is_ended && show_project_guide {
-                    depth.min(3)
-                } else {
-                    depth.min(3) * 2
-                };
-                push_span(&mut spans, &mut used, " ".repeat(indent), dim);
-                push_span(&mut spans, &mut used, "↳", dim);
+            // The project is named at the top of a tree: the children leave the same room, so the
+            // tree line runs under the parent's state glyph.
+            let project = sessions.get(node.root).and_then(|(_, root)| {
+                let ungrouped = !(multi_host && node.root < live_count);
+                (show_project && ungrouped).then(|| {
+                    let name = project_name(root.project_root(), &roots);
+                    (
+                        format!("{} ", truncate_width(&name, 8)),
+                        theme.project_color(crate::app::project_color_index(root.project_root())),
+                    )
+                })
+            });
+            match project {
+                // Text only: a fill would read as a project waiting for the user.
+                Some((text, color)) if node.depth == 0 => {
+                    push_span(&mut spans, &mut used, text, Style::default().fg(color));
+                }
+                Some((text, _)) => {
+                    let blank = " ".repeat(text.width());
+                    push_span(&mut spans, &mut used, blank, dim);
+                }
+                None => {}
             }
-            let mut chip = None;
-            if show_project && depth == 0 && !(multi_host && row_idx < live_count) {
-                let fill = theme.project_color(crate::app::project_color_index(s.project_root()));
-                let start = used;
-                push_span(
-                    &mut spans,
-                    &mut used,
-                    format!(
-                        "{} ",
-                        truncate_width(&project_name(s.project_root(), &roots), 8)
-                    ),
-                    Style::default().fg(theme.badge_fg(fill)).bg(fill),
-                );
-                chip = Some(ProjectChip {
-                    columns: start..used,
-                    fill,
-                });
-            }
-            chips.push(chip);
+            push_span(&mut spans, &mut used, node.prefix, dim);
             let glyph = if s.status == SessionStatus::Busy {
                 spinner_frame()
             } else {
@@ -2771,11 +2616,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     },
                 ));
             }
-            let nested_remote = app.is_nested_remote(host_name, &s.id);
-            if !placeholder && (nested_remote || show_remote_host_badge && host_name != "local") {
-                right.push((format!("@{host_name}"), theme.accent));
-            } else if let Some(from) = s.remote_parent.as_ref().filter(|_| !nested_remote) {
-                right.push((format!("@{}", from.host), theme.muted));
+            if let Some((tag, own_host)) = host_tag(app, host_name, s) {
+                let color = if own_host { theme.accent } else { theme.muted };
+                right.push((tag, color));
             }
             let right_w: usize = right
                 .iter()
@@ -2801,7 +2644,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             push_span(
                 &mut spans,
                 &mut used,
-                format!(" {}", truncate_width(&s.label, budget)),
+                format!(" {}", truncate_width(s.display_name(), budget)),
                 label_style,
             );
             if !right.is_empty() {
@@ -2821,93 +2664,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         })
         .collect();
 
-    if multi_host {
-        draw_grouped_sessions(f, area, app, session_items, &chips);
-        return;
-    }
-    let mut items = session_items;
-
-    // Fold header for ended sessions. When expanded it sits between the live and the ended
-    // sessions so the ended ones render below it; when collapsed it closes the session list.
-    let ended = app.ended_count();
-    let fold_row = app.ended_fold_row(sessions.len());
-    let fold_mark = ended_fold_mark(app);
-    if ended > 0 {
-        let arrow = if app.show_ended { "▾" } else { "▸" };
-        items.insert(
-            fold_row.min(items.len()),
-            ListItem::new(Line::from(Span::styled(
-                format!("{arrow} {}{fold_mark}", tr!("已結束 ({n})", n = ended)),
-                Style::default().fg(theme.muted),
-            ))),
-        );
-    }
-
-    let mut list_state = ListState::default();
-    if let Some(focus) = &app.sidebar_focus {
-        match focus {
-            SidebarFocus::EndedFold => {
-                if ended > 0 {
-                    list_state.select(Some(fold_row));
-                }
-            }
-            SidebarFocus::LogicalProjectHeader(_) => {}
-        }
-    } else if !sessions.is_empty() {
-        let selected = app.selected.min(sessions.len() - 1);
-        list_state.select(Some(app.session_list_row(selected, ended > 0)));
-    }
-
-    let block = sessions_block(app, ended);
-    let inner = block.inner(area);
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(theme.selection());
-    f.render_stateful_widget(list, area, &mut list_state);
-    if app.sidebar_focus.is_none() {
-        let chip = chips.get(app.selected).and_then(Option::as_ref);
-        restore_selected_chip(f, inner, &list_state, chip, &theme);
-    }
-    draw_selection_bar(f, area, &list_state, &theme);
-    app.sessions_offset = list_state.offset();
-}
-
-/// The filled project name of a Sessions row, as columns from the start of the row.
-struct ProjectChip {
-    columns: std::ops::Range<usize>,
-    fill: Color,
-}
-
-/// The selection style covers the whole row, so put the colours of the selected row's chip back:
-/// its text colour is chosen for its fill and can be invisible on the selection tint.
-fn restore_selected_chip(
-    f: &mut TuiFrame,
-    inner: Rect,
-    list_state: &ListState,
-    chip: Option<&ProjectChip>,
-    theme: &crate::theme::Theme,
-) {
-    let Some(chip) = chip else {
-        return;
-    };
-    let Some(row) = list_state
-        .selected()
-        .and_then(|row| row.checked_sub(list_state.offset()))
-        .and_then(|row| u16::try_from(row).ok())
-        .filter(|row| *row < inner.height)
-    else {
-        return;
-    };
-    let y = inner.y.saturating_add(row);
-    for column in chip.columns.clone() {
-        let Some(x) = u16::try_from(column).ok().filter(|x| *x < inner.width) else {
-            break;
-        };
-        if let Some(cell) = f.buffer_mut().cell_mut((inner.x.saturating_add(x), y)) {
-            cell.set_fg(theme.badge_fg(chip.fill)).set_bg(chip.fill);
-            cell.modifier.remove(Modifier::REVERSED);
-        }
-    }
+    draw_session_rows(f, area, app, &rows, session_items);
 }
 
 /// Accent bar in the padding column of the selected Sessions row.
@@ -2956,44 +2713,126 @@ pub(crate) fn panel_block(theme: &crate::theme::Theme, separator: bool) -> Block
         .padding(ratatui::widgets::Padding::left(1))
 }
 
-/// Rows of the Sessions list on screen: below the title, left of the separator.
+/// Rows of the Sessions list on screen, without the gap and line dividing it from the next
+/// panel. The list needs no title.
 pub(crate) fn sessions_list_area(area: Rect) -> Rect {
     Rect {
-        y: area.y.saturating_add(1),
-        width: area.width.saturating_sub(1),
-        height: area.height.saturating_sub(1),
+        width: area.width.saturating_sub(crate::ui::PANEL_GAP),
         ..area
     }
 }
 
-/// Sidebar block with the title / fold hint shared by flat and grouped session lists. The
-/// title is focused while the cursor is on a sidebar header or fold row.
-fn sessions_block(app: &mut App, ended: usize) -> Block<'static> {
-    let theme = app.theme.clone();
-    app.panel_dividers
-        .push(app.sessions_area.right().saturating_sub(1));
-    let title = if app.has_multiple_hosts() {
-        if app.effective_project_scope().is_none() {
-            tr!(" Sessions · 全部 ")
-        } else {
-            tr!(" Sessions ")
-        }
-    } else if !app.scope_here {
-        tr!(" Sessions · 全部 ")
-    } else {
-        tr!(" Sessions ")
-    };
-    let focused = app.sidebar_focus.is_some();
-    let mut block =
-        panel_block(&theme, true).title(Line::styled(title, panel_title_style(&theme, focused)));
-    if ended > 0 {
-        block = block
-            .title(Line::styled(tr!(" E 摺疊 "), Style::default().fg(theme.muted)).right_aligned());
+/// Host named at the end of a Sessions row, and whether the session itself runs there (`true`) or
+/// was started from there.
+fn host_tag(app: &App, host: &str, s: &ertangle_core::Session) -> Option<(String, bool)> {
+    let nested = app.is_nested_remote(host, &s.id);
+    let named = app.has_multiple_hosts() && app.host_filter.is_none() && host != "local";
+    if (nested || named) && !app.is_remote_placeholder(host, &s.id) {
+        return Some((format!("@{host}"), true));
     }
-    block
+    let from = s.remote_parent.as_ref().filter(|_| !nested)?;
+    Some((format!("@{}", from.host), false))
 }
 
-/// Header line of one cross-host logical project group in Scope mode: `▾ ■ ertangle (3) ⏸1`.
+/// Narrowest sidebar, and the step it grows by so that it does not move with every new session.
+const SIDEBAR_MIN: usize = 20;
+const SIDEBAR_STEP: usize = 4;
+/// Room for a marker after the name, such as ` 85%`.
+const SIDEBAR_MARKER: usize = 4;
+
+/// Width of the sidebar: as wide as its longest name needs, at most `max`.
+fn sidebar_width(app: &App, max: u16) -> u16 {
+    let roots = all_roots(app);
+    let multi_host = app.has_multiple_hosts();
+    let all_projects = app.effective_project_scope().is_none();
+    let sessions = app.visible_sessions();
+    let rows = app.sidebar_rows();
+    let tree = app.sidebar_tree(&rows);
+    let longest = rows
+        .iter()
+        .filter_map(|row| {
+            let crate::app::SidebarRow::Session(i) = row else {
+                return None;
+            };
+            let (host, id) = sessions.get(*i)?;
+            let s = app.row_session(host, id)?;
+            let node = tree.get(*i)?;
+            let ended = !s.status.is_live();
+            // Before the name: tree indent, state glyph and space, then what tells the project.
+            let mut lead = node
+                .depth
+                .saturating_mul(crate::sidebar::TREE_STEP)
+                .saturating_add(ROW_PAD.len() + 2);
+            if ended {
+                lead = lead.saturating_add(2);
+            } else if multi_host && all_projects {
+                lead = lead.saturating_add(1);
+            }
+            if all_projects && (ended || !multi_host) {
+                // Children leave the room of their tree's project name.
+                let root = sessions
+                    .get(node.root)
+                    .and_then(|(h, i)| app.row_session(h, i));
+                let root_dir = root.as_ref().map_or(s.project_root(), |r| r.project_root());
+                let name = project_name(root_dir, &roots).width().min(8);
+                lead = lead.saturating_add(name).saturating_add(1);
+            }
+            let tag = host_tag(app, host, &s).map_or(0, |(tag, _)| tag.width() + 1);
+            // A title arrives while the session runs and must not push the transcript aside.
+            let name = s.display_name().width();
+            let name = if s.has_title() {
+                name.min(crate::ui::TITLE_WIDTH)
+            } else {
+                name
+            };
+            Some(lead.saturating_add(name).saturating_add(tag))
+        })
+        .max()
+        .unwrap_or(0);
+    // The fold of ended sessions, with its count of failed ones, is never cut.
+    let ended = app.ended_count();
+    let fold = (ended > 0).then(|| ended_fold_line(app, ended).width() + ROW_PAD.len());
+    let longest = longest.max(fold.unwrap_or(0).saturating_sub(SIDEBAR_MARKER));
+    // `▾ ■ name (3)`
+    let headers = rows.iter().filter_map(|row| match row {
+        crate::app::SidebarRow::LogicalProject(name) => {
+            Some(name.width().saturating_add(8 + ROW_PAD.len()))
+        }
+        _ => None,
+    });
+    let wanted = headers
+        .fold(longest, usize::max)
+        .saturating_add(1)
+        .saturating_add(SIDEBAR_MARKER)
+        .saturating_add(usize::from(crate::ui::PANEL_GAP))
+        .max(SIDEBAR_MIN)
+        .next_multiple_of(SIDEBAR_STEP);
+    u16::try_from(wanted).unwrap_or(max).min(max)
+}
+
+/// The fold row of ended sessions. It names its own key, so the hint is where it applies.
+fn ended_fold_line(app: &App, ended: usize) -> Line<'static> {
+    let meta = crate::ui::meta(&app.theme);
+    let mut spans = vec![Span::styled(
+        format!(
+            "{} {}",
+            crate::ui::fold_arrow(app.show_ended),
+            tr!("已結束 ({n})", n = ended)
+        ),
+        meta,
+    )];
+    let failed = app.ended_failed_count();
+    if failed > 0 {
+        spans.push(Span::styled(
+            format!(" ✗{failed}"),
+            Style::default().fg(app.theme.error),
+        ));
+    }
+    spans.push(Span::styled(format!("{}  E", ended_fold_mark(app)), meta));
+    Line::from(spans)
+}
+
+/// Header line of one cross-host logical project group in Scope mode: `▾ ■ ertangle (3) ◆1`.
 pub(crate) fn logical_project_header_line(
     app: &App,
     logical: &str,
@@ -3001,7 +2840,7 @@ pub(crate) fn logical_project_header_line(
 ) -> Line<'static> {
     let theme = app.theme.clone();
     let folded = app.collapsed_logical_projects.contains(logical);
-    let arrow = if folded { "▸" } else { "▾" };
+    let arrow = crate::ui::fold_arrow(!folded);
     let mut live = 0usize;
     let mut pending = 0usize;
     for (_, hname, hdata) in app.multi_host_hosts_ordered() {
@@ -3032,7 +2871,7 @@ pub(crate) fn logical_project_header_line(
             .count();
     }
     let count_str = format!(" ({live})");
-    let badge_str = (pending > 0).then(|| format!(" ⏸{pending}"));
+    let badge_str = (pending > 0).then(|| format!(" ◆{pending}"));
     // "▾ ■ " = 4 columns
     let fixed_w = 4
         + UnicodeWidthStr::width(count_str.as_str())
@@ -3058,36 +2897,31 @@ pub(crate) fn logical_project_header_line(
     Line::from(spans)
 }
 
-/// Multi-host sidebar: sessions grouped by logical project, with the Ended fold at the bottom.
-fn draw_grouped_sessions(
+/// Put the sessions, the headers and the blank rows in the order of `rows` and draw them.
+fn draw_session_rows(
     f: &mut TuiFrame,
     area: Rect,
     app: &mut App,
+    rows: &[crate::app::SidebarRow],
     session_items: Vec<ListItem<'static>>,
-    chips: &[Option<ProjectChip>],
 ) {
     let theme = app.theme.clone();
-    // The padding column and the separator take 2 columns.
-    let inner_w = area.width.saturating_sub(2) as usize;
+    // Without the padding column.
+    let inner_w = usize::from(sessions_list_area(area).width.saturating_sub(1));
     let ended = app.ended_count();
-    let rows = app.sidebar_rows();
     let current = app.current_sidebar_row();
     let mut slots: Vec<Option<ListItem<'static>>> = session_items.into_iter().map(Some).collect();
     let mut items: Vec<ListItem> = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for row in rows {
         let item = match row {
-            crate::app::SidebarRow::LogicalProject(name) => Some(ListItem::new(
-                logical_project_header_line(app, name, inner_w),
-            )),
+            crate::app::SidebarRow::LogicalProject(name) => Some(ListItem::new(padded(
+                logical_project_header_line(app, name, inner_w.saturating_sub(ROW_PAD.len())),
+            ))),
             crate::app::SidebarRow::Session(i) => slots.get_mut(*i).and_then(Option::take),
             crate::app::SidebarRow::EndedFold => {
-                let arrow = if app.show_ended { "▾" } else { "▸" };
-                let ended_text = tr!("已結束 ({n})", n = ended);
-                Some(ListItem::new(Line::from(Span::styled(
-                    format!("{arrow} {ended_text}{}", ended_fold_mark(app)),
-                    Style::default().fg(theme.muted),
-                ))))
+                Some(ListItem::new(padded(ended_fold_line(app, ended))))
             }
+            crate::app::SidebarRow::Blank => None,
         };
         items.push(item.unwrap_or_else(|| ListItem::new(Line::default())));
     }
@@ -3097,18 +2931,22 @@ fn draw_grouped_sessions(
             .as_ref()
             .and_then(|cur| rows.iter().position(|r| r == cur)),
     );
-    let block = sessions_block(app, ended);
-    let inner = block.inner(area);
+    let block = panel_block(&theme, false);
+    let list_area = sessions_list_area(area);
     let list = List::new(items)
         .block(block)
         .highlight_style(theme.selection());
-    f.render_stateful_widget(list, area, &mut list_state);
-    if let Some(crate::app::SidebarRow::Session(i)) = current {
-        let chip = chips.get(i).and_then(Option::as_ref);
-        restore_selected_chip(f, inner, &list_state, chip, &theme);
-    }
+    f.render_stateful_widget(list, list_area, &mut list_state);
     draw_selection_bar(f, area, &list_state, &theme);
     app.sessions_offset = list_state.offset();
+}
+
+/// The blank column that keeps sidebar text off the edge; the selection bar sits left of it.
+const ROW_PAD: &str = " ";
+
+fn padded(mut line: Line<'static>) -> Line<'static> {
+    line.spans.insert(0, Span::raw(ROW_PAD));
+    line
 }
 
 pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
@@ -3120,12 +2958,23 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
+/// What session `id` is doing.
+fn session_now<'a>(app: &'a App, id: &SessionId) -> Now<'a> {
+    app.state
+        .sessions
+        .get(id)
+        .map_or_else(Now::default, Now::of)
+}
+
 /// Transcript fingerprint: streaming appends change the last line or line count; cap truncation changes the first line.
 pub(crate) fn transcript_stamp(app: &App, id: &SessionId) -> TranscriptStamp {
+    let now = session_now(app, id);
     app.state
         .transcripts
         .get(id)
         .map_or(TranscriptStamp::default(), |b| TranscriptStamp {
+            live: now.live,
+            background: now.tools.iter().filter(|t| t.launched).count(),
             len: b.len(),
             front_len: b.front().map_or(0, String::len),
             front_hash: b.front().map_or(0, |s| fnv1a(s.as_bytes())),
@@ -3135,7 +2984,9 @@ pub(crate) fn transcript_stamp(app: &App, id: &SessionId) -> TranscriptStamp {
 }
 
 /// Find a safe prefix split point in the raw transcript (0..S is the safe prefix, S..len is the tail).
-/// Choose conservatively: never split inside an unclosed Markdown fence, table, or active tool call.
+/// Choose conservatively: never split inside an unclosed Markdown fence, table, active tool call, or
+/// run of command output, which is rendered as one block with its own gutter and fences. A run that
+/// ends the buffer may still grow, so it stays in the tail.
 pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> usize {
     find_safe_boundary_from(buf, 0)
 }
@@ -3195,12 +3046,13 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
     for rel in (1..=search_end).rev() {
         let abs = start.saturating_add(rel);
         let in_f = fence_after.get(rel - 1).copied().unwrap_or(false);
-        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false)
-            && buf.get(abs).is_some_and(|l| l.starts_with("  "));
+        // The row after a prompt depends on it: a reply is set apart by a blank row.
+        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false);
         if !in_f
             && !in_p
             && buf.get(abs - 1).is_some_and(|l| l.trim().is_empty())
             && !buf.get(abs).is_some_and(|l| l.starts_with("  ✓"))
+            && !starts_empty_block(buf, abs)
         {
             return abs;
         }
@@ -3210,8 +3062,8 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
     for rel in (1..=search_end).rev() {
         let abs = start.saturating_add(rel);
         let in_f = fence_after.get(rel - 1).copied().unwrap_or(false);
-        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false)
-            && buf.get(abs).is_some_and(|l| l.starts_with("  "));
+        // The row after a prompt depends on it: a reply is set apart by a blank row.
+        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false);
         if in_f || in_p {
             continue;
         }
@@ -3227,7 +3079,11 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
         {
             continue;
         }
-        if next.starts_with("  ✓") {
+        let output = ertangle_core::COMMAND_OUTPUT_MARK;
+        if prev.starts_with(output) && next.starts_with(output) {
+            continue;
+        }
+        if next.starts_with("  ✓") || starts_empty_block(buf, abs) {
             continue;
         }
         if crate::markdown::is_table_row(prev) || crate::markdown::is_table_sep(prev) {
@@ -3243,14 +3099,21 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
     start
 }
 
-/// Build styled, wrapped lines from the transcript according to current mode (Markdown / raw) and width.
-/// Tool calls (`▸ ...`) and results (`  ✓ ...` / `  ✗ ...`) are shown verbatim and colored.
+/// Whether an empty unnamed code block starts at line `at`. It draws nothing, so its fences are
+/// kept with the line above, which has to be in the same slice.
+fn starts_empty_block(buf: &std::collections::VecDeque<String>, at: usize) -> bool {
+    let open = buf.get(at).and_then(|line| markdown::open_fence(line));
+    open.is_some_and(|(open, lang)| {
+        lang.is_empty()
+            && buf
+                .get(at.saturating_add(1))
+                .is_some_and(|line| markdown::is_closing_fence(line, open))
+    })
+}
+
+/// Tool calls and folded rows (`▸ ...`) and results (`  ✓ ...` / `  ✗ ...`), coloured.
 fn tool_line(l: &str, theme: &crate::theme::Theme) -> Option<Line<'static>> {
-    let style = if l.starts_with("▸ [subagent]") {
-        Style::default().fg(theme.accent_secondary)
-    } else if l.starts_with("▸ ") {
-        Style::default().fg(theme.accent)
-    } else if l.starts_with("  ✓") {
+    let style = if l.starts_with("▸ ") || l.starts_with("  ✓") {
         Style::default().fg(theme.muted)
     } else if l.starts_with("  ✗") {
         Style::default().fg(theme.error)
@@ -3260,20 +3123,190 @@ fn tool_line(l: &str, theme: &crate::theme::Theme) -> Option<Line<'static>> {
     Some(Line::from(Span::styled(l.to_string(), style)))
 }
 
+/// A line of one style, cut with `…` at `width` columns.
+fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
+    let spans = line
+        .spans
+        .into_iter()
+        .map(|s| Span::styled(truncate_width(&s.content, width), s.style));
+    Line::from(spans.collect::<Vec<_>>())
+}
+
+/// Blank rows under the title of a center view.
+pub(crate) fn view_gap(app: &App) -> u16 {
+    u16::from(app.airy)
+}
+
+/// The panel of a center view: its title, then `gap` blank rows.
+pub(crate) fn view_block(theme: &crate::theme::Theme, gap: u16) -> Block<'static> {
+    panel_block(theme, false).padding(ratatui::widgets::Padding::new(1, 0, gap, 0))
+}
+
+/// Rows of a center view above its content: the title, and a blank row on a tall screen.
+pub(crate) fn view_head(app: &App) -> u16 {
+    1 + view_gap(app)
+}
+
+/// What is above a slice of the transcript: how many rows, and how many blank ones at the end.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Above {
+    rows: usize,
+    blanks: usize,
+}
+
+impl Above {
+    pub(crate) fn of(lines: &[Line<'_>]) -> Self {
+        Self {
+            rows: lines.len(),
+            blanks: trailing_blanks(lines),
+        }
+    }
+}
+
+fn is_blank(line: &Line<'_>) -> bool {
+    line.spans.iter().all(|s| s.content.trim().is_empty())
+}
+
+fn trailing_blanks(lines: &[Line<'_>]) -> usize {
+    lines.iter().rev().take_while(|l| is_blank(l)).count()
+}
+
+/// Rendered rows of the transcript with their links and metadata.
+#[derive(Default)]
+struct Rendered {
+    lines: Vec<Line<'static>>,
+    links: Vec<markdown::LinkTarget>,
+    meta: Vec<markdown::WrapRowMeta>,
+}
+
+impl Rendered {
+    /// Render the collected Markdown lines and empty `batch`.
+    fn flush(
+        &mut self,
+        batch: &mut Vec<&str>,
+        width: usize,
+        above: Above,
+        theme: &crate::theme::Theme,
+        slots: &mut Vec<Option<TimeSlot>>,
+    ) {
+        if batch.is_empty() {
+            return;
+        }
+        let mut renderer = markdown::Renderer::with_theme(theme);
+        renderer.slots = std::mem::take(slots);
+        let (lines, links, meta) = renderer.render_and_wrap_with_meta(
+            batch,
+            width,
+            above.rows.saturating_add(self.lines.len()),
+        );
+        self.lines.extend(lines);
+        self.links.extend(links);
+        self.meta.extend(meta);
+        batch.clear();
+    }
+
+    /// Add blank rows until at least `n` of them end the transcript. The first row needs none.
+    fn space(&mut self, n: usize, above: Above) {
+        if above.rows == 0 && self.lines.is_empty() {
+            return;
+        }
+        let mut blanks = trailing_blanks(&self.lines);
+        if blanks == self.lines.len() {
+            blanks = blanks.saturating_add(above.blanks);
+        }
+        for _ in blanks..n {
+            self.lines.push(Line::default());
+            self.meta.push(markdown::WrapRowMeta {
+                spacer: true,
+                ..markdown::WrapRowMeta::default()
+            });
+        }
+    }
+}
+
+/// Names shown instead of the labels that the transcript stores for the senders of prompts.
+pub(crate) type SenderNames = std::collections::BTreeMap<String, String>;
+
+/// The sessions whose title is shown elsewhere, so that a sender has the same name everywhere.
+pub(crate) fn sender_names(app: &App) -> SenderNames {
+    let state = &app.state;
+    state
+        .archived_sessions
+        .values()
+        .chain(state.sessions.values())
+        .filter(|s| s.has_title())
+        .map(|s| (s.label.clone(), sender_name(s)))
+        .collect()
+}
+
+/// A session as the sender of a prompt, without the brackets that enclose the name.
+fn sender_name(s: &ertangle_core::Session) -> String {
+    if !s.has_title() {
+        return s.label.clone();
+    }
+    let title = crate::sanitize_display_text(s.display_name())
+        .replace('[', "(")
+        .replace(']', ")");
+    truncate_width(&title, crate::ui::TITLE_WIDTH)
+}
+
+/// `line` with the sender's label replaced by the name in `names`, if it is such a prompt.
+fn with_sender_name<'a>(line: Cow<'a, str>, names: &SenderNames) -> Cow<'a, str> {
+    let renamed = match ertangle_core::parse_prompt_line(&line) {
+        Some((Some(label), text)) => names
+            .get(label)
+            .map(|name| format!("{}[{name}] {text}", ertangle_core::OTHER_PROMPT_MARK)),
+        _ => None,
+    };
+    renamed.map_or(line, Cow::Owned)
+}
+
+/// How a slice of the transcript is laid out.
+#[derive(Clone, Copy)]
+pub(crate) struct SliceLayout<'a> {
+    pub(crate) width: usize,
+    /// Blank rows around prompts: one before the reply, two between turns, none before the output
+    /// of a command. Without it only prompts in a row are set apart.
+    pub(crate) airy: bool,
+    pub(crate) above: Above,
+    pub(crate) names: &'a SenderNames,
+    pub(crate) slots: &'a TimeSlots,
+    /// Index of the slice's first line in the transcript.
+    pub(crate) first: usize,
+}
+
 pub(crate) fn render_transcript_slice<'a>(
     lines_iter: impl Iterator<Item = &'a String>,
     raw_md: bool,
     filter: &TranscriptFilter,
-    active_tools: &[ertangle_core::ActiveTool],
-    width: usize,
-    base_line_idx: usize,
+    now: Now<'_>,
+    layout: SliceLayout<'_>,
     theme: &crate::theme::Theme,
 ) -> (
     Vec<Line<'static>>,
     Vec<markdown::LinkTarget>,
     Vec<markdown::WrapRowMeta>,
 ) {
-    let src = crate::app::visible_transcript(lines_iter, filter, active_tools);
+    let SliceLayout {
+        width,
+        airy,
+        above,
+        names,
+        slots,
+        first,
+    } = layout;
+    let mut prompts = Vec::new();
+    let src = crate::app::visible_transcript_marking(lines_iter, filter, now, &mut prompts);
+    let src: Vec<Cow<'_, str>> = src
+        .into_iter()
+        .map(|line| with_sender_name(line, names))
+        .collect();
+    let mut src_slots = vec![None; src.len()];
+    for (at, index) in prompts {
+        if let Some(slot) = src_slots.get_mut(at) {
+            *slot = slots.at(first.saturating_add(index));
+        }
+    }
     if raw_md {
         let lines: Vec<Line<'static>> = src
             .iter()
@@ -3282,58 +3315,77 @@ pub(crate) fn render_transcript_slice<'a>(
         let (wrapped, meta) = markdown::wrap_lines_with_meta(lines, width);
         (wrapped, Vec::new(), meta)
     } else {
-        let mut out: Vec<Line<'static>> = Vec::with_capacity(src.len());
-        let mut links: Vec<markdown::LinkTarget> = Vec::new();
-        let mut row_meta: Vec<markdown::WrapRowMeta> = Vec::with_capacity(src.len());
+        let mut out = Rendered::default();
         let mut batch: Vec<&str> = Vec::new();
+        let mut batch_slots = Vec::new();
         let mut fence: Option<markdown::FenceOpen> = None;
         let mut in_prompt = false;
-        for l in &src {
+        for (l, slot) in src.iter().zip(&src_slots) {
             let s: &str = l.as_ref();
+            let mut after_prompt = false;
             if in_prompt {
                 if s.starts_with("  ") {
                     batch.push(s);
+                    batch_slots.push(*slot);
                     continue;
                 }
                 in_prompt = false;
+                after_prompt = true;
             }
             if let Some(open) = fence {
                 if markdown::is_closing_fence(s, open) {
                     fence = None;
                 }
                 batch.push(s);
+                batch_slots.push(*slot);
                 continue;
             }
-            if ertangle_core::parse_prompt_line(s).is_some() {
+            let is_prompt = ertangle_core::parse_prompt_line(s).is_some();
+            // What a command printed hangs below it, without a gap.
+            let is_output = after_prompt && s.starts_with(ertangle_core::COMMAND_OUTPUT_MARK);
+            let gap = match (airy, after_prompt, is_prompt) {
+                // Prompts sent one after another belong to the same turn.
+                (true, true, _) => 1,
+                (true, false, true) => 2,
+                // Without a gap their bars would join and look like one prompt.
+                (false, true, true) => 1,
+                _ => 0,
+            };
+            if gap > 0 && !is_output && !s.trim().is_empty() {
+                out.flush(&mut batch, width, above, theme, &mut batch_slots);
+                out.space(gap, above);
+            }
+            if is_prompt {
                 in_prompt = true;
                 batch.push(s);
+                batch_slots.push(*slot);
             } else if let Some(line) = tool_line(crate::sanitize_display_text(s).as_ref(), theme) {
-                if !batch.is_empty() {
-                    let (b_lines, b_links, b_meta) = markdown::Renderer::with_theme(theme)
-                        .render_and_wrap_with_meta(&batch, width, base_line_idx + out.len());
-                    out.extend(b_lines);
-                    links.extend(b_links);
-                    row_meta.extend(b_meta);
-                    batch.clear();
+                out.flush(&mut batch, width, above, theme, &mut batch_slots);
+                // Folded activity takes one row. Summaries are owned, the agent's lines borrowed.
+                let folded = !filter.show_tools || matches!(l, Cow::Owned(_));
+                let (lines, mut meta) = if folded && s.starts_with("▸ ") {
+                    let row = markdown::WrapRowMeta::default();
+                    (vec![cut_line(line, width)], vec![row])
+                } else {
+                    markdown::wrap_line_with_meta(line, width)
+                };
+                let source = markdown::SourceLine::new(s, markdown::SourceKind::Text);
+                let source = std::sync::Arc::new(source);
+                for row in &mut meta {
+                    row.source = Some(std::sync::Arc::clone(&source));
                 }
-                let (wl, wm) = markdown::wrap_line_with_meta(line, width);
-                out.extend(wl);
-                row_meta.extend(wm);
+                out.lines.extend(lines);
+                out.meta.extend(meta);
             } else {
                 if let Some((open, _)) = markdown::open_fence(s) {
                     fence = Some(open);
                 }
                 batch.push(s);
+                batch_slots.push(*slot);
             }
         }
-        if !batch.is_empty() {
-            let (b_lines, b_links, b_meta) = markdown::Renderer::with_theme(theme)
-                .render_and_wrap_with_meta(&batch, width, base_line_idx + out.len());
-            out.extend(b_lines);
-            links.extend(b_links);
-            row_meta.extend(b_meta);
-        }
-        (out, links, row_meta)
+        out.flush(&mut batch, width, above, theme, &mut batch_slots);
+        (out.lines, out.links, out.meta)
     }
 }
 
@@ -3341,28 +3393,77 @@ pub(crate) fn build_transcript_lines(
     app: &App,
     id: &SessionId,
     width: usize,
-) -> (Vec<Line<'static>>, Vec<markdown::LinkTarget>) {
+) -> (
+    Vec<Line<'static>>,
+    Vec<markdown::LinkTarget>,
+    Vec<markdown::WrapRowMeta>,
+) {
     let theme = app.theme.clone();
     let buf = match app.state.transcripts.get(id) {
         Some(b) => b,
-        None => return (Vec::new(), Vec::new()),
+        None => return (Vec::new(), Vec::new(), Vec::new()),
     };
-    let active = app
-        .state
-        .sessions
-        .get(id)
-        .map(|s| s.active_tools.as_slice())
-        .unwrap_or(&[]);
-    let (lines, links, _) = render_transcript_slice(
+    let slots = transcript_time_slots(app, id, buf, 0, width);
+    let mut now = session_now(app, id);
+    if app.view == CenterView::Grid {
+        // The panes have no live row.
+        now = now.without_live_row();
+    }
+    render_transcript_slice(
         buf.iter(),
         app.raw_md,
         &app.transcript_filter(),
-        active,
-        width,
-        0,
+        now,
+        SliceLayout {
+            width,
+            airy: app.airy && app.view != CenterView::Grid,
+            above: Above::default(),
+            names: &sender_names(app),
+            slots: &slots,
+            first: 0,
+        },
         &theme,
-    );
-    (lines, links)
+    )
+}
+
+/// The date the prompt times are laid out for; `None` while they are switched off.
+pub(crate) fn prompt_time_day(app: &App) -> Option<jiff::civil::Date> {
+    app.prompt_times
+        .then(|| crate::prompt_time::today(ertangle_core::now_millis()))
+        .flatten()
+}
+
+/// The room kept for the prompt times of `buf` from line `from` on.
+fn transcript_time_slots(
+    app: &App,
+    id: &SessionId,
+    buf: &std::collections::VecDeque<String>,
+    from: usize,
+    width: usize,
+) -> TimeSlots {
+    let log = app
+        .prompt_times
+        .then(|| app.state.prompt_logs.get(id))
+        .flatten();
+    let room = width.saturating_sub(markdown::BAR_WIDTH);
+    TimeSlots::new(buf, from, log, room, ertangle_core::now_millis())
+}
+
+/// Draws the time of the prompt that starts on `line`, if it shows one.
+pub(crate) fn paint_prompt_time(
+    app: &App,
+    id: Option<&str>,
+    line: Line<'static>,
+    meta: Option<&markdown::WrapRowMeta>,
+    width: usize,
+) -> Line<'static> {
+    if !app.prompt_times {
+        return line;
+    }
+    let log = id.and_then(|id| app.state.prompt_logs.get(id));
+    let now = ertangle_core::now_millis();
+    let style = crate::ui::meta(&app.theme);
+    crate::prompt_time::paint(&line, meta, log, width, now, style).unwrap_or(line)
 }
 
 pub(crate) fn update_transcript_cache(
@@ -3379,20 +3480,35 @@ pub(crate) fn update_transcript_cache(
             return;
         }
     };
-    let active = app
+    // Not `session_now`: the cache is changed while this is borrowed.
+    let now = app
         .state
         .sessions
         .get(id)
-        .map(|s| s.active_tools.as_slice())
-        .unwrap_or(&[]);
+        .map_or_else(Now::default, Now::of);
     let curr_stamp = transcript_stamp(app, id);
     let filter = app.transcript_filter();
+    let airy = app.airy;
+    let names = sender_names(app);
+    let day = prompt_time_day(app);
+    let cached_from = app.md_cache.as_ref().map_or(0, |c| c.prefix_raw_len);
+    let layout = |first: usize, above: Above, slots| SliceLayout {
+        width,
+        airy,
+        above,
+        names: &names,
+        slots,
+        first,
+    };
 
     let can_incremental = if let Some(c) = &app.md_cache {
         c.session == *id
             && c.raw == app.raw_md
             && c.width == area_width
+            && c.airy == airy
             && c.filter == filter
+            && c.names == names
+            && c.day == day
             && buf.len() >= c.prefix_raw_len
             && (c.prefix_raw_len == 0 || {
                 let front_ok = buf.front().map_or(0, String::len) == c.prefix_front_len
@@ -3406,6 +3522,8 @@ pub(crate) fn update_transcript_cache(
         false
     };
 
+    let from = if can_incremental { cached_from } else { 0 };
+    let slots = transcript_time_slots(app, id, buf, from, width);
     let mut incremental_done = false;
     if can_incremental {
         if let Some(c) = app.md_cache.as_mut() {
@@ -3421,9 +3539,8 @@ pub(crate) fn update_transcript_cache(
                         buf.range(c.prefix_raw_len..new_safe),
                         app.raw_md,
                         &filter,
-                        &[],
-                        width,
-                        c.prefix_lines_count,
+                        Now::default(),
+                        layout(c.prefix_raw_len, Above::of(&c.lines), &slots),
                         &theme,
                     );
                     c.prefix_lines_count += mid_lines.len();
@@ -3448,9 +3565,8 @@ pub(crate) fn update_transcript_cache(
                 buf.range(c.prefix_raw_len..buf.len()),
                 app.raw_md,
                 &filter,
-                active,
-                width,
-                c.prefix_lines_count,
+                now,
+                layout(c.prefix_raw_len, Above::of(&c.lines), &slots),
                 &theme,
             );
             c.lines.extend(tail_lines);
@@ -3468,9 +3584,8 @@ pub(crate) fn update_transcript_cache(
                 buf.range(0..safe_boundary),
                 app.raw_md,
                 &filter,
-                &[],
-                width,
-                0,
+                Now::default(),
+                layout(0, Above::default(), &slots),
                 &theme,
             );
             let p_len = p_lines.len();
@@ -3480,9 +3595,8 @@ pub(crate) fn update_transcript_cache(
                 buf.range(safe_boundary..buf.len()),
                 app.raw_md,
                 &filter,
-                active,
-                width,
-                p_len,
+                now,
+                layout(safe_boundary, Above::of(&p_lines), &slots),
                 &theme,
             );
 
@@ -3491,8 +3605,14 @@ pub(crate) fn update_transcript_cache(
             p_meta.extend(t_meta);
             (p_lines, p_links, p_meta, p_len, p_links_len)
         } else {
-            let (all_lines, all_links, all_meta) =
-                render_transcript_slice(buf.iter(), app.raw_md, &filter, active, width, 0, &theme);
+            let (all_lines, all_links, all_meta) = render_transcript_slice(
+                buf.iter(),
+                app.raw_md,
+                &filter,
+                now,
+                layout(0, Above::default(), &slots),
+                &theme,
+            );
             (all_lines, all_links, all_meta, 0, 0)
         };
 
@@ -3514,7 +3634,10 @@ pub(crate) fn update_transcript_cache(
             stamp: curr_stamp,
             raw: app.raw_md,
             width: area_width,
+            airy,
             filter,
+            names,
+            day,
             lines,
             links,
             row_meta,
@@ -3545,10 +3668,14 @@ pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Ve
         .flatten()
         .map(|p| {
             let head = match p.from.as_deref() {
-                None => ertangle_core::USER_PROMPT_MARK.to_string(),
+                None => String::new(),
                 Some(f) => {
-                    let name = app.state.sessions.get(f).map_or(f, |s| s.label.as_str());
-                    format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK)
+                    let name = app
+                        .state
+                        .sessions
+                        .get(f)
+                        .map_or_else(|| f.to_string(), sender_name);
+                    format!("[{name}] ")
                 }
             };
             (head, p.text.as_str())
@@ -3559,19 +3686,20 @@ pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Ve
         .get(id)
         .into_iter()
         .flatten()
-        .map(|item| (ertangle_core::USER_PROMPT_MARK.to_string(), item.as_str()));
-    let mut out = dim_prompt_rows(app, pending, &tr!("等待送達 · S 立即送出"), width);
-    out.extend(dim_prompt_rows(app, queued, &tr!("排隊中"), width));
-    out
+        .map(|item| (String::new(), item.as_str()));
+    let mut prompts = dim_prompts(app, pending, &tr!("等待送達 · S 立即送出"), width);
+    prompts.extend(dim_prompts(app, queued, &tr!("排隊中"), width));
+    // A blank row keeps the bars of two prompts apart.
+    prompts.join(&Line::default())
 }
 
-/// One dimmed row per prompt (`head`, first line, `…` when it has more, `[tag]`), wrapped to `width`.
-fn dim_prompt_rows<'a>(
+/// The rows of each prompt, dimmed and behind a bar (`head`, first line, `…` when it has more, `[tag]`), wrapped to `width`.
+fn dim_prompts<'a>(
     app: &App,
     items: impl Iterator<Item = (String, &'a str)>,
     tag: &str,
     width: usize,
-) -> Vec<Line<'static>> {
+) -> Vec<Vec<Line<'static>>> {
     let dim = Style::default()
         .fg(app.theme.muted)
         .add_modifier(Modifier::DIM);
@@ -3592,7 +3720,7 @@ fn dim_prompt_rows<'a>(
             Span::styled(preview, dim),
             Span::styled(tag.clone(), dim),
         ]);
-        out.extend(markdown::wrap_line(line, width));
+        out.push(markdown::wrap_behind_bar(line, &[], 0, width, dim).0);
     }
     out
 }
@@ -3606,6 +3734,52 @@ fn transcript_osc8(app: &App, session: Option<&str>) -> Option<crate::hyperlink:
     Some(osc8)
 }
 
+/// The animated row below the transcript of a busy session: the call in flight with its time, or
+/// the latest thought. It is there before the first token arrives, and it is not part of the
+/// cached transcript because it changes with every frame.
+fn live_row(app: &App, id: &SessionId, width: usize) -> Option<Line<'static>> {
+    let session = app.state.sessions.get(id)?;
+    let now = Now::of(session);
+    let (label, time) = match now.live {
+        Live::Nothing => return None,
+        Live::Tool => {
+            let tool = crate::app::tool_in_flight(now.tools)?;
+            let secs = ertangle_core::now_millis().saturating_sub(tool.started_ms) / 1000;
+            (crate::app::tool_label(tool), format!(" ({secs}s)"))
+        }
+        Live::Thinking => (thinking_label(app, id), String::new()),
+    };
+    let label = crate::sanitize_display_text(&label).into_owned();
+    let room = width.saturating_sub(2).saturating_sub(time.width());
+    Some(Line::from(vec![
+        Span::styled(spinner_frame(), Style::default().fg(app.theme.success)),
+        Span::styled(
+            format!(" {}{time}", truncate_width(&label, room)),
+            crate::ui::meta(&app.theme),
+        ),
+    ]))
+}
+
+/// `思考中` with the latest thought, unless the transcript shows the thoughts themselves.
+fn thinking_label(app: &App, id: &SessionId) -> String {
+    let thought = app
+        .state
+        .transcripts
+        .get(id)
+        .filter(|_| !app.show_thoughts)
+        .and_then(|buf| {
+            buf.iter()
+                .rev()
+                .map_while(|line| crate::app::strip_thought_prefix(line))
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+        });
+    match thought {
+        Some(thought) => tr!("思考中 · {thought}", thought = thought),
+        None => tr!("思考中..."),
+    }
+}
+
 pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     let selected = app.selected_id();
@@ -3617,7 +3791,10 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             c.session != *id
                 || c.raw != app.raw_md
                 || c.width != area.width
+                || c.airy != app.airy
                 || c.filter != app.transcript_filter()
+                || c.names != sender_names(app)
+                || c.day != prompt_time_day(app)
                 || (c.stamp != transcript_stamp(app, id) && {
                     // Append-only update: throttle to avoid recomputing the entire cache on every streaming delta.
                     let due = app.last_rebuild.elapsed() >= MD_REBUILD_INTERVAL;
@@ -3645,73 +3822,60 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         crate::search::refresh(app);
     }
 
-    let queued_lines = selected
+    let mut queued_lines = selected
         .as_ref()
         .map(|id| queued_prompt_lines(app, id, inner_w))
         .unwrap_or_default();
     let md_len = app.md_cache.as_ref().map_or(0, |c| c.lines.len());
+    let ends_in_text = app
+        .md_cache
+        .as_ref()
+        .and_then(|c| c.lines.last())
+        .is_some_and(|l| !is_blank(l));
+    // Prompts on their way are a turn of their own.
+    if app.airy && ends_in_text && !queued_lines.is_empty() {
+        queued_lines.insert(0, Line::default());
+    }
 
-    // The title takes the first row.
-    let viewport = area.height.saturating_sub(1) as usize;
+    let head = view_head(app);
+    let viewport = usize::from(area.height.saturating_sub(head));
     let total = md_len.saturating_add(queued_lines.len());
     app.transcript_viewport = viewport;
     app.transcript_total = total;
     app.transcript_area = area;
     app.transcript_inner_w = inner_w;
 
-    // Always show an animated indicator while the selected session is busy with no tool
-    // in flight, even before the first token arrives. Rendering here keeps the markdown
-    // cache deterministic for unit tests.
-    let live_text = selected
-        .as_ref()
-        .and_then(|id| {
-            app.state
-                .sessions
-                .get(id)
-                .filter(|s| {
-                    s.status == SessionStatus::Busy && s.active_tools.iter().all(|t| t.launched)
-                })
-                .map(|_| id)
-        })
-        .filter(|_| app.transcript_scroll.is_none())
-        .map(|id| {
-            let preview = app
-                .state
-                .transcripts
-                .get(id)
-                .and_then(|buf| buf.back())
-                .and_then(|line| crate::app::strip_thought_prefix(line))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.chars().take(60).collect::<String>());
-            match preview {
-                Some(p) => format!("{} {} · {}", spinner_frame(), tr!("思考中"), p),
-                None => format!("{} {}", spinner_frame(), tr!("思考中...")),
-            }
-        });
+    let last_page = total.saturating_sub(viewport);
+    // Do not resume auto-follow while searching so new output doesn't scroll the current match away.
+    if app.search.is_none() && app.transcript_scroll.is_some_and(|o| o >= last_page) {
+        app.transcript_scroll = None;
+    }
+    // Scrolled up: the last row tells the way back.
+    let away =
+        viewport >= MIN_ROWS_FOR_JUMP && app.transcript_scroll.is_some_and(|o| o < last_page);
 
-    let content_viewport = if live_text.is_some() {
-        viewport.saturating_sub(1)
-    } else {
-        viewport
-    };
+    let live = selected
+        .as_ref()
+        .filter(|_| app.transcript_scroll.is_none())
+        .and_then(|id| live_row(app, id, inner_w));
+
+    // The indicator is set apart from the text above it, like a reply.
+    let live_gap = app.airy
+        && live.is_some()
+        && match queued_lines.last() {
+            Some(_) => true,
+            None => ends_in_text,
+        };
+    let bottom_rows = usize::from(live.is_some())
+        .saturating_add(usize::from(live_gap))
+        .saturating_add(usize::from(away));
+    let content_viewport = viewport.saturating_sub(bottom_rows);
     let max_off = total.saturating_sub(content_viewport);
     let off = match app.transcript_scroll {
-        Some(o) => {
-            let o = o.min(max_off);
-            // Do not resume auto-follow while searching so new output doesn't scroll the current match away.
-            if o >= max_off && app.search.is_none() {
-                app.transcript_scroll = None;
-            }
-            o
-        }
+        Some(o) => o.min(max_off),
         None => max_off,
     };
 
-    let pct = (off * 100)
-        .checked_div(max_off)
-        .map(|p| p.min(100))
-        .unwrap_or(100);
     let selected_session = selected
         .as_ref()
         .and_then(|id| app.state.sessions.get(id))
@@ -3723,7 +3887,6 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         app,
         selected_session.as_ref(),
         current_branch.as_deref(),
-        pct,
         usize::from(area.width),
     );
 
@@ -3747,6 +3910,8 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 Some(current) => crate::search::highlight(&line, current, &theme),
                 None => line,
             };
+            let meta = c.row_meta.get(idx);
+            let line = paint_prompt_time(app, selected.as_deref(), line, meta, inner_w);
             visible.push(line);
         }
     }
@@ -3758,34 +3923,41 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
     if visible.is_empty() {
         visible.push(Line::styled(
-            tr!("這裡會顯示 agent 的輸出。按 i 輸入 prompt、n 建立 session、g 切換 Diff 視圖。"),
+            if selected.is_some() {
+                tr!("這裡會顯示 agent 的輸出。")
+            } else {
+                tr!("尚無 session。按 n 建立，或按 i 直接輸入 prompt。")
+            },
             Style::default().fg(theme.muted),
         ));
     }
 
-    if let Some(text) = live_text {
+    if let Some(live) = live {
+        if live_gap && !visible.is_empty() {
+            visible.push(Line::default());
+        }
         if visible.len() < viewport {
-            let live = Line::styled(
-                text,
-                Style::default()
-                    .fg(theme.accent)
-                    .add_modifier(Modifier::ITALIC),
-            );
             visible.push(live);
         }
     }
 
-    let para = Paragraph::new(visible).block(panel_block(&theme, false).title(title));
-    f.render_widget(para, area);
+    f.render_widget(panel_block(&theme, false).title(title), area);
     app.transcript_offset = off;
-    // Below the title row, after the padding column and before the scrollbar.
-    let body = Rect::new(
-        area.x.saturating_add(1),
-        area.y.saturating_add(1),
-        area.width.saturating_sub(2),
-        u16::try_from(content_viewport).unwrap_or(u16::MAX),
-    )
+    // Below the title and its gap, after the padding column and before the scrollbar.
+    let text_area = Rect {
+        x: area.x.saturating_add(1),
+        y: area.y.saturating_add(head),
+        width: area.width.saturating_sub(2),
+        height: area.height.saturating_sub(head),
+    }
     .intersection(area);
+    f.render_widget(Paragraph::new(visible), text_area);
+    let body = Rect {
+        height: u16::try_from(content_viewport)
+            .unwrap_or(u16::MAX)
+            .min(text_area.height),
+        ..text_area
+    };
     crate::hover::paint_transcript(app, f.buffer_mut(), body, off);
     if let (Some(osc8), Some(c)) = (transcript_osc8(app, selected.as_deref()), &app.md_cache) {
         let cwd = selected_session
@@ -3804,60 +3976,78 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 
     if total > content_viewport {
-        let mut sb_state = ScrollbarState::new(max_off).position(off);
         let sb_area = Rect {
             x: area.x + area.width.saturating_sub(1),
-            y: area.y + 1,
+            y: text_area.y,
             width: 1,
-            height: area.height.saturating_sub(1),
+            height: text_area.height,
         };
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .begin_symbol(None)
-                .end_symbol(None),
-            sb_area,
-            &mut sb_state,
-        );
+        render_scrollbar(f, sb_area, max_off, off, &theme);
     }
+    app.jump_area = if away {
+        draw_jump_to_latest(f, text_area, app)
+    } else {
+        Rect::default()
+    };
 }
 
-/// Title row of the Transcript, most important first: who it is (project when the scope spans
-/// several, label, branch), then context usage, agent and model, cost, background processes,
-/// effort, role, permission, scroll position, and the transport last.
+/// Fewest rows of transcript that leave one for the way back to the latest output.
+const MIN_ROWS_FOR_JUMP: usize = 3;
+
+/// The way back to the latest output, in the last row of `area` where the live row stands while
+/// following. Returns where it can be clicked.
+fn draw_jump_to_latest(f: &mut TuiFrame, area: Rect, app: &App) -> Rect {
+    // `End` moves the cursor of the input while typing.
+    let text = if app.mode == Mode::Normal {
+        tr!("↓ 回到最新 (End)")
+    } else {
+        tr!("↓ 回到最新")
+    };
+    let width = u16::try_from(text.width())
+        .unwrap_or(u16::MAX)
+        .min(area.width);
+    let hint = Rect {
+        y: area.bottom().saturating_sub(1),
+        width,
+        height: 1,
+        ..area
+    }
+    .intersection(area);
+    f.render_widget(
+        Paragraph::new(Line::styled(text, crate::ui::meta(&app.theme))),
+        hint,
+    );
+    hint
+}
+
+/// Title row of the Transcript: who it is (project when the scope spans several, label), context
+/// usage and model. Everything else appears only while it is out of the ordinary: an unusual
+/// branch, a limit, a low cache hit rate, a cold cache, background processes, a permission that
+/// is not `auto`. The quota panel lists the full details.
 /// Parts that do not fit in `width` columns are dropped whole from the end.
 pub(crate) fn transcript_title(
     app: &App,
     session: Option<&ertangle_core::Session>,
     branch: Option<&str>,
-    pct: usize,
     width: usize,
 ) -> Line<'static> {
-    transcript_title_at(
-        app,
-        session,
-        branch,
-        pct,
-        width,
-        ertangle_core::now_millis(),
-    )
+    transcript_title_at(app, session, branch, width, ertangle_core::now_millis())
 }
 
 pub(crate) fn transcript_title_at(
     app: &App,
     session: Option<&ertangle_core::Session>,
     branch: Option<&str>,
-    pct: usize,
     width: usize,
     now_ms: u64,
 ) -> Line<'static> {
     let theme = &app.theme;
     let Some(s) = session else {
-        return Line::styled(
-            tr!(" (尚無 session：按 n 建立，或直接輸入 prompt) "),
-            Style::default().fg(theme.muted),
-        );
+        // The empty state below says what to do.
+        return Line::default();
     };
-    let muted = Style::default().fg(theme.muted);
+    let muted = crate::ui::meta(theme);
+    let warn = Style::default().fg(theme.warn);
     let mut parts: Vec<(String, Style)> = Vec::new();
     if app.effective_project_scope().is_none() {
         parts.push((
@@ -3866,77 +4056,48 @@ pub(crate) fn transcript_title_at(
         ));
     }
     parts.push((
-        s.label.clone(),
+        s.display_name().to_string(),
         panel_title_style(theme, app.sidebar_focus.is_none()),
     ));
-    if let Some(b) = branch {
-        parts.push((format!("@{b}"), muted));
-    }
     if let Some(c) = s.context {
-        parts.push((format!("ctx {}", c.short()), muted));
+        parts.push((format!("ctx {}", c.short()), context_style(&c, theme)));
     }
-    let mut model = s.kind.id().to_string();
-    if let Some(m) = s.model.as_deref().filter(|m| !m.is_empty()) {
-        model.push(':');
-        model.push_str(m);
-    }
-    parts.push((model, muted));
+    parts.push((model_name(s), muted));
     if let Some(hit) = s.limit_hit.filter(|_| s.is_stopped_at_limit()) {
         parts.push((hit.describe(), Style::default().fg(theme.error)));
-    } else {
-        match s.limit_usage() {
-            Some((usage, pct)) => {
-                let color = if pct >= ertangle_daemon::config::DEFAULT_BUDGET_WARN_PERCENT {
-                    theme.warn
-                } else {
-                    theme.muted
-                };
-                parts.push((usage, Style::default().fg(color)));
-            }
-            None => parts.push((format!("${:.4}", s.cost.usd), muted)),
-        }
+    } else if let Some((usage, _)) = s
+        .limit_usage()
+        .filter(|(_, pct)| *pct >= ertangle_daemon::config::DEFAULT_BUDGET_WARN_PERCENT)
+    {
+        parts.push((usage, warn));
     }
-    if let Some(cache_pct) = s.cost.cache_hit_percent() {
-        let color = if s.cost.is_cache_hit_low() {
-            theme.warn
-        } else {
-            theme.muted
-        };
-        parts.push((format!("CR {cache_pct}%"), Style::default().fg(color)));
+    if let Some(cache_pct) = s
+        .cost
+        .cache_hit_percent()
+        .filter(|_| s.cost.is_cache_hit_low())
+    {
+        parts.push((format!("CR {cache_pct}%"), warn));
     }
     if app.is_cache_cold_hint(s, now_ms) {
-        parts.push(("cold".to_string(), Style::default().fg(theme.warn)));
+        parts.push(("cold".to_string(), warn));
     }
     if !s.bg_procs.is_empty() {
         let count = s.bg_procs.len();
         let name = s.bg_procs.first().map_or("", |p| p.name.as_str());
         let more = if count > 1 { "…" } else { "" };
-        let color = if s.status == SessionStatus::Idle {
-            theme.warn
+        let style = if s.status == SessionStatus::Idle {
+            warn
         } else {
-            theme.muted
+            muted
         };
-        parts.push((
-            format!("bg:{count} ({name}{more})"),
-            Style::default().fg(color),
-        ));
-    }
-    if let Some(e) = s.effort.as_deref().filter(|e| !e.is_empty()) {
-        parts.push((format!("effort {e}"), muted));
-    }
-    if s.role != ertangle_core::Role::Worker || s.parent.is_some() {
-        parts.push((format!("role {}", s.role.id()), muted));
+        parts.push((format!("bg:{count} ({name}{more})"), style));
     }
     if s.permission != PermissionPolicy::Auto {
         parts.push((format!("perm {}", s.permission.id()), muted));
     }
-    parts.push((format!("{pct}%"), muted));
-    let transport = if s.transport.is_empty() {
-        "-"
-    } else {
-        &s.transport
-    };
-    parts.push((transport.to_string(), muted));
+    if let Some(b) = branch.filter(|b| is_unusual_branch(b, &s.label)) {
+        parts.push((format!("@{b}"), muted));
+    }
 
     // Leading space, the parts joined by " · ", one trailing space left free.
     let budget = width.saturating_sub(2);
@@ -3961,6 +4122,35 @@ pub(crate) fn transcript_title_at(
         spans.push(Span::styled(text, style));
     }
     Line::from(spans)
+}
+
+/// Colour of the context usage: muted until the window is nearly full.
+pub(crate) fn context_style(
+    usage: &ertangle_core::ContextUsage,
+    theme: &crate::theme::Theme,
+) -> Style {
+    match usage.percent() {
+        Some(p) if p >= 92.0 => Style::default().fg(theme.error),
+        Some(p) if p >= 80.0 => Style::default().fg(theme.warn),
+        _ => crate::ui::meta(theme),
+    }
+}
+
+/// Model of `s`, or its agent when it reports none. The agent is added only when the model name
+/// does not already say it (`codex:gpt-5`, but `claude-sonnet-4-5`).
+pub(crate) fn model_name(s: &ertangle_core::Session) -> String {
+    let agent = s.kind.id();
+    match s.model.as_deref().filter(|m| !m.is_empty()) {
+        Some(m) if m.starts_with(agent) => m.to_string(),
+        Some(m) => format!("{agent}:{m}"),
+        None => agent.to_string(),
+    }
+}
+
+/// Whether the branch tells more than the session name does: not the main branch, nor the
+/// worktree branch named after the session.
+pub(crate) fn is_unusual_branch(branch: &str, label: &str) -> bool {
+    !matches!(branch, "main" | "master") && !branch.ends_with(label)
 }
 
 pub(crate) fn diff_line_style(l: &str, theme: &crate::theme::Theme) -> Style {
@@ -3990,8 +4180,8 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
     let title = match app.selected_id() {
         Some(id) => match app.state.sessions.get(&id) {
             Some(s) => tr!(
-                " Diff: {label} ({branch})  {file_part}+{added} -{removed}  ·  j/k 選行 · {{/}} hunk · (/) 檔案 · Enter 摺疊 · X 退回 · c 註解 · M 合併 ",
-                label = s.label,
+                " Diff: {label} ({branch})  {file_part}+{added} -{removed} ",
+                label = s.display_name(),
                 branch = s.branch.as_deref().unwrap_or("main"),
                 file_part = file_part,
                 added = app.diff_added,
@@ -4010,7 +4200,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
 
     let items: Vec<ListItem> = if app.diff_lines.is_empty() {
         vec![ListItem::new(Line::styled(
-            tr!("(尚無 diff 資料，按 r 重新載入)"),
+            tr!("尚無 diff 資料，按 r 重新載入。"),
             Style::default().fg(theme.muted),
         ))]
     } else {
@@ -4049,7 +4239,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
     }
     // The right padding column is the scrollbar's.
     let block = panel_block(&theme, false)
-        .padding(ratatui::widgets::Padding::horizontal(1))
+        .padding(ratatui::widgets::Padding::new(1, 1, view_gap(app), 0))
         .title(Line::styled(
             title,
             panel_title_style(&theme, app.sidebar_focus.is_none()),
@@ -4058,34 +4248,24 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
     // new line number, text) into a block of its own colour.
     let list = List::new(items)
         .block(block)
-        .highlight_style(
-            Style::default()
-                .bg(theme.surface)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▸ ");
+        .highlight_style(theme.selection())
+        .highlight_symbol(Line::styled("▌ ", Style::default().fg(theme.accent)));
     f.render_stateful_widget(list, area, &mut list_state);
 
-    // The title takes the first row.
-    let viewport = area.height.saturating_sub(1) as usize;
+    // The title and its gap take the first rows.
+    let head = view_head(app);
+    let viewport = usize::from(area.height.saturating_sub(head));
     let total = app.diff_lines.len();
     if total > viewport {
         let max_off = total - viewport;
         let pos = app.diff_cursor.saturating_sub(viewport / 2).min(max_off);
-        let mut sb_state = ScrollbarState::new(max_off).position(pos);
         let sb_area = Rect {
             x: area.x + area.width.saturating_sub(1),
-            y: area.y + 1,
+            y: area.y + head,
             width: 1,
-            height: area.height.saturating_sub(1),
+            height: area.height.saturating_sub(head),
         };
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .begin_symbol(None)
-                .end_symbol(None),
-            sb_area,
-            &mut sb_state,
-        );
+        render_scrollbar(f, sb_area, max_off, pos, &theme);
     }
 }
 
@@ -4094,7 +4274,7 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
     let mut lines: Vec<Line> = Vec::new();
     if app.worktrees.is_empty() {
         lines.push(Line::styled(
-            tr!("(目前沒有獨立 worktree；建立 session 時開啟 --worktree 或按 Ctrl-T)"),
+            tr!("目前沒有獨立 worktree。建立 session 時按 Ctrl-T 開啟。"),
             Style::default().fg(theme.muted),
         ));
     } else {
@@ -4102,7 +4282,13 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
             let state_tag = if wt.live { "● live" } else { "✓ exited" };
             lines.push(Line::from(vec![
                 Span::styled(
-                    format!("{:<20} ", wt.label),
+                    format!(
+                        "{:<20} ",
+                        app.state
+                            .sessions
+                            .get(&wt.session)
+                            .map_or(wt.label.as_str(), |s| s.display_name())
+                    ),
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
@@ -4113,7 +4299,7 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
             ]));
         }
     }
-    let block = panel_block(&theme, false).title(Line::styled(
+    let block = view_block(&theme, view_gap(app)).title(Line::styled(
         " Worktrees ",
         panel_title_style(&theme, app.sidebar_focus.is_none()),
     ));
@@ -4125,7 +4311,7 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
 
 pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     let theme = app.theme.clone();
-    // A line on top carrying the title, one column of padding on the left.
+    // The title on top, one column of padding on the left.
     let inner_w = area.width.saturating_sub(1) as usize;
     let inner_h = area.height.saturating_sub(1) as usize;
     let mut lines: Vec<Line> = Vec::new();
@@ -4136,10 +4322,8 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         let q_budget = inner_w.saturating_sub(10).max(12);
         lines.push(Line::from(vec![
             Span::styled(
-                tr!("⏸ 提問 "),
-                Style::default()
-                    .fg(theme.accent)
-                    .add_modifier(Modifier::BOLD),
+                tr!("◆ 提問 "),
+                Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
             ),
             Span::raw(truncate_width(
                 &tr!(
@@ -4162,7 +4346,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         let p_budget = inner_w.saturating_sub(10).max(12);
         lines.push(Line::from(vec![
             Span::styled(
-                tr!("⏸ 核准 "),
+                tr!("◆ 核准 "),
                 Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
             ),
             Span::raw(truncate_width(&crate::approval::summary(p), p_budget)),
@@ -4208,14 +4392,16 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
             shown += 1;
         }
         let hidden_tasks = task_ids.len().saturating_sub(shown);
-        let div = if hidden_tasks > 0 {
-            let note = format!("─ +{hidden_tasks} ");
-            let note_w = UnicodeWidthStr::width(note.as_str());
-            format!("{note}{}", "─".repeat(inner_w.saturating_sub(note_w)))
+        let note = if hidden_tasks > 0 {
+            format!("+{hidden_tasks} ")
         } else {
-            "─".repeat(inner_w.max(1))
+            String::new()
         };
-        lines.push(Line::styled(div, Style::default().fg(theme.muted)));
+        let rule = "─".repeat(inner_w.saturating_sub(note.width()));
+        lines.push(Line::from(vec![
+            Span::styled(note, crate::ui::meta(&theme)),
+            Span::styled(rule, Style::default().fg(theme.rule)),
+        ]));
     }
 
     let h = inner_h.saturating_sub(lines.len());
@@ -4227,7 +4413,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         app.state
             .sessions
             .get(sid)
-            .map(|s| s.label.clone())
+            .map(|s| s.display_name().to_string())
             .unwrap_or_else(|| short(sid))
     };
     for m in msgs.iter().skip(start) {
@@ -4273,28 +4459,52 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     } else {
         " Bus / Tasks ".to_string()
     };
-    // Below the Flow pane: the line dividing the two panels carries the title.
-    let block = Block::default()
-        .borders(Borders::TOP)
-        .border_style(Style::default().fg(theme.border))
-        .padding(ratatui::widgets::Padding::left(1))
-        .title(Line::styled(title, panel_title_style(&theme, false)));
+    let block =
+        panel_block(&theme, false).title(Line::styled(title, panel_title_style(&theme, false)));
     let para = Paragraph::new(lines)
         .block(block)
         .wrap(Wrap { trim: false });
     f.render_widget(para, area);
 }
 
-/// Draw the vertical line on the left edge of a right-hand column and return the area right of
-/// it.
+/// Vertical line in column `x` over the height of `area`, joined by the line above the input.
+fn draw_divider(f: &mut TuiFrame, area: Rect, x: u16, color: Color, app: &mut App) {
+    let column = Rect {
+        x,
+        width: 1,
+        ..area
+    }
+    .intersection(area);
+    if column.is_empty() {
+        return;
+    }
+    app.panel_dividers.push(x);
+    let style = Style::default().fg(color);
+    let line: Vec<Line> = (0..column.height)
+        .map(|_| Line::styled("│", style))
+        .collect();
+    f.render_widget(Paragraph::new(line), column);
+}
+
+/// The docked right column inside `area`: a faint line in the gap divides it from the transcript.
 fn right_column(f: &mut TuiFrame, area: Rect, app: &mut App) -> Rect {
+    let gap = crate::ui::PANEL_GAP.min(area.width);
+    let x = area.x.saturating_add(gap).saturating_sub(1);
+    draw_divider(f, area, x, app.theme.rule, app);
+    Rect {
+        x: area.x.saturating_add(gap),
+        width: area.width.saturating_sub(gap),
+        ..area
+    }
+}
+
+/// The right column when it covers the transcript: draw a vertical line where it starts and return
+/// the area right of it.
+fn overlay_column(f: &mut TuiFrame, area: Rect, app: &mut App) -> Rect {
     if area.width == 0 {
         return area;
     }
-    app.panel_dividers.push(area.x);
-    let style = Style::default().fg(app.theme.border);
-    let line: Vec<Line> = (0..area.height).map(|_| Line::styled("│", style)).collect();
-    f.render_widget(Paragraph::new(line), Rect { width: 1, ..area });
+    draw_divider(f, area, area.x, app.theme.border, app);
     Rect {
         x: area.x.saturating_add(1),
         width: area.width.saturating_sub(1),
@@ -4312,24 +4522,21 @@ fn draw_right_flow_and_bus(f: &mut TuiFrame, area: Rect, app: &App) {
             crate::flow::draw_flow_pane(f, top, app);
         }
         if let Some(&bottom) = chunks.get(1) {
-            draw_bus(f, bottom, app);
-            // Join the dividing line to the column's vertical line.
-            let x = bottom.x.saturating_sub(1);
-            if let Some(cell) = f
-                .buffer_mut()
-                .cell_mut((x, bottom.y))
-                .filter(|c| c.symbol() == "│")
-            {
-                cell.set_symbol("├");
-            }
+            // A blank row divides the two panels.
+            let bus = Rect {
+                y: bottom.y.saturating_add(1),
+                height: bottom.height.saturating_sub(1),
+                ..bottom
+            };
+            draw_bus(f, bus, app);
         }
     } else {
         crate::flow::draw_flow_pane(f, area, app);
     }
 }
 
-/// Title of the spawn input box, fitted to `max_width` display columns. Key hints are dropped
-/// first, then the cwd; whatever still overflows is clipped by the border widget.
+/// Title of the spawn input box, fitted to `max_width` display columns. The cwd is dropped
+/// first; whatever still overflows is clipped.
 pub(crate) fn spawn_title(app: &App, max_width: usize) -> String {
     use unicode_width::UnicodeWidthStr;
     let multi = app.has_multiple_hosts();
@@ -4380,29 +4587,18 @@ pub(crate) fn spawn_title(app: &App, max_width: usize) -> String {
         }
         None => vec![tr!("spawn：<agent[:model]> <prompt>")],
     };
-    let mut hints = Vec::new();
-    if multi {
-        hints.push(tr!("Ctrl-O 主機"));
-    }
-    hints.push(tr!(
-        "Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort"
-    ));
-
-    let join = |cwd: Option<&String>, hints: &[String]| {
+    let join = |cwd: Option<&String>| {
         let parts: Vec<&str> = head
             .iter()
             .chain(cwd)
             .chain(&body)
-            .chain(hints)
             .map(String::as_str)
             .collect();
         format!(" {} ", parts.join(" · "))
     };
-    let fits = |title: &String| title.width() <= max_width;
-    Some(join(cwd.as_ref(), &hints))
-        .filter(fits)
-        .or_else(|| Some(join(cwd.as_ref(), &[])).filter(fits))
-        .unwrap_or_else(|| join(None, &[]))
+    Some(join(cwd.as_ref()))
+        .filter(|title| title.width() <= max_width)
+        .unwrap_or_else(|| join(None))
 }
 
 /// Last path component, or the whole string when there is none (e.g. `/`).
@@ -4430,9 +4626,9 @@ const DRAFT_PREVIEW_WIDTH: usize = 40;
 /// Colour of the lines around the input and of its prompt: nudges and input modes colour them,
 /// plain Normal mode is quiet (`None`).
 fn input_state_color(app: &App) -> Option<Color> {
-    if app.mode != Mode::Normal {
+    if app.mode.types_in_box() {
         Some(app.theme.accent)
-    } else if app.input_nudging() {
+    } else if app.mode == Mode::Normal && app.input_nudging() {
         Some(app.theme.warn)
     } else {
         None
@@ -4450,42 +4646,15 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     } else {
         String::new()
     };
-    let title = match app.mode {
-        Mode::Normal if nudging => tr!(" 請先按 {keys} 才能輸入 ", keys = keys),
-        Mode::Normal => tr!(" 輸入 (i 輸入 · ? 說明) "),
-        Mode::Help => tr!(" 說明 "),
-        Mode::Settings => tr!(" 設定 "),
-        Mode::Qr => tr!(" QR Code "),
-        Mode::Quota => tr!(" 額度 "),
-        Mode::Ps => tr!(" 處理程序 "),
-        Mode::Hosts => tr!(" 主機 "),
-        Mode::PairCode => crate::xhost::prompt_title(app),
-        Mode::Prompt => match app
-            .selected_id()
-            .and_then(|id| app.state.queues.get(&id).map(Vec::len))
-            .unwrap_or(0)
-        {
-            0 => format!(
-                " {to}{}",
-                tr!("prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊 · Ctrl-T 換 session) ")
-            ),
-            n => format!(
-                " {to}{}",
-                tr!(
-                    "prompt (排隊 {n} 則 · Alt-Enter 再排 · Ctrl-T 換 session) ",
-                    n = n
-                )
-            ),
-        },
+    // Only these modes type in the box; an overlay leaves it as it was.
+    let typing = app.mode.types_in_box();
+    let look = if typing { &app.mode } else { &Mode::Normal };
+    let title = match look {
         Mode::Spawn => spawn_title(app, crate::inputbox::text_width(area.width)),
-        Mode::Menu => tr!(" 選單 "),
-        Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),
-        Mode::Message => format!(" {to}message "),
-        Mode::Review => format!(" {to}{}", tr!("review 註解 ")),
-        Mode::Command if app.command_slash => crate::commands::slash_line_title(app),
-        Mode::Command => tr!(" ertangle 命令 (Tab 自動完成) "),
-        Mode::Jump => tr!(" 跳轉 session "),
-        Mode::Search => tr!(" 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "),
+        Mode::Prompt if to.is_empty() => "prompt".to_string(),
+        Mode::Message if to.is_empty() => "message".to_string(),
+        Mode::Review if to.is_empty() => tr!("review 註解"),
+        _ => to.clone(),
     };
     let state_color = input_state_color(app);
     let style = match state_color {
@@ -4494,10 +4663,19 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     };
     let text_area = crate::inputbox::text_area(area);
 
+    // The text of the command line is typed on the bottom line; the box stays as it was.
+    let on_command_line = app.mode.is_command_line();
+    let (input, cursor) = if on_command_line {
+        (String::new(), 0)
+    } else {
+        let (text, cursor) = app.box_text();
+        (text.to_string(), cursor)
+    };
+
     // Soft-wrap layout; when exceeding MAX_ROWS, show only the window around the cursor.
     let inner_w = usize::from(text_area.width);
-    let rows = crate::inputbox::rows(&app.input, inner_w);
-    let (cur_row, cursor_col) = crate::inputbox::cursor_pos(&app.input, &rows, app.input_cursor);
+    let rows = crate::inputbox::rows(&input, inner_w);
+    let (cur_row, cursor_col) = crate::inputbox::cursor_pos(&input, &rows, cursor);
     let visible_rows = usize::from(text_area.height).max(1);
     let first = (cur_row + 1)
         .saturating_sub(visible_rows)
@@ -4507,14 +4685,14 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .iter()
         .skip(first)
         .take(visible_rows)
-        .map(|r| crate::inputbox::row_line(&app.input, *r, sel))
+        .map(|r| crate::inputbox::row_line(&input, *r, sel))
         .collect();
 
     // The mode hint is the placeholder of an empty input, and sits on the separator once there
     // is text, so it stays visible while typing.
     let hint = title.trim().to_string();
     let mut separator_hint = None;
-    if app.input.is_empty() {
+    if input.is_empty() {
         let selected = app.selected_id().and_then(|id| app.state.sessions.get(&id));
         let at_limit = selected
             .filter(|s| s.is_stopped_at_limit())
@@ -4525,7 +4703,16 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
         let is_cold =
             selected.is_some_and(|s| app.is_cache_cold_hint(s, ertangle_core::now_millis()));
-        let (placeholder, color) = match app.mode {
+        let (placeholder, color) = match *look {
+            _ if on_command_line => (
+                draft.map_or_else(String::new, |text| {
+                    tr!(
+                        "草稿：{text}",
+                        text = truncate_width(&text, DRAFT_PREVIEW_WIDTH)
+                    )
+                }),
+                theme.muted,
+            ),
             Mode::Normal if at_limit.is_some() => (
                 tr!(
                     "{what}，按 Enter 處理",
@@ -4549,11 +4736,8 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 ),
                 theme.muted,
             ),
-            Mode::Normal => (
-                tr!("按 {keys} 開始輸入，? 看說明", keys = keys),
-                theme.muted,
-            ),
-            _ if is_cold && app.mode == Mode::Prompt => (
+            Mode::Normal => (tr!("按 {keys} 開始輸入", keys = keys), theme.muted),
+            Mode::Prompt if is_cold => (
                 format!(
                     "{to}{}",
                     tr!("閒置已久，下一則訊息會較耗額度，建議開新 Session")
@@ -4563,7 +4747,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             _ => (hint, theme.muted),
         };
         visible = vec![Line::styled(placeholder, Style::default().fg(color))];
-    } else if app.mode != Mode::Normal {
+    } else if typing {
         separator_hint = Some(hint);
     }
 
@@ -4574,13 +4758,10 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         ..text_area
     };
     let prompt_color = state_color.unwrap_or(theme.muted);
+    // ASCII, so it comes from the same font as the text and sits on its baseline.
     f.render_widget(
         Paragraph::new(Line::styled(
-            match app.mode {
-                Mode::Command if app.command_slash => " / ",
-                Mode::Command => " : ",
-                _ => " › ",
-            },
+            "  > ",
             Style::default()
                 .fg(prompt_color)
                 .add_modifier(Modifier::BOLD),
@@ -4591,7 +4772,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     // Place the terminal cursor at the text so IME preedit anchors here.
     // `Normal` mode has no cursor; pair with hint text so the user knows to press i or Enter first.
-    if app.mode != Mode::Normal && text_area.width > 0 && text_area.height > 0 {
+    if typing && text_area.width > 0 && text_area.height > 0 {
         let x = text_area
             .x
             .saturating_add(cursor_col as u16)
@@ -4601,7 +4782,8 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 }
 
-/// The line above the input: plain border colour, or the state colour with the mode hint.
+/// The line above the input: plain border colour, or the state colour, with a quiet note of who
+/// gets the text.
 fn draw_input_separator(
     f: &mut TuiFrame,
     area: Rect,
@@ -4619,12 +4801,7 @@ fn draw_input_separator(
     if let Some(hint) = hint.filter(|_| width > 6) {
         let hint = truncate_width(&hint, width.saturating_sub(4));
         push_span(&mut spans, &mut used, "─ ", Style::default().fg(color));
-        push_span(
-            &mut spans,
-            &mut used,
-            hint,
-            Style::default().fg(color).add_modifier(Modifier::BOLD),
-        );
+        push_span(&mut spans, &mut used, hint, crate::ui::meta(&app.theme));
         push_span(&mut spans, &mut used, " ", Style::default());
     }
     let rest = "─".repeat(width.saturating_sub(used));
@@ -4640,46 +4817,120 @@ fn draw_input_separator(
     }
 }
 
+/// The line that closes the input box, in the colour of the one above it.
+fn draw_input_bottom(f: &mut TuiFrame, area: Rect, app: &App) {
+    let color = input_state_color(app).unwrap_or(app.theme.border);
+    let line = "─".repeat(usize::from(area.width));
+    f.render_widget(
+        Paragraph::new(Line::styled(line, Style::default().fg(color))),
+        area,
+    );
+}
+
+/// The bottom line while ertangle itself is operated: what is typed on the left, the status and
+/// the keys on the right as far as they fit.
+fn draw_command_line(f: &mut TuiFrame, area: Rect, app: &mut App) {
+    let theme = app.theme.clone();
+    let (label, keys) = match app.mode {
+        Mode::Search => (tr!("搜尋："), tr!("Enter／↓ 下一個 · ↑ 上一個 · Esc 離開")),
+        Mode::Jump => (tr!("跳轉 session："), tr!("Enter 前往 · Esc 取消")),
+        Mode::PairCode => (
+            format!("{} ", crate::xhost::prompt_title(app)),
+            tr!("Enter 送出 · Esc 取消"),
+        ),
+        _ => (":".to_string(), tr!("Tab 自動完成 · Esc 取消")),
+    };
+    let status = match app.mode {
+        Mode::Search => crate::search::status_text(app).unwrap_or_default(),
+        _ => app.status.clone(),
+    };
+    let total = usize::from(area.width);
+    let label = format!("  {label}");
+    let label = truncate_width(&label, total.saturating_sub(8).max(2));
+    let label_w = label.width();
+    // The cursor may stand behind the text.
+    let room = total.saturating_sub(label_w);
+    let free = room.saturating_sub(app.input.width().saturating_add(1));
+
+    let mut right: Vec<Span> = Vec::new();
+    let mut right_w = 0usize;
+    for (text, style) in [(status, Style::default()), (keys, crate::ui::meta(&theme))] {
+        // Two columns before each part, one after the last.
+        let w = text.width().saturating_add(2);
+        if text.is_empty() || right_w.saturating_add(w).saturating_add(1) > free {
+            continue;
+        }
+        right.push(Span::styled(format!("  {text}"), style));
+        right_w = right_w.saturating_add(w);
+    }
+
+    // The last column stays blank next to the hints.
+    let text_w = room.saturating_sub(right_w.saturating_add(usize::from(right_w > 0)));
+    let shown = crate::inputbox::line_window(&app.input, text_w, app.input_cursor);
+    let text_area = Rect {
+        x: area
+            .x
+            .saturating_add(u16::try_from(label_w).unwrap_or(area.width)),
+        width: u16::try_from(text_w).unwrap_or(0),
+        ..area
+    };
+    app.command_area = text_area;
+    app.command_first = shown.start;
+    let accent = Style::default()
+        .fg(theme.accent)
+        .add_modifier(Modifier::BOLD);
+    f.render_widget(Paragraph::new(Line::styled(label, accent)), area);
+    let sel = crate::inputbox::selection_range(app.input_sel);
+    f.render_widget(
+        Paragraph::new(crate::inputbox::row_line(&app.input, shown, sel)),
+        text_area,
+    );
+    if right_w > 0 {
+        let hints = Rect {
+            x: text_area.right(),
+            width: area.right().saturating_sub(text_area.right()),
+            ..area
+        };
+        f.render_widget(Paragraph::new(Line::from(right)), hints);
+    }
+    if text_area.width > 0 && text_area.height > 0 {
+        let (_, col) = crate::inputbox::cursor_pos(&app.input, &[shown], app.input_cursor);
+        let x = text_area
+            .x
+            .saturating_add(u16::try_from(col).unwrap_or(0))
+            .min(text_area.right().saturating_sub(1));
+        f.set_cursor_position((x, text_area.y));
+    }
+}
+
 pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
     let theme = app.theme.clone();
-    let hints = match app.view {
-        CenterView::Transcript => tr!("  i 輸入  ? 說明  Space 選單  : 命令  q 離開"),
-        CenterView::Diff => tr!("  ? 說明  e 編輯  c 註解  M 合併  q 離開"),
-        CenterView::Worktrees => tr!("  ? 說明  M 合併  G 清理  q 離開"),
-        CenterView::Tasks => {
-            tr!("  j/k 選任務  Enter 跳到負責人  x 刪除  :task-status <狀態>  ? 說明")
-        }
-        CenterView::Flow => {
-            tr!("  j/k 選 session  Enter 開逐字稿  l 圖／清單  Esc/F 返回  E 顯示已結束")
-        }
-        CenterView::Grid => tr!("  1-4/點擊 選格 (每頁 4 個)  Enter/V 回單一逐字稿  ? 說明"),
-    };
     let notice = crate::notice::current(app).map(|n| {
         Span::styled(
-            format!(" {} ", n.text()),
+            format!("  {}  ", n.text()),
             Style::default()
                 .fg(theme.badge_fg(theme.surface))
                 .bg(theme.surface)
                 .add_modifier(Modifier::BOLD),
         )
     });
-    let mut spans = vec![
-        Span::styled(
-            format!(
-                " {} ",
-                crate::search::status_text(app)
-                    .as_deref()
-                    .unwrap_or(&app.status)
-            ),
-            Style::default()
-                .fg(theme.badge_fg(theme.surface))
-                .bg(theme.surface),
-        ),
-        Span::styled(hints, Style::default().fg(theme.label)),
-    ];
     // First, so that a long status cannot push it off the line.
-    if let Some(notice) = notice {
-        spans.insert(0, notice);
+    let mut spans: Vec<Span> = notice.into_iter().collect();
+    let status = app.status.clone();
+    if !status.is_empty() {
+        spans.push(Span::raw(format!("  {status}")));
+    }
+    // Two columns before each part, one after the last. A notice and the status keep their room;
+    // the keys take what is left.
+    let lead = 2;
+    let used: usize = spans.iter().map(Span::width).sum();
+    let room = usize::from(area.width).saturating_sub(used + lead + 1);
+    let keys = crate::hints::fit(&crate::hints::current(app), room);
+    if !keys.is_empty() {
+        spans.push(Span::styled(
+            format!("{}{keys}", " ".repeat(lead)),
+            crate::ui::meta(&theme),
+        ));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }

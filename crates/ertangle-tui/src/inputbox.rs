@@ -123,6 +123,40 @@ pub(crate) fn line_bounds(text: &str, cursor: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// The part of the single line `text` that fits `width` columns and keeps the cursor in view.
+pub(crate) fn line_window(text: &str, width: usize, cursor: usize) -> Row {
+    let widths: Vec<usize> = text.chars().map(char_width).collect();
+    let cursor = cursor.min(widths.len());
+    // One column is for the cursor itself.
+    let mut room = width.saturating_sub(1);
+    let before = widths.get(..cursor).unwrap_or(&[]);
+    let fits = before
+        .iter()
+        .rev()
+        .take_while(|w| {
+            let ok = **w <= room;
+            room = room.saturating_sub(if ok { **w } else { room });
+            ok
+        })
+        .count();
+    let start = cursor.saturating_sub(fits);
+    let mut used = 0usize;
+    let shown = widths
+        .get(start..)
+        .unwrap_or(&[])
+        .iter()
+        .take_while(|w| {
+            used = used.saturating_add(**w);
+            used <= width
+        })
+        .count();
+    Row {
+        start,
+        end: start.saturating_add(shown),
+        hard: false,
+    }
+}
+
 /// Extract the text of row `r`.
 pub(crate) fn row_text(text: &str, row: Row) -> String {
     text.chars()
@@ -180,8 +214,8 @@ pub(crate) fn selected_text(text: &str, sel: Option<(usize, usize)>) -> String {
     text.chars().skip(lo).take(hi.saturating_sub(lo)).collect()
 }
 
-/// Columns before the text: a space, the `›` prompt and a space.
-pub(crate) const PROMPT_W: u16 = 3;
+/// Columns before the text: the left margin, the `>` prompt and a space.
+pub(crate) const PROMPT_W: u16 = 4;
 
 /// Width available to the text of an input area `outer_width` columns wide.
 pub(crate) fn text_width(outer_width: u16) -> usize {

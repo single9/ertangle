@@ -178,24 +178,14 @@ impl Settings {
         }
     }
 
-    /// Title of the open two-step picker, with its keys.
+    /// Title of the open two-step picker.
     pub(crate) fn picker_title(&self) -> Option<String> {
         let item = self.item().filter(|item| item.has_picker())?;
         let is_colors = item == Item::List(ListKey::ThemeColors);
         Some(match self.step() {
-            None if is_colors => tr!(
-                " {item} · Enter 選顏色 · Del 還原 · Esc 返回 ",
-                item = item.label(self)
-            ),
-            None => tr!(
-                " {item} · Enter 選模型 · ←→ 調整順序 · Del 刪除 · Esc 返回 ",
-                item = item.label(self)
-            ),
+            None => tr!(" {item} ", item = item.label(self)),
             Some(token) if is_colors => {
-                tr!(
-                    " {item} · Enter 選定 · Esc 上一步 ",
-                    item = token_label(token)
-                )
+                tr!(" {item} ", item = token_label(token))
             }
             Some(step) => {
                 let agent = step_agent(step);
@@ -205,12 +195,39 @@ impl Settings {
                     String::new()
                 };
                 tr!(
-                    " {agent} 的模型{loading} · Enter 選定 · Esc 上一步 ",
+                    " {agent} 的模型{loading} ",
                     agent = agent,
                     loading = loading
                 )
             }
         })
+    }
+
+    /// Keys of the open value or list picker for the status line, most important first.
+    pub(crate) fn sub_hints(&self) -> Vec<String> {
+        let Some(item) = self.item() else {
+            return Vec::new();
+        };
+        let is_colors = item == Item::List(ListKey::ThemeColors);
+        if item.has_picker() {
+            return match self.step() {
+                None if is_colors => {
+                    vec![tr!("Enter 選顏色"), tr!("Esc 返回"), tr!("Del 還原")]
+                }
+                None => vec![
+                    tr!("Enter 選模型"),
+                    tr!("Esc 返回"),
+                    tr!("←→ 調整順序"),
+                    tr!("Del 刪除"),
+                ],
+                Some(_) => vec![tr!("Enter 選定"), tr!("Esc 上一步")],
+            };
+        }
+        if item.is_list() {
+            vec![tr!("Enter 新增"), tr!("Esc 返回"), tr!("Del 刪除")]
+        } else {
+            vec![tr!("Enter 選定"), tr!("Esc 返回")]
+        }
     }
 
     /// Whether the open picker accepts a typed value besides filtering.

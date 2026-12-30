@@ -224,6 +224,7 @@ struct MockCtl {
     send_nows: Arc<Mutex<usize>>,
     permissions: Arc<Mutex<Vec<(String, Decision)>>>,
     fail_send: Arc<std::sync::atomic::AtomicBool>,
+    title_requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl MockCtl {
@@ -245,6 +246,13 @@ impl MockCtl {
 }
 
 impl AgentControl for MockCtl {
+    fn request_title(&self, description: &str) -> Result<()> {
+        self.title_requests
+            .lock()
+            .unwrap()
+            .push(description.to_string());
+        Ok(())
+    }
     fn send_input(&self, text: &str) -> Result<()> {
         if self.fail_send.load(std::sync::atomic::Ordering::SeqCst) {
             anyhow::bail!("mock send failure");
@@ -320,6 +328,7 @@ fn add_session(
     inner.state.sessions.insert(
         id.to_string(),
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -350,6 +359,7 @@ fn add_session(
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -1149,6 +1159,7 @@ fn temp_repo(tag: &str) -> PathBuf {
 fn wt_session(repo: &Path, id: &str) -> Session {
     let (dir, branch) = make_worktree(repo, id).unwrap();
     Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -1179,6 +1190,7 @@ fn wt_session(repo: &Path, id: &str) -> Session {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -2076,6 +2088,7 @@ fn ertangle_status_line_matches_only_ertangle_dir() {
 
 pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
     Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -2106,6 +2119,7 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -2147,6 +2161,36 @@ fn restart_restores_state_and_continues_seq() {
     let (_, recs) = replay_log(&log).unwrap();
     assert!(recs.windows(2).all(|w| w[1].seq == w[0].seq + 1));
     assert_eq!(recs.len() as u64, n + 2);
+}
+
+#[test]
+fn a_turn_cut_by_a_restart_has_no_duration() {
+    let log = ertangle_test_support::temp_dir("ertangle-turn-lost").join("events.jsonl");
+    let first = Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+    first.emit(Event::SessionStarted {
+        session: restart_session("ses-busy", SessionStatus::Idle),
+    });
+    first.emit(Event::UserPrompt {
+        session: "ses-busy".into(),
+        text: "long job".into(),
+        from: None,
+        pending: false,
+        sent_ms: None,
+        shell: false,
+    });
+    first.emit(Event::SessionStatus {
+        session: "ses-busy".into(),
+        status: SessionStatus::Busy,
+    });
+    first.flush_log();
+    drop(first);
+
+    let second =
+        Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+    let inner = lock(&second.inner);
+    let entry = inner.state.prompt_logs["ses-busy"].entries.back().unwrap();
+    assert_eq!(entry.took_ms, None);
+    assert!(inner.state.prompt_logs["ses-busy"].open.is_none());
 }
 
 #[test]
@@ -4643,6 +4687,7 @@ fn auto_compact_sends_once_when_idle_over_threshold_then_skips_its_own_turn() {
     shared.emit(Event::SessionCommands {
         session: "ses_ac".into(),
         commands: vec!["compact".into()],
+        details: Vec::new(),
     });
     shared.emit(Event::SessionContext {
         session: "ses_ac".into(),
@@ -4691,6 +4736,7 @@ fn idle_compact_sweep_runs_once_per_idle_backs_off_on_failure_and_resets_on_new_
     shared.emit(Event::SessionCommands {
         session: "ses_ic".into(),
         commands: vec!["compact".into()],
+        details: Vec::new(),
     });
     shared.emit(Event::SessionContext {
         session: "ses_ic".into(),
@@ -4851,6 +4897,7 @@ fn checkpoint_session_of(
     shared.emit(Event::SessionCommands {
         session: "ses_cp".into(),
         commands: cmds.iter().map(|c| c.to_string()).collect(),
+        details: Vec::new(),
     });
 }
 
@@ -5022,6 +5069,48 @@ fn queue_flushes_one_at_a_time_when_idle_even_without_clients() {
         vec!["first prompt".to_string(), "second prompt".to_string()]
     );
     assert!(!lock(&shared.inner).state.queues.contains_key("ses_q"));
+}
+
+#[test]
+fn a_queued_prompt_keeps_the_time_it_was_sent() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_q",
+        "worker/q",
+        SessionStatus::Busy,
+        ctl.as_ctl(),
+        &dir,
+    );
+    let (tx, _rx) = client_channel(None);
+    let before = now_millis();
+    shared.handle(
+        &tx,
+        Request::Prompt {
+            session: "ses_q".into(),
+            text: "later".into(),
+            attachments: vec![],
+            queue: true,
+        },
+    );
+    let after = now_millis();
+    // The queue survives a clear.
+    shared.emit(Event::SessionCleared {
+        session: "ses_q".into(),
+    });
+    std::thread::sleep(Duration::from_millis(20));
+
+    shared.ingest(
+        &"ses_q".to_string(),
+        AgentEvent::Status(SessionStatus::Idle),
+    );
+
+    assert_eq!(ctl.inputs(), ["later"]);
+    let inner = lock(&shared.inner);
+    let entry = inner.state.prompt_logs["ses_q"].entries.back().unwrap();
+    assert!((before..=after).contains(&entry.sent_ms), "{entry:?}");
 }
 
 #[test]
@@ -5570,6 +5659,7 @@ fn message_to_idle_session_with_queued_prompts_is_announced_after_them() {
     lock(&shared.inner).queues.insert(
         "ses_n".into(),
         std::collections::VecDeque::from([crate::QueuedPrompt {
+            sent_ms: None,
             text: "queued".into(),
             raw_text: "queued".into(),
             attachments: vec![],
@@ -6225,6 +6315,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
     let shared = test_shared();
     let cwd = temp_cwd();
     let ctl = MockCtl {
+        title_requests: Default::default(),
         permissions: Arc::default(),
         inputs: Arc::new(Mutex::new(Vec::new())),
         wakes: Arc::new(Mutex::new(0)),
@@ -7671,7 +7762,7 @@ fn exec_runs_in_session_cwd_and_records_transcript() {
     let recs: Vec<ertangle_core::Record> = lock(&shared.inner).backlog.iter().cloned().collect();
     assert!(recs.iter().any(|r| matches!(
         &r.event,
-        Event::UserPrompt { session, text, from: None, pending: false }
+        Event::UserPrompt { session, text, from: None, pending: false, sent_ms: None, shell: true, }
             if session == "ses_exec" && text == "! pwd; cat marker.txt"
     )));
     assert!(recs.iter().any(|r| matches!(
@@ -8619,6 +8710,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
     let parent_id: SessionId = "ses_coord".into();
     shared.emit(Event::SessionStarted {
         session: Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -8649,6 +8741,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -8662,6 +8755,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
     std::fs::write(wt_dir.join("feature.txt"), "done\n").unwrap();
     shared.emit(Event::SessionStarted {
         session: Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -8692,6 +8786,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -10446,6 +10541,7 @@ mod t128_project_bus_tests {
         project_dir: &Path,
     ) {
         let s = Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -10476,6 +10572,7 @@ mod t128_project_bus_tests {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -16271,23 +16368,50 @@ fn prompt_sent_while_busy_is_pending_until_the_agent_echoes_it() {
     // Echoes of prompts that are not pending (idle sends, unknown text) are not logged.
     shared.ingest(
         &"ses_idle".to_string(),
-        AgentEvent::PromptTaken("hello".into()),
+        AgentEvent::PromptTaken {
+            text: "hello".into(),
+            new_turn: false,
+        },
     );
     shared.ingest(
         &"ses_busy".to_string(),
-        AgentEvent::PromptTaken("other".into()),
+        AgentEvent::PromptTaken {
+            text: "other".into(),
+            new_turn: false,
+        },
     );
     assert_eq!(delivered_count(), 0);
     // The agent took the busy prompt: logged once and moved into the transcript.
     shared.ingest(
         &"ses_busy".to_string(),
-        AgentEvent::PromptTaken("steer this".into()),
+        AgentEvent::PromptTaken {
+            text: "steer this".into(),
+            new_turn: false,
+        },
     );
     assert_eq!(delivered_count(), 1);
+    // A prompt that opens a turn of its own says so in the log.
+    crate::handlers::session::send_prompt(&shared, "ses_busy", "next turn", &[], None).unwrap();
+    shared.ingest(
+        &"ses_busy".to_string(),
+        AgentEvent::PromptTaken {
+            text: "next turn".into(),
+            new_turn: true,
+        },
+    );
+    let opened: Vec<bool> = lock(&shared.inner)
+        .backlog
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::PromptDelivered { new_turn, .. } => Some(new_turn),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [false, true]);
     let inner = lock(&shared.inner);
     assert!(inner.state.pending_prompts.is_empty());
     let lines: Vec<&String> = inner.state.transcripts["ses_busy"].iter().collect();
-    assert_eq!(lines, ["❯ steer this"]);
+    assert_eq!(lines, ["❯ steer this", "❯ next turn"]);
 }
 
 #[test]
@@ -16723,4 +16847,116 @@ fn task_assignment_warns_only_when_assignee_context_reaches_threshold() {
         let reply = format!("{:?}", rx.next().expect("TaskCreate reply"));
         assert!(!reply.contains("assignee context"), "{creator}: {reply}");
     }
+}
+
+/// An idle session with the generated label, and its mock.
+fn untitled_session(shared: &Arc<Shared>, id: &str) -> MockCtl {
+    let ctl = MockCtl::default();
+    let label = ertangle_core::default_label(&Role::Worker, id);
+    add_session(
+        shared,
+        id,
+        &label,
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &temp_cwd(),
+    );
+    ctl
+}
+
+fn type_prompt(shared: &Arc<Shared>, session: &str, text: &str) {
+    let frame = request(
+        shared,
+        Request::Prompt {
+            session: session.into(),
+            text: text.into(),
+            attachments: Vec::new(),
+            queue: false,
+        },
+    );
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+}
+
+fn title_of(shared: &Arc<Shared>, id: &str) -> Option<String> {
+    lock(&shared.inner).state.sessions[id].title.clone()
+}
+
+#[test]
+fn the_first_meaningful_prompt_titles_an_unnamed_session() {
+    let shared = test_shared();
+    let ctl = untitled_session(&shared, "ses_t1a2");
+    for trivial in ["ok", "/compact now please", "continue"] {
+        type_prompt(&shared, "ses_t1a2", trivial);
+    }
+    assert_eq!(title_of(&shared, "ses_t1a2"), None);
+
+    type_prompt(&shared, "ses_t1a2", "**Fix** the login flow\nmore detail");
+    assert_eq!(
+        title_of(&shared, "ses_t1a2").as_deref(),
+        Some("Fix the login flow")
+    );
+    type_prompt(&shared, "ses_t1a2", "and now something else entirely");
+    assert_eq!(
+        ctl.title_requests.lock().unwrap().as_slice(),
+        ["**Fix** the login flow\nmore detail"]
+    );
+
+    // The agent's answer replaces the first line, and the label still addresses the session.
+    let event = shared.agent_title("ses_t1a2", "登入流程修正").unwrap();
+    shared.emit(event);
+    assert_eq!(
+        title_of(&shared, "ses_t1a2").as_deref(),
+        Some("登入流程修正")
+    );
+    assert_eq!(shared.resolve_session("worker/t1a2"), "ses_t1a2");
+
+    shared.emit(Event::SessionCleared {
+        session: "ses_t1a2".into(),
+    });
+    assert_eq!(title_of(&shared, "ses_t1a2"), None);
+}
+
+#[test]
+fn a_named_session_gets_no_title_not_even_a_late_one() {
+    let shared = test_shared();
+    let ctl = untitled_session(&shared, "ses_t2a2");
+    shared.emit(Event::SessionLabel {
+        session: "ses_t2a2".into(),
+        label: "backend".into(),
+    });
+    type_prompt(&shared, "ses_t2a2", "fix the login flow");
+    assert_eq!(title_of(&shared, "ses_t2a2"), None);
+    assert!(ctl.title_requests.lock().unwrap().is_empty());
+    assert!(shared.agent_title("ses_t2a2", "Late answer").is_none());
+}
+
+#[test]
+fn a_prompt_from_the_bus_gives_no_title() {
+    let shared = test_shared();
+    untitled_session(&shared, "ses_t3a2");
+    crate::handlers::session::send_prompt(
+        &shared,
+        "ses_t3a2",
+        "please review the branch",
+        &[],
+        Some("ses_other"),
+    )
+    .unwrap();
+    assert_eq!(title_of(&shared, "ses_t3a2"), None);
+}
+
+#[test]
+fn a_scratch_title_is_not_logged() {
+    let (sh, _) = scratch_shared(|_| {});
+    assert!(matches!(spawn_scratch(&sh), Frame::Ok { .. }));
+    let s = scratch_session(&sh);
+    let event = Event::SessionTitle {
+        session: s.id.clone(),
+        title: "secret".into(),
+    };
+    sh.emit(event.clone());
+    let inner = sh.inner.lock().unwrap();
+    assert!(crate::scratch::is_scratch_content(&inner.state, &event));
+    let logged = crate::scratch::loggable(&inner.state);
+    assert_eq!(logged.sessions[&s.id].title, None);
 }

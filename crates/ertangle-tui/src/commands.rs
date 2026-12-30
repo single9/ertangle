@@ -70,7 +70,7 @@ pub(crate) fn submit_prompt_or_route(
                 crate::menu::start_confirm_resume_prompt(
                     app,
                     id,
-                    s.label,
+                    s.display_name().to_string(),
                     s.status,
                     resumable,
                     body,
@@ -692,10 +692,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             let name = parts.next().unwrap_or("").to_string();
             let goal = parts.next().unwrap_or("").trim().to_string();
             if goal.is_empty() {
-                app.input = format!("playbook {name} ");
-                app.input_cursor = app.input.chars().count();
-                app.mode = Mode::Command;
-                app.command_slash = false;
+                app.open_command_line(format!("playbook {name} "));
                 app.status = tr!("輸入目標需求後按 Enter 啟動 playbook {name}", name = name);
             } else {
                 launch_playbook(app, writer, &name, &goal)?;
@@ -1222,22 +1219,20 @@ pub(crate) fn execute_slash(app: &mut App, writer: &mut HostRouter, raw: &str) -
     forward_native(app, writer, &verb, &rest)
 }
 
-/// Status text when the `/` command line opens.
+/// Status text when `/` opens the input box.
 pub(crate) fn slash_line_status(app: &App) -> String {
     match selected_agent_commands(app) {
         None => tr!("沒有選取的 session，/ 指令會送給選取的 session"),
-        Some((agent, _)) => tr!(
-            "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :",
-            agent = agent
-        ),
+        // The list names the agent, and a status would hide its keys.
+        Some(_) => String::new(),
     }
 }
 
-/// Title of the hint box and the input separator on the `/` side, naming the agent.
+/// Title of the hint box for agent commands, naming the agent.
 pub(crate) fn slash_line_title(app: &App) -> String {
     match selected_agent_commands(app) {
-        Some((agent, _)) => tr!(" {agent} 指令 (Tab 自動完成) ", agent = agent),
-        None => tr!(" agent 指令 (Tab 自動完成) "),
+        Some((agent, _)) => tr!(" {agent} 指令 ", agent = agent),
+        None => tr!(" agent 指令 "),
     }
 }
 
@@ -1358,7 +1353,7 @@ fn forward_native(app: &mut App, writer: &mut HostRouter, verb: &str, rest: &str
 }
 
 /// Command-line hints for the active side: ertangle commands (and argument candidates) on `:`,
-/// the selected agent's slash commands on `/` and in prompt input starting with `/`.
+/// the selected agent's slash commands in prompt input starting with `/`.
 pub(crate) fn line_hints(app: &App) -> Vec<(String, String)> {
     if app.on_slash_side() {
         return agent_hints(app);
@@ -1391,11 +1386,95 @@ fn agent_hints(app: &App) -> Vec<(String, String)> {
             tr!("{agent} 沒有回報任何指令", agent = agent),
         )];
     }
-    let desc = tr!("{agent} 指令", agent = agent);
-    cmds.iter()
-        .filter(|c| c.starts_with(input))
-        .map(|c| (c.clone(), desc.clone()))
+    // A recalled entry is walked through with the arrows, so no list opens over it.
+    if app.prompt_history.is_recalled(&app.input) {
+        return Vec::new();
+    }
+    let described = app
+        .selected_id()
+        .and_then(|id| app.state.sessions.get(&id))
+        .map_or(&[][..], |s| s.command_info.as_slice());
+    matching_commands(cmds, input)
+        .into_iter()
+        .map(|c| (c.clone(), command_text(described, c)))
         .collect()
+}
+
+/// The argument hint and description of `name`, empty when the agent gave none.
+fn command_text(described: &[ertangle_core::CommandInfo], name: &str) -> String {
+    let Some(info) = described.iter().find(|i| i.name == name) else {
+        return String::new();
+    };
+    [info.hint.as_str(), info.description.as_str()]
+        .iter()
+        .filter(|part| !part.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+/// Commands matching `typed`, ignoring case: the exact name, then names that start with it, then
+/// names that contain it.
+fn matching_commands<'a>(cmds: &'a [String], typed: &str) -> Vec<&'a String> {
+    let needle = typed.to_lowercase();
+    let mut matches: Vec<(u8, &String)> = cmds
+        .iter()
+        .filter_map(|c| {
+            let name = c.to_lowercase();
+            let rank = if c == typed {
+                0
+            } else if name.starts_with(&needle) {
+                1
+            } else if name.contains(&needle) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, c))
+        })
+        .collect();
+    // Stable, so the agent's order holds within a rank.
+    matches.sort_by_key(|(rank, _)| *rank);
+    matches.into_iter().map(|(_, c)| c).collect()
+}
+
+/// The name typed after a single `/`; `//name` and typed arguments have no list.
+pub(crate) fn slash_name(app: &App) -> Option<&str> {
+    let name = app.input.trim_start().strip_prefix('/')?;
+    (app.on_slash_side() && !name.starts_with('/') && !name.contains(char::is_whitespace))
+        .then_some(name)
+}
+
+/// The open list of agent commands the keyboard picks from.
+pub(crate) struct SlashList {
+    pub(crate) names: Vec<String>,
+    pub(crate) selected: usize,
+    /// Whether `Enter` sends the text: it is a reported command and no other row was chosen.
+    pub(crate) sends: bool,
+}
+
+/// `None` when there is nothing to pick.
+pub(crate) fn slash_list(app: &App) -> Option<SlashList> {
+    let typed = slash_name(app)?;
+    let (_, cmds) = selected_agent_commands(app)?;
+    if app.prompt_history.is_recalled(&app.input) {
+        return None;
+    }
+    let names: Vec<String> = matching_commands(cmds, typed)
+        .into_iter()
+        .cloned()
+        .collect();
+    let last = names.len().checked_sub(1)?;
+    let moved = app
+        .slash_sel
+        .as_ref()
+        .filter(|(name, _)| name == typed)
+        .map(|(_, row)| (*row).min(last));
+    Some(SlashList {
+        sends: moved.is_none() && cmds.iter().any(|c| c == typed),
+        selected: moved.unwrap_or(0),
+        names,
+    })
 }
 
 /// Check whether the agent executable exists in PATH (pre-spawn check to avoid leaving a half-created team).
@@ -1544,6 +1623,7 @@ pub(crate) fn execute_jump(app: &mut App, writer: &mut HostRouter, query: &str) 
     let sessions = app.state.sessions_sorted();
     if let Some((idx, s)) = sessions.iter().enumerate().find(|(_, s)| {
         s.label.to_ascii_lowercase().contains(&q)
+            || s.display_name().to_ascii_lowercase().contains(&q)
             || s.id.to_ascii_lowercase().contains(&q)
             || s.kind.id().to_ascii_lowercase().contains(&q)
             || s.branch
@@ -1553,7 +1633,11 @@ pub(crate) fn execute_jump(app: &mut App, writer: &mut HostRouter, query: &str) 
                 .contains(&q)
     }) {
         app.selected = idx;
-        app.status = tr!("已跳轉至 {label} ({id})", label = s.label, id = s.id);
+        app.status = tr!(
+            "已跳轉至 {label} ({id})",
+            label = s.name_with_label(),
+            id = s.id
+        );
         if app.view == CenterView::Diff {
             request_selected_diff(app, writer)?;
         }

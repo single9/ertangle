@@ -118,6 +118,7 @@ impl PendingInputs {
                 || ertangle_core::PendingPrompt {
                     text: t.clone(),
                     from: None,
+                    sent_ms: None,
                 }
                 .matches(echoed)
         }) {
@@ -300,6 +301,8 @@ struct Conn {
     last_error: Mutex<Option<String>>,
     /// Unread prompts and `send_now` state across `turn/interrupt`.
     pending_inputs: Mutex<PendingInputs>,
+    /// A turn ended and its unread prompts were sent again: the next one taken starts a turn.
+    next_opens_turn: std::sync::atomic::AtomicBool,
     /// Runtime switched model/effort; included in every `turn/start`.
     overrides: Mutex<(Option<String>, Option<String>)>,
     tx: Sender<AgentEvent>,
@@ -536,6 +539,8 @@ impl Conn {
                     .unwrap_or_else(|e| e.into_inner())
                     .on_turn_completed(failed);
                 if !to_resend.is_empty() {
+                    self.next_opens_turn
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                     let conn = Arc::clone(self);
                     std::thread::spawn(move || {
                         for (text, atts) in to_resend {
@@ -585,6 +590,14 @@ impl Conn {
             "account/rateLimits/updated" => {
                 if let Some(q) = p.get("rateLimits").and_then(parse_rate_limits) {
                     self.emit(AgentEvent::Quota(q));
+                }
+            }
+            "thread/name/updated" => {
+                let ours = p["threadId"]
+                    .as_str()
+                    .is_none_or(|id| id == *self.thread.lock().unwrap_or_else(|e| e.into_inner()));
+                if let Some(name) = p["threadName"].as_str().filter(|n| ours && !n.is_empty()) {
+                    self.emit(AgentEvent::Title(name.to_string()));
                 }
             }
             "thread/started" => {
@@ -640,7 +653,13 @@ impl Conn {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .on_echo(&text);
-                self.emit(AgentEvent::PromptTaken(text));
+                let opens_turn = self
+                    .next_opens_turn
+                    .swap(false, std::sync::atomic::Ordering::SeqCst);
+                self.emit(AgentEvent::PromptTaken {
+                    text,
+                    new_turn: opens_turn,
+                });
             }
             "commandExecution" => {
                 self.flush_stream();
@@ -1174,6 +1193,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         stream: Mutex::new(StreamBuf::default()),
         last_error: Mutex::new(None),
         pending_inputs: Mutex::new(PendingInputs::default()),
+        next_opens_turn: std::sync::atomic::AtomicBool::new(false),
         overrides: Mutex::new((None, None)),
         tx: tx.clone(),
     });
@@ -1452,6 +1472,68 @@ mod tests {
             {"type":"image","url":"data:image/png;base64,QUJD"}]});
         assert_eq!(user_message_text(&item), "SECOND: reply banana");
         assert_eq!(user_message_text(&json!({"type":"userMessage"})), "");
+    }
+
+    /// A `Conn` writing to `cat`, which only has to swallow what is sent.
+    fn conn() -> (Arc<Conn>, mpsc::Receiver<AgentEvent>, std::process::Child) {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let conn = Arc::new(Conn {
+            session_id: "ses".into(),
+            stdin: Mutex::new(stdin),
+            next_id: AtomicI64::new(1),
+            pending: Mutex::new(HashMap::new()),
+            perms: Mutex::new(HashMap::new()),
+            file_changes: Mutex::new(HashMap::new()),
+            questions: Mutex::new(HashMap::new()),
+            thread: Mutex::new("thread".into()),
+            turn: Mutex::new(String::new()),
+            stream: Mutex::new(StreamBuf::default()),
+            last_error: Mutex::new(None),
+            pending_inputs: Mutex::new(PendingInputs::default()),
+            next_opens_turn: std::sync::atomic::AtomicBool::new(false),
+            overrides: Mutex::new((None, None)),
+            tx,
+        });
+        (conn, rx, child)
+    }
+
+    fn taken(rx: &mpsc::Receiver<AgentEvent>) -> Vec<(String, bool)> {
+        rx.try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::PromptTaken { text, new_turn } => Some((text, new_turn)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_resent_prompt_opens_the_next_turn() {
+        let (conn, rx, _child) = conn();
+        {
+            let mut inputs = conn.pending_inputs.lock().unwrap();
+            inputs.push("again", &[]);
+            assert!(inputs.on_send_now());
+        }
+        let completed = json!({"method":"turn/completed",
+            "params":{"threadId":"thread","turn":{"id":"t1"}}});
+        conn.on_line(&completed.to_string());
+        let echo = |text: &str| {
+            let line = json!({"method":"item/completed","params":{"threadId":"thread",
+                "item":{"type":"userMessage","content":[{"type":"text","text":text}]}}});
+            conn.on_line(&line.to_string());
+        };
+        echo("again");
+        echo("steer");
+        assert_eq!(
+            taken(&rx),
+            [("again".to_string(), true), ("steer".to_string(), false)]
+        );
     }
 
     #[test]

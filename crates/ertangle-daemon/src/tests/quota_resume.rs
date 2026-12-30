@@ -77,6 +77,8 @@ fn pend(shared: &Arc<Shared>, id: &str, text: &str) {
         text: text.into(),
         from: None,
         pending: true,
+        sent_ms: None,
+        shell: false,
     });
 }
 
@@ -885,6 +887,39 @@ fn a_removal_ends_the_wait_before_it_touches_the_worktree() {
 }
 
 #[test]
+fn held_prompts_keep_the_time_they_were_sent() {
+    let shared = test_shared();
+    waiting_session(&shared, "w1", None);
+    for (text, sent) in [("one", 1_000), ("two", 2_000)] {
+        shared.emit(Event::UserPrompt {
+            session: "w1".into(),
+            text: text.into(),
+            from: None,
+            pending: true,
+            sent_ms: Some(sent),
+            shell: false,
+        });
+    }
+    let times = |list: &[ertangle_core::PendingPrompt]| -> Vec<Option<u64>> {
+        list.iter().map(|p| p.sent_ms).collect()
+    };
+
+    let taken = shared.take_quota_wait("w1", ResumeKind::Manual);
+    shared.restore_quota_wait("w1", taken);
+    let taken = shared.take_quota_wait("w1", ResumeKind::Manual);
+    assert_eq!(times(taken.as_deref().unwrap()), [Some(1_000), Some(2_000)]);
+
+    shared.deliver_resumed(crate::handlers::session::Resumed {
+        sid: "w1".into(),
+        label: "w1".into(),
+        undelivered: taken,
+    });
+    let inner = lock(&shared.inner);
+    let queued: Vec<Option<u64>> = inner.queues["w1"].iter().map(|p| p.sent_ms).collect();
+    assert_eq!(queued, [Some(1_000), Some(2_000)]);
+}
+
+#[test]
 fn a_full_queue_refuses_more_prompts() {
     let shared = test_shared();
     waiting_session(&shared, "w1", None);
@@ -918,6 +953,7 @@ fn queued_prompts_survive_a_restart_with_their_sender() {
         .entry("w1".into())
         .or_default()
         .push_back(crate::QueuedPrompt {
+            sent_ms: None,
             text: "queued before".into(),
             from: Some("boss".into()),
             attachments: vec![],

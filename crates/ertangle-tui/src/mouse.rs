@@ -1,5 +1,7 @@
 //! Mouse event handling and transcript block selection.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::style::{Modifier, Style};
@@ -11,6 +13,7 @@ use crate::app::{scroll_transcript_lines, App, CenterView, Mode};
 use crate::clipboard::write_clipboard;
 use crate::hosts::HostRouter;
 use crate::logical::Logical;
+use crate::markdown::{SourceKind, SourceLine};
 use crate::request_selected_diff;
 
 /// Mouse handling while a `Mode::Pick` overlay is open: events never reach the widgets below.
@@ -142,11 +145,31 @@ pub(crate) fn handle_mouse(
                 crate::quota::open(app);
                 return Ok(());
             }
+            if app.hosts_area.contains(pos) {
+                crate::host_panel::open(app);
+                return Ok(());
+            }
+            if app.jump_area.contains(pos) {
+                app.transcript_scroll = None;
+                app.selection = None;
+                return Ok(());
+            }
+            // Command line: a click places its cursor. The input box is idle meanwhile, and the
+            // hints of the command line lie over it.
+            if app.mode.is_command_line()
+                && (app.command_area.contains(pos) || app.input_area.contains(pos))
+            {
+                if let Some(idx) = input_char_index(app, mouse.column, mouse.row, false) {
+                    app.input_cursor = idx;
+                    app.input_sel = Some((idx, idx));
+                    app.selection = None;
+                }
+                return Ok(());
+            }
             // Input box: clicking in `Normal` mode enters input mode; other input modes allow drag-to-select/copy.
             if app.input_area.contains(pos) {
                 if app.mode == Mode::Normal {
                     app.start_prompt();
-                    app.status = tr!("輸入模式：Enter 送出 · Esc 離開並保留草稿 · 可拖曳選取複製");
                     return Ok(());
                 }
                 if is_input_mode(app.mode) {
@@ -215,33 +238,7 @@ pub(crate) fn handle_mouse(
                 // One session per row; `ListState.offset` is an item count (equal to row count here).
                 let rel_row = mouse.row.saturating_sub(list.y);
                 let idx = app.sessions_offset + (rel_row / crate::SESSION_ITEM_ROWS) as usize;
-                if app.has_multiple_hosts() {
-                    return click_grouped_row(app, writer, idx);
-                }
-                let visible = app.session_ids().len();
-                let has_fold = app.ended_count() > 0;
-                let fold_row = app.ended_fold_row(visible);
-                if has_fold && idx == fold_row {
-                    crate::app::toggle_ended(app, None);
-                    return Ok(());
-                }
-                // Rows below an expanded fold header map back to the session index minus one.
-                let idx = if has_fold && app.show_ended && idx > fold_row {
-                    idx - 1
-                } else {
-                    idx
-                };
-                if idx < visible {
-                    app.selected = idx;
-                    app.sidebar_focus = None;
-                    app.sync_active_host_from_selection();
-                    writer.set_active(&app.active_host);
-                    app.selection = None;
-                    if app.view == CenterView::Diff {
-                        request_selected_diff(app, writer)?;
-                    }
-                }
-                return Ok(());
+                return click_sidebar_row(app, writer, idx);
             }
             if crate::tasks::click_task(app, mouse.column, mouse.row) {
                 return Ok(());
@@ -368,7 +365,7 @@ fn click_view_tab(app: &mut App, writer: &mut HostRouter, view: CenterView) -> R
     Ok(())
 }
 
-fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Result<()> {
+fn click_sidebar_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Result<()> {
     let Some(row) = app.sidebar_rows().get(idx).cloned() else {
         return Ok(());
     };
@@ -388,6 +385,7 @@ fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Resu
             app.focus_sidebar_row(&row);
         }
         crate::app::SidebarRow::Session(_) => app.focus_sidebar_row(&row),
+        crate::app::SidebarRow::Blank => return Ok(()),
     }
     app.sync_active_host_from_selection();
     writer.set_active(&app.active_host);
@@ -414,7 +412,12 @@ pub(crate) fn is_input_mode(mode: Mode) -> bool {
 
 /// Map mouse coordinates in the input box to a char index; `clamp` allows dragging outside the area.
 pub(crate) fn input_char_index(app: &App, column: u16, row: u16, clamp: bool) -> Option<usize> {
-    let text = crate::inputbox::text_area(app.input_area);
+    let on_command_line = app.mode.is_command_line();
+    let text = if on_command_line {
+        app.command_area
+    } else {
+        crate::inputbox::text_area(app.input_area)
+    };
     if text.width == 0 || text.height == 0 {
         return None;
     }
@@ -424,6 +427,14 @@ pub(crate) fn input_char_index(app: &App, column: u16, row: u16, clamp: bool) ->
         return None;
     }
     let col = column.saturating_sub(x0).min(w - 1) as usize;
+    if on_command_line {
+        let shown = crate::inputbox::Row {
+            start: app.command_first,
+            end: app.input.chars().count(),
+            hard: false,
+        };
+        return Some(crate::inputbox::index_at(&app.input, &[shown], 0, col));
+    }
     let rel = row.saturating_sub(y0).min(h - 1) as usize;
     let rows = crate::inputbox::rows(&app.input, w as usize);
     let (cur_row, _) = crate::inputbox::cursor_pos(&app.input, &rows, app.input_cursor);
@@ -446,11 +457,16 @@ pub(crate) fn transcript_pos(
     if area.width < 4 || area.height < 4 || app.transcript_total == 0 {
         return None;
     }
-    // Below the title row, after the padding column.
+    // Below the title and its gap, after the padding column.
     let x0 = area.x + 1;
-    let y0 = area.y + 1;
+    let head = crate::draw::view_head(app);
+    let y0 = area.y.saturating_add(head);
     let w = app.transcript_inner_w.max(1) as u16;
-    let h = area.height.saturating_sub(1);
+    // Without the row of the way back to the latest output.
+    let h = area
+        .height
+        .saturating_sub(head)
+        .saturating_sub(app.jump_area.height);
     let inside = column >= x0 && column < x0 + w && row >= y0 && row < y0 + h;
     if !inside && !clamp {
         return None;
@@ -551,27 +567,155 @@ pub(crate) fn slice_display(s: &str, from: usize, to: usize) -> String {
     out
 }
 
-/// Plain text of the current mouse selection (center transcript only, excluding sidebars and borders).
+/// Selected rows that were drawn from one transcript line.
+struct SelectedLine<'a> {
+    source: Option<&'a Arc<SourceLine>>,
+    /// The selected part as shown.
+    shown: Vec<String>,
+    /// Whether the whole line is selected, not only a part of it.
+    full: bool,
+}
+
+/// Text of the current mouse selection (center transcript only, excluding sidebars and borders).
+/// A line selected in full is copied as its Markdown source, a part of a line as shown.
 pub(crate) fn selection_text(app: &App) -> String {
-    let Some(sel) = app.selection else {
+    let (Some(sel), Some(cache)) = (app.selection, &app.md_cache) else {
         return String::new();
     };
-    let Some(cache) = &app.md_cache else {
-        return String::new();
-    };
-    if cache.lines.is_empty() {
-        return String::new();
+    join_selected(&selected_lines(cache, normalize_selection(sel)))
+}
+
+/// Group the selected rows by the line they were drawn from. Rows of one wrapped line are joined
+/// again, and rows that only add spacing are left out. A table row that wraps into several rows
+/// keeps one line for each of them in its shown text.
+fn selected_lines(
+    cache: &crate::app::MdCache,
+    sel: ((usize, usize), (usize, usize)),
+) -> Vec<SelectedLine<'_>> {
+    let ((l0, _), (l1, _)) = sel;
+    let mut out: Vec<SelectedLine<'_>> = Vec::new();
+    for i in l0..cache.lines.len().min(l1.saturating_add(1)) {
+        let meta = cache.row_meta.get(i);
+        if meta.is_some_and(|m| m.spacer) {
+            continue;
+        }
+        let Some((shown, full)) = selected_part(cache, i, sel) else {
+            continue;
+        };
+        let source = meta.and_then(|m| m.source.as_ref());
+        let continued = meta.is_some_and(|m| m.soft_wrap);
+        match out.last_mut() {
+            Some(last) if continued || same_line(last.source, source) => {
+                last.full &= full;
+                match last.shown.last_mut().filter(|_| continued) {
+                    Some(row) => row.push_str(&shown),
+                    None => last.shown.push(shown),
+                }
+            }
+            _ => out.push(SelectedLine {
+                source,
+                shown: vec![shown],
+                full,
+            }),
+        }
     }
-    let ((l0, c0), (l1, c1)) = normalize_selection(sel);
-    let last = l1.min(cache.lines.len() - 1);
+    out
+}
+
+fn same_line(a: Option<&Arc<SourceLine>>, b: Option<&Arc<SourceLine>>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+}
+
+/// The selected text of row `i`, and whether the selection leaves nothing of its line out there.
+fn selected_part(
+    cache: &crate::app::MdCache,
+    i: usize,
+    ((l0, c0), (l1, c1)): ((usize, usize), (usize, usize)),
+) -> Option<(String, bool)> {
+    let line = cache.lines.get(i)?;
+    let meta = cache.row_meta.get(i);
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    // Without the bar or gutter before the text and the padding after it.
+    let start = meta.map_or(0, |m| m.content_col_start);
+    let end = meta.and_then(|m| m.content_col_end).unwrap_or(usize::MAX);
+    let from = if i == l0 { c0.max(start) } else { start };
+    let to = if i == l1 {
+        c1.saturating_add(1).min(end)
+    } else {
+        end
+    };
+    let (from, to) = whole_graphemes(&text, from, to);
+
+    let source = meta.and_then(|m| m.source.as_ref());
+    let shares = |row: Option<usize>| {
+        let other = row.and_then(|row| cache.row_meta.get(row));
+        same_line(source, other.and_then(|m| m.source.as_ref()))
+    };
+    let blank = |from, to| slice_display(&text, from, to).trim().is_empty();
+    let full = blank(start, from)
+        && blank(to, end)
+        && !(i == l0 && shares(i.checked_sub(1)))
+        && !(i == l1 && shares(i.checked_add(1)));
+    Some((slice_display(&text, from, to), full))
+}
+
+/// Widen `from..to` so that it does not cut a wide character in half.
+fn whole_graphemes(text: &str, from: usize, to: usize) -> (usize, usize) {
+    let (mut first, mut last) = (from, to);
+    let mut col = 0usize;
+    for (_, _, width) in crate::columns::graphemes(text) {
+        let next = col.saturating_add(width);
+        if col < from && from < next {
+            first = col;
+        }
+        if col < to && to < next {
+            last = next;
+        }
+        col = next;
+    }
+    (first, last)
+}
+
+fn join_selected(lines: &[SelectedLine<'_>]) -> String {
+    let count = lines.len();
+    // Code selected on its own is copied without the fences around it.
+    let only_code = lines.iter().enumerate().all(|(i, line)| {
+        let last = i.saturating_add(1) == count;
+        line.source.is_some_and(|s| {
+            s.kind == SourceKind::Code
+                && (i == 0 || s.opens.is_none())
+                && (last || (s.closes.is_none() && s.empty_after.is_empty()))
+        })
+    });
     let mut out: Vec<String> = Vec::new();
-    for (i, line) in cache.lines.iter().enumerate().take(last + 1).skip(l0) {
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        let from = if i == l0 { c0 } else { 0 };
-        let to = if i == l1 { c1 + 1 } else { usize::MAX };
-        out.push(slice_display(&text, from, to).trim_end().to_string());
+    // A closing fence is only copied after the one that opens its block.
+    let mut open = false;
+    for (i, line) in lines.iter().enumerate() {
+        let followed = i.saturating_add(1) < count;
+        let fenced = line.source.filter(|_| !only_code);
+        let opens = fenced.and_then(|s| s.opens.as_ref());
+        if let Some(fence) = opens.filter(|_| line.full || i > 0) {
+            out.push(fence.clone());
+            open = true;
+        }
+        match line.source.filter(|_| line.full) {
+            Some(source) => {
+                out.push(source.text.clone());
+                open |= source.kind == SourceKind::Fence;
+            }
+            None => out.extend(line.shown.iter().map(|row| row.trim_end().to_string())),
+        }
+        let closes = fenced.and_then(|s| s.closes.as_ref());
+        if let Some(fence) = closes.filter(|_| line.full || followed) {
+            if std::mem::take(&mut open) {
+                out.push(fence.clone());
+            }
+        }
+        if let Some(source) = fenced.filter(|_| followed) {
+            out.extend(source.empty_after.iter().cloned());
+        }
     }
-    while out.last().is_some_and(|l| l.is_empty()) {
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
         out.pop();
     }
     out.join("\n")
@@ -1352,11 +1496,14 @@ mod tests {
             .render_and_wrap_with_meta(&url_src, 24, 0);
         assert!(lines.len() >= 2);
         app.md_cache = Some(crate::app::MdCache {
+            airy: false,
             session: "ses_test".into(),
             stamp: Default::default(),
             raw: false,
             width: 24,
             filter: Default::default(),
+            names: Default::default(),
+            day: None,
             lines,
             links,
             row_meta: meta,
@@ -1459,11 +1606,14 @@ mod tests {
         let lines = vec![Line::raw("open src/main.rs or missing/nope.rs")];
         let meta = vec![crate::markdown::WrapRowMeta::default()];
         app.md_cache = Some(crate::app::MdCache {
+            airy: false,
             session: "ses_test".into(),
             stamp: Default::default(),
             raw: false,
             width: 80,
             filter: Default::default(),
+            names: Default::default(),
+            day: None,
             lines,
             links: Vec::new(),
             row_meta: meta,
@@ -1526,7 +1676,7 @@ mod tests {
         let joined: Vec<String> = (0..lines.len())
             .filter_map(|row| logical_at(&lines, &meta, row, 2))
             .map(|(l, _)| l.text.to_string())
-            .filter(|text| !text.starts_with('├'))
+            .filter(|text| !text.starts_with('─'))
             .collect();
         // Every row of the wrapped cell reads back the source text, spaces included, and rows of
         // different table rows are never glued together.

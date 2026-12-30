@@ -204,7 +204,11 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
     vec![Notice {
         kind,
         session: session.clone(),
-        text: sanitize(&tr!("{label}：{what}", label = label, what = what)),
+        text: sanitize(&tr!(
+            "{label}：{what}",
+            label = s.display_name(),
+            what = what
+        )),
         label,
     }]
 }
@@ -431,6 +435,7 @@ mod tests {
             st.sessions.insert(
                 id.into(),
                 Session {
+                    title: None,
                     remote_parent: None,
                     last_turn_ms: None,
                     quota_wait: None,
@@ -461,6 +466,7 @@ mod tests {
                     scratch: false,
                     effort: None,
                     slash_commands: Vec::new(),
+                    command_info: Vec::new(),
                     active_tools: Vec::new(),
                     bg_procs: Vec::new(),
                     tool_calls: 0,

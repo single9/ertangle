@@ -109,6 +109,8 @@ enum AfterTurn {
 enum LineStep {
     /// This prompt's `session/prompt` is going out now.
     Taken(String),
+    /// The same for a prompt that waited for the turn before it to end.
+    NextTurn(String),
     /// Every prompt has finished: the session is idle.
     Idle,
     /// The last turn hit a usage limit.
@@ -182,7 +184,7 @@ fn drive_prompt_line(
         let mut guard = line.lock().unwrap_or_else(|e| e.into_inner());
         match guard.finish(&end) {
             AfterTurn::Next(next) => {
-                out(LineStep::Taken(next.0.clone()));
+                out(LineStep::NextTurn(next.0.clone()));
                 drop(guard);
                 current = next;
             }
@@ -738,15 +740,30 @@ impl Conn {
             .unwrap_or(&Value::Null);
         let kind = update["sessionUpdate"].as_str().unwrap_or("");
         match kind {
+            "session_info_update" => {
+                if let Some(title) = update["title"].as_str().filter(|t| !t.is_empty()) {
+                    self.emit(AgentEvent::Title(title.to_string()));
+                }
+            }
             "available_commands_update" => {
-                let names: Vec<String> = update["availableCommands"]
+                let commands = update["availableCommands"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|c| c["name"].as_str())
-                    .map(|n| n.trim_start_matches('/').to_string())
+                    .filter_map(|c| {
+                        let name = c["name"].as_str()?.trim_start_matches('/');
+                        Some(ertangle_core::CommandInfo::new(
+                            name,
+                            c.get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                            c.pointer("/input/hint")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                        ))
+                    })
                     .collect();
-                self.emit(AgentEvent::Commands(names));
+                self.emit(AgentEvent::Commands(commands));
             }
             "usage_update" => {
                 // ACP: `used` (current context tokens) and `size` (window size).
@@ -1644,7 +1661,14 @@ fn run_prompt(conn: &Arc<Conn>, text: &str, atts: &[ertangle_core::Attachment]) 
 /// Turns a send-loop step into session events.
 fn line_step(conn: &Conn, step: LineStep) {
     match step {
-        LineStep::Taken(text) => conn.emit(AgentEvent::PromptTaken(text)),
+        LineStep::Taken(text) => conn.emit(AgentEvent::PromptTaken {
+            text,
+            new_turn: false,
+        }),
+        LineStep::NextTurn(text) => conn.emit(AgentEvent::PromptTaken {
+            text,
+            new_turn: true,
+        }),
         LineStep::Idle => conn.emit(AgentEvent::Status(SessionStatus::Idle)),
         LineStep::Limited(detail) => conn.emit(AgentEvent::Limited(detail)),
         LineStep::Dropped(n) => {
@@ -3517,6 +3541,53 @@ mod rate_limit_tests {
     }
 
     #[test]
+    fn a_session_info_update_carries_the_title() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+        for title in ["", "修正登入"] {
+            conn.on_update(&json!({
+                "params": { "update": { "sessionUpdate": "session_info_update", "title": title } }
+            }));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let titles: Vec<_> = rx
+            .try_iter()
+            .filter_map(|e| match e {
+                AgentEvent::Title(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(titles, ["修正登入"]);
+    }
+
+    #[test]
+    fn available_commands_carry_their_description_and_input_hint() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+        conn.on_update(&json!({
+            "params": { "update": {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [
+                    { "name": "/review", "description": "Review changes", "input": { "hint": "path" } },
+                    { "name": "init" },
+                ]
+            } }
+        }));
+        let _ = child.kill();
+        let _ = child.wait();
+        let commands = rx.try_iter().find_map(|e| match e {
+            AgentEvent::Commands(c) => Some(c),
+            _ => None,
+        });
+        assert_eq!(
+            commands,
+            Some(vec![
+                ertangle_core::CommandInfo::new("review", "Review changes", "path"),
+                ertangle_core::CommandInfo::new("init", "", ""),
+            ])
+        );
+    }
+
+    #[test]
     fn usage_update_accumulates_steps_dedups_identical_used_and_keeps_usd_zero() {
         let (conn, rx, mut child) = super::model_tests::test_conn();
 
@@ -4047,12 +4118,16 @@ mod prompt_line_tests {
         LineStep::Taken(t.into())
     }
 
+    fn next(t: &str) -> LineStep {
+        LineStep::NextTurn(t.into())
+    }
+
     #[test]
     fn queued_prompts_drain_with_one_idle_at_the_end() {
         let (sent, steps) = drive(&[], &["b", "c"], None);
         assert_eq!(sent, ["a", "b", "c"]);
         // No Idle between the turns; each prompt is reported as taken when it goes out.
-        assert_eq!(steps, [taken("a"), taken("b"), taken("c"), LineStep::Idle]);
+        assert_eq!(steps, [taken("a"), next("b"), next("c"), LineStep::Idle]);
     }
 
     #[test]
@@ -4066,7 +4141,7 @@ mod prompt_line_tests {
     fn a_plain_failure_goes_on_with_the_next_prompt() {
         let (sent, steps) = drive(&[TurnEnd::Failed], &["b"], None);
         assert_eq!(sent, ["a", "b"]);
-        assert_eq!(steps, [taken("a"), taken("b"), LineStep::Idle]);
+        assert_eq!(steps, [taken("a"), next("b"), LineStep::Idle]);
     }
 
     #[test]
@@ -4095,7 +4170,7 @@ mod prompt_line_tests {
         // Interrupting without `PromptLine::cancel()` (i.e. `send_now`) lets waiting prompts run in order.
         let (sent, steps) = drive(&[TurnEnd::Done], &["b", "c"], None);
         assert_eq!(sent, ["a", "b", "c"]);
-        assert_eq!(steps, [taken("a"), taken("b"), taken("c"), LineStep::Idle]);
+        assert_eq!(steps, [taken("a"), next("b"), next("c"), LineStep::Idle]);
     }
 
     #[test]

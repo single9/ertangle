@@ -1332,6 +1332,9 @@ where
             let mut obj = serde_json::Map::new();
             obj.insert("id".into(), json!(s.id));
             obj.insert("label".into(), json!(s.label));
+            if s.display_name() != s.label {
+                obj.insert("title".into(), json!(s.title));
+            }
             obj.insert("kind".into(), json!(s.kind.id()));
             obj.insert("role".into(), json!(s.role.id()));
             obj.insert("status".into(), json!(s.status));
@@ -2411,6 +2414,7 @@ mod tests {
         st.sessions.insert(
             "ses_42".into(),
             Session {
+                title: None,
                 remote_parent: None,
                 last_turn_ms: None,
                 quota_wait: None,
@@ -2441,6 +2445,7 @@ mod tests {
                 handed_off_to: None,
                 effort: None,
                 slash_commands: Vec::new(),
+                command_info: Vec::new(),
                 active_tools: Vec::new(),
                 bg_procs: Vec::new(),
                 tool_calls: 0,
@@ -2656,6 +2661,7 @@ mod task_list_tests {
         use ertangle_core::SessionStatus;
         let mut state = State::default();
         let make_sess = |id: &str, status: SessionStatus| ertangle_core::Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -2687,6 +2693,7 @@ mod task_list_tests {
             token_limit: None,
             token_limit_manual: false,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -3243,6 +3250,7 @@ mod merge_strategy_tests {
 
         let mut state = State::default();
         let make_session = |id: &str, cwd: &str| Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -3274,6 +3282,7 @@ mod merge_strategy_tests {
             native_id: None,
             handed_off_to: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -3528,6 +3537,7 @@ mod merge_strategy_tests {
         st.sessions.insert(
             "ses_1".into(),
             ertangle_core::Session {
+                title: None,
                 remote_parent: None,
                 last_turn_ms: None,
                 quota_wait: None,
@@ -3550,6 +3560,7 @@ mod merge_strategy_tests {
                 model: None,
                 effort: None,
                 slash_commands: vec![],
+                command_info: Vec::new(),
                 active_tools: vec![],
                 tool_calls: 0,
                 bg_procs: vec![],
@@ -3908,6 +3919,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mk = |id: &str, label: &str, root: &str, status: ertangle_core::SessionStatus| {
             ertangle_core::Session {
+                title: None,
                 remote_parent: None,
                 last_turn_ms: None,
                 quota_wait: None,
@@ -3938,6 +3950,7 @@ mod merge_strategy_tests {
                 handed_off_to: None,
                 effort: None,
                 slash_commands: Vec::new(),
+                command_info: Vec::new(),
                 active_tools: Vec::new(),
                 bg_procs: Vec::new(),
                 tool_calls: 0,
@@ -4077,6 +4090,7 @@ mod merge_strategy_tests {
     fn whoami_payload_is_compact_and_omits_bloated_fields() {
         let mut st = ertangle_core::State::new();
         let mut s = ertangle_core::Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -4099,6 +4113,7 @@ mod merge_strategy_tests {
             model: Some("sonnet".into()),
             effort: None,
             slash_commands: (0..60).map(|i| format!("/cmd_{i}")).collect(),
+            command_info: Vec::new(),
             active_tools: vec![],
             tool_calls: 42,
             bg_procs: vec![],
@@ -4133,6 +4148,7 @@ mod merge_strategy_tests {
         .unwrap();
         for dropped in [
             "slash_commands",
+            "command_info",
             "active_tools",
             "bg_procs",
             "native_id",
@@ -4220,6 +4236,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mk = |id: &str, status: ertangle_core::SessionStatus, ended_ms: Option<u64>| {
             ertangle_core::Session {
+                title: None,
                 remote_parent: None,
                 last_turn_ms: None,
                 quota_wait: None,
@@ -4250,6 +4267,7 @@ mod merge_strategy_tests {
                 handed_off_to: None,
                 effort: None,
                 slash_commands: Vec::new(),
+                command_info: Vec::new(),
                 active_tools: Vec::new(),
                 bg_procs: Vec::new(),
                 tool_calls: 0,
