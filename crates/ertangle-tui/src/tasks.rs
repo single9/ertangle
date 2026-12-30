@@ -94,15 +94,6 @@ pub(crate) fn active_bus_task_ids(app: &App) -> Vec<TaskId> {
     })
 }
 
-/// Task count in the title bar: only counts unfinished in-scope tasks.
-pub(crate) fn open_task_count(app: &App) -> usize {
-    app.state
-        .tasks
-        .values()
-        .filter(|t| in_scope(app, t) && t.status != TaskStatus::Done)
-        .count()
-}
-
 pub(crate) fn selected_task(app: &App) -> Option<TaskId> {
     let ids = visible_task_ids(app);
     ids.get(app.task_cursor.min(ids.len().saturating_sub(1)))
@@ -537,7 +528,7 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
                 .border_style(Style::default().fg(app.theme.border))
                 .padding(ratatui::widgets::Padding::left(1))
                 .title(Line::styled(
-                    tr!(" 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "),
+                    tr!(" 任務說明 "),
                     crate::draw::panel_title_style(&app.theme, false),
                 )),
         )

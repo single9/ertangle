@@ -12,10 +12,12 @@ All notable changes to this project will be documented in this file.
 
 ### 🚜 Refactor
 
-- *(tui)* `Tab` no longer cycles through the views; it returns to Overview from any of them. Open Flow with `F`, Diff with `g`, Worktrees with `Space g w` and Tasks with `Space v k`. Each has a header tab only while it is open
+- *(tui)* Simplify the main screen. The transcript keeps the full width until `b` docks Flow and Bus beside it on a wide terminal (it covers the view on a narrow one). The header shows only the projects and quotas, and `‹ Overview` in the other views. The transcript title shows the name, context and model, and other parts only when they need attention; cost, branch, effort, role and transport moved to `:quota`. Lists share one selection style, overlays share one frame, and tables, headings, tool lines and the status line are quieter
+- *(tui)* `Tab` no longer cycles through the views; it returns to Overview from any of them. Open Flow with `F`, Diff with `g`, Worktrees with `Space g w` and Tasks with `Space v k`. The header shows the way back while one is open
 
 ### 🐛 Bug Fixes
 
+- *(tui)* Colour the context usage in the transcript title yellow from 80% and red from 92%, as the help says
 - *(xhost)* Retry a host that refuses the connection, for example because it disabled this one, every 10 minutes at most instead of every 30 seconds, and say so in the error. The refusing host now records which host it was, once per hour
 - *(bus)* Remind a session of messages that arrived while it was starting, waiting for its user, over its budget, out of quota or had queued prompts, or just before a failed turn or a quota wait. They were never announced before (T236)
 - *(daemon)* Keep control of a session that was resumed or cleared just as its previous process ended. It showed as busy but could no longer be stopped or prompted

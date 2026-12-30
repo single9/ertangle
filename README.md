@@ -21,7 +21,7 @@ Run **Claude Code**, **Antigravity (Gemini)**, **OpenCode**, and **Codex** side 
 
 https://github.com/user-attachments/assets/ead0f695-d0aa-42f3-a4aa-cbc8509b4913
 
-![ertangle TUI Overview: Multi-Agent Session Tree, Live Streaming, and Flow Topology](docs/images/tui-overview.png)
+![ertangle TUI Overview: Multi-Agent Session Tree and Live Streaming](docs/images/tui-overview.png)
 
 ---
 

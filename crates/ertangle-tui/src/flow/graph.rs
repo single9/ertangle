@@ -13,7 +13,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame as TuiFrame;
 use unicode_width::UnicodeWidthStr;
 
-use super::draw::{box_badges, edge_lines, status_style, summary_text, truncate};
+use super::draw::{box_badges, edge_lines, status_style, truncate};
 use super::{FlowEdgeKind, FlowEndpoint, FlowModel, FlowNode, FLOW_PACKET_MS};
 
 /// Node box height: border, label, badges, border.
@@ -181,7 +181,7 @@ pub(crate) fn draw_flow_graph_titled(
     if inner.height < 2 || inner.width == 0 {
         return false;
     }
-    let body = Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 1);
+    let body = inner;
     let ribbon_rows = RIBBON_ROWS.min(model.edges.len() as u16);
     let (graph_area, ribbon_h, laid) = match fit(model, body, ribbon_rows) {
         Some(v) => v,
@@ -189,13 +189,6 @@ pub(crate) fn draw_flow_graph_titled(
     };
 
     f.render_widget(block, area);
-    f.render_widget(
-        Paragraph::new(Line::styled(
-            truncate(&summary_text(model), inner.width as usize),
-            Style::default().fg(theme.label),
-        )),
-        Rect::new(inner.x, inner.y, inner.width, 1),
-    );
     draw_links(f, graph_area, model, &laid, theme);
     for (i, node) in model.nodes.iter().enumerate() {
         if let Some(r) = laid.rects.get(i) {
@@ -583,16 +576,17 @@ fn draw_box(
     now_ms: u64,
     theme: &crate::theme::Theme,
 ) {
-    let mut style = border_style(node.status, now_ms, theme);
-    let border = if selected {
-        style = style.add_modifier(Modifier::BOLD);
-        BorderType::Double
+    // The status is in the glyph and the label, so the border is free to show the selection.
+    let style = if selected {
+        Style::default()
+            .fg(theme.border_focused)
+            .add_modifier(Modifier::BOLD)
     } else {
-        BorderType::Rounded
+        border_style(node.status, now_ms, theme)
     };
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(border)
+        .border_type(BorderType::Rounded)
         .border_style(style);
     let inner_w = r.width.saturating_sub(2) as usize;
     let label = truncate(&format!("{} {}", node.status.glyph(), node.label), inner_w);
@@ -616,7 +610,7 @@ fn draw_box(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow::{FlowEdge, FlowSummary};
+    use crate::flow::FlowEdge;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
@@ -652,7 +646,6 @@ mod tests {
 
     fn model(nodes: Vec<FlowNode>, edges: Vec<FlowEdge>, now_ms: u64) -> FlowModel {
         FlowModel {
-            summary: FlowSummary::default(),
             nodes,
             ended_folded: 0,
             edges,
@@ -715,7 +708,7 @@ mod tests {
     fn graph_draws_boxes_and_cursor() {
         let (drawn, text) = render(&model(tree(), Vec::new(), 1_000), 80, 24);
         assert!(drawn);
-        for want in ["coord", "worker/a", "worker/b", "╔", "╭"] {
+        for want in ["coord", "worker/a", "worker/b", "╭"] {
             assert!(text.contains(want), "missing {want:?}");
         }
     }

@@ -221,13 +221,13 @@ agent 額度用完時，session 會停止但保留任務與排隊訊息，sessio
 | `bg` | 整體背景色 (`"reset"` 會繼承終端機透明度，`light` 等淺色主題會填滿明確底色) |
 | `surface` | 浮層背景、選取列底色 (設為黑色或 `reset` 時改用反相)、狀態徽章底色、搜尋非目前符合項底色，以及強調徽章的反差前景色 |
 | `border` | 一般視窗與彈出視窗的外框顏色 |
-| `border_focused` | 目前焦點視窗的外框顏色 |
+| `border_focused` | Flow 中所選 Session 的外框顏色 |
 | `rule` | 區塊之間的水平分隔線 (`─`) |
 | `underline` | 分頁列底下的非作用中底線 |
 | `title` | 面板標題與重點區段標題 |
 | `text` | 主要文字 (Sessions 名稱、輸入區、清單主要項目、Agent 一般回覆) |
 | `body` | 說明面板內文、設定說明與次要段落文字 |
-| `label` | 區塊小標 (`▎…`)、次標題、捲軸滑塊 (`┃`) |
+| `label` | 區塊小標、次標題、捲軸滑塊 (`┃`) |
 | `muted` | 輔助提示、底部快速鍵列、思考過程 (`· …`)、非作用中分頁 |
 | `dim` | 摺疊項目、停用狀態與低權重輔助符號 |
 | `accent` | 主強調色 (active tab 底線、說明左欄快速鍵、作用中頁籤與重要強調標籤) |
@@ -240,8 +240,8 @@ agent 額度用完時，session 會停止但保留任務與排隊訊息，sessio
 | `diff_del` | Diff 刪除行 (`-`) |
 | `diff_hunk` | Diff 區塊標頭 (`@@ ... @@`) |
 | `code` | 行內程式碼與程式碼區塊內容 |
-| `user_prompt` | 逐字稿中你輸入的訊息 (`❯ ...`)，未指定時自動沿用 `success` |
-| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息 (`❯[name] ...`)，未指定時自動沿用 `warn` |
+| `user_prompt` | 逐字稿中你輸入的訊息標記 (`❯`)，未指定時自動沿用 `success` |
+| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息標記 (`» [name]`)，未指定時自動沿用 `warn` |
 | `project_palette` | 多專案區分色組 (側邊欄專案標籤與色條)，在 `[tui.theme_colors]` 中以逗號分隔 |
 
 若要建立可重複使用的自訂主題，請建立 `~/.config/ertangle/themes/<name>.toml` (檔名主幹即為 `:theme` 與設定面板使用的主題名稱)。可選的 `base = "<preset>"` 會繼承指定的內建預設主題。色票欄位可放在頂層或 `[colors]` 區段中 (`[colors]` 衝突時優先)。未知欄位、無效顏色或找不到檔案時，都會安全退回預設值。

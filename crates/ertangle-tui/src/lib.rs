@@ -52,6 +52,7 @@ mod strip;
 mod tasks;
 mod term_reply;
 mod theme;
+mod ui;
 mod upgrade;
 mod xhost;
 

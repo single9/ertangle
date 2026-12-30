@@ -19,6 +19,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::highlighting::{CodeRef, Lang, Source, MAX_BLOCK_LINES};
 use crate::theme::Theme;
+use crate::ui::COLUMN_GAP;
 
 /// Clickable link in transcript (line index, display-column range, and target URL).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,7 +175,8 @@ impl Renderer {
                     if rest.trim().is_empty() {
                         out.push((Line::raw(String::new()), Vec::new(), WrapRowMeta::default()));
                     } else {
-                        let (l, links) = prefixed_with_links("  ", rest, color, false, theme);
+                        let (l, links) =
+                            prefixed_with_links("  ", rest, color, prompt_body(), theme);
                         out.push((l, links, WrapRowMeta::default()));
                     }
                     i += 1;
@@ -272,13 +274,8 @@ impl Renderer {
                 if !lang.is_empty() {
                     out.push((
                         Line::from(vec![
-                            Span::styled("  ▌ ", Style::default().fg(theme.accent)),
-                            Span::styled(
-                                lang,
-                                Style::default()
-                                    .fg(theme.accent)
-                                    .add_modifier(Modifier::BOLD),
-                            ),
+                            Span::styled("  ▌ ", Style::default().fg(theme.rule)),
+                            Span::styled(lang, crate::ui::meta(theme)),
                         ]),
                         Vec::new(),
                         WrapRowMeta::default(),
@@ -401,7 +398,7 @@ fn render_line_with_links(
             ertangle_core::COMMAND_PROMPT_MARK,
             rest,
             theme.accent,
-            false,
+            prompt_body(),
             theme,
         );
     }
@@ -411,33 +408,38 @@ fn render_line_with_links(
                 ertangle_core::USER_PROMPT_MARK,
                 rest,
                 theme.user_prompt_color(),
-                false,
+                prompt_body(),
                 theme,
             ),
             Some(name) => prefixed_with_links(
                 &format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK),
                 rest,
                 theme.peer_prompt_color(),
-                false,
+                prompt_body(),
                 theme,
             ),
         };
     }
     if let Some(rest) = crate::app::strip_thought_prefix(line) {
-        return prefixed_with_links("· ", rest, theme.muted, true, theme);
+        let thought = crate::ui::meta(theme).add_modifier(Modifier::ITALIC);
+        return prefixed_with_links("· ", rest, theme.muted, thought, theme);
     }
     if let Some(rest) = line.strip_prefix("▸ ") {
         return tool_line_with_links(rest, theme);
     }
     if let Some(rest) = line.strip_prefix("💬 ") {
-        return prefixed_with_links("💬 ", rest, theme.accent_secondary, false, theme);
+        let color = theme.accent_secondary;
+        return prefixed_with_links("💬 ", rest, color, Style::default().fg(color), theme);
     }
     if let Some((level, rest)) = heading(line) {
         return heading_line_with_links(level, rest, theme);
     }
     if is_hr(line) {
         return (
-            Line::styled("─".repeat(width.max(1)), Style::default().fg(theme.rule)),
+            Line::from(Span::styled(
+                "─".repeat(width.max(1)),
+                Style::default().fg(theme.rule),
+            )),
             Vec::new(),
         );
     }
@@ -472,17 +474,19 @@ fn render_line_with_links(
     (Line::from(spans), links)
 }
 
+/// Text of a prompt: bold, so that the turns of a conversation are found by weight. Its mark
+/// alone carries the colour that tells who wrote it.
+fn prompt_body() -> Style {
+    Style::default().add_modifier(Modifier::BOLD)
+}
+
 fn prefixed_with_links(
     prefix: &str,
     rest: &str,
     color: Color,
-    italic: bool,
+    base: Style,
     theme: &Theme,
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
-    let mut base = Style::default().fg(color);
-    if italic {
-        base = base.add_modifier(Modifier::ITALIC);
-    }
     let p_span = Span::styled(
         prefix.to_string(),
         Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -499,20 +503,17 @@ fn prefixed_with_links(
 }
 
 fn tool_line_with_links(rest: &str, theme: &Theme) -> LineWithLinks {
-    let bold = Style::default()
-        .fg(theme.accent_secondary)
-        .add_modifier(Modifier::BOLD);
-    let mut spans = vec![Span::styled("▸ ", bold)];
+    let quiet = crate::ui::meta(theme);
+    let mut spans = vec![Span::styled("▸ ", quiet)];
     let mut it = rest.splitn(2, ' ');
     let name = it.next().unwrap_or("");
     let tail = it.next().unwrap_or("");
-    spans.push(Span::styled(name.to_string(), bold));
+    spans.push(Span::styled(name.to_string(), quiet));
     let mut links = Vec::new();
     if !tail.is_empty() {
         spans.push(Span::raw(" "));
         let prefix_w = spans_width(&spans);
-        let (tail_spans, tail_links) =
-            inline_with_links(tail, Style::default().fg(theme.accent_secondary), theme);
+        let (tail_spans, tail_links) = inline_with_links(tail, quiet, theme);
         spans.extend(tail_spans);
         links.extend(
             tail_links
@@ -541,27 +542,14 @@ fn heading_line_with_links(
     rest: &str,
     theme: &Theme,
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
-    let style = match level {
-        1 => Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-        2 => Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD),
-        _ => Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD | Modifier::DIM),
+    // One size only: level 1 is underlined, the rest are told apart by their position.
+    let style = if level == 1 {
+        crate::ui::title(theme).add_modifier(Modifier::UNDERLINED)
+    } else {
+        crate::ui::title(theme)
     };
-    let p_span = Span::styled("▎ ", Style::default().fg(theme.accent));
-    let p_w = p_span.content.width();
-    let (inline_spans, inline_links) = inline_with_links(rest, style, theme);
-    let mut spans = vec![p_span];
-    spans.extend(inline_spans);
-    let shifted = inline_links
-        .into_iter()
-        .map(|(s, e, u)| (s + p_w, e + p_w, u))
-        .collect();
-    (Line::from(spans), shifted)
+    let (spans, links) = inline_with_links(rest, style, theme);
+    (Line::from(spans), links)
 }
 
 fn is_hr(line: &str) -> bool {
@@ -593,7 +581,7 @@ fn list_line_with_links(line: &str, theme: &Theme) -> Option<LineWithLinks> {
         if let Some(rest) = t.strip_prefix(m) {
             let (mark, body) = task_marker(rest);
             let s1 = Span::raw(indent);
-            let s2 = Span::styled(format!("{mark} "), Style::default().fg(theme.accent));
+            let s2 = Span::styled(format!("{mark} "), crate::ui::meta(theme));
             let prefix_w = s1.content.width() + s2.content.width();
             let (inline_spans, inline_links) = inline_with_links(body, Style::default(), theme);
             let mut spans = vec![s1, s2];
@@ -614,7 +602,7 @@ fn list_line_with_links(line: &str, theme: &Theme) -> Option<LineWithLinks> {
             .or_else(|| after.strip_prefix(") "))
         {
             let s1 = Span::raw(indent);
-            let s2 = Span::styled(format!("{digits}. "), Style::default().fg(theme.accent));
+            let s2 = Span::styled(format!("{digits}. "), crate::ui::meta(theme));
             let prefix_w = s1.content.width() + s2.content.width();
             let (inline_spans, inline_links) = inline_with_links(body, Style::default(), theme);
             let mut spans = vec![s1, s2];
@@ -692,7 +680,7 @@ fn code_line_with_width(line: &str, width: usize, theme: &Theme) -> Vec<CodeRow>
             let bytes = if line.is_empty() { 0 } else { s.len() };
             CodeRow {
                 line: Line::from(vec![
-                    Span::styled("  ▌ ", Style::default().fg(theme.accent)),
+                    Span::styled("  ▌ ", Style::default().fg(theme.rule)),
                     Span::styled(
                         format!("{s}{}", " ".repeat(pad)),
                         Style::default().fg(theme.body).bg(theme.surface),
@@ -870,9 +858,7 @@ fn render_table<S: AsRef<str>>(
         .iter()
         .map(|r| split_row(r.as_ref()))
         .collect();
-    let header_style = Style::default()
-        .fg(theme.accent)
-        .add_modifier(Modifier::BOLD);
+    let header_style = crate::ui::title(theme);
 
     let mut widths = vec![1usize; n];
     for (c, cell) in header.iter().enumerate().take(n) {
@@ -889,7 +875,7 @@ fn render_table<S: AsRef<str>>(
     }
 
     // Converge to available width: each column is at least 1, subtracting excess from the widest column.
-    let overhead = 3 * n + 1;
+    let overhead = COLUMN_GAP * n.saturating_sub(1);
     let avail = width.saturating_sub(overhead).max(n);
     let mut total: usize = widths.iter().sum();
     while total > avail {
@@ -988,13 +974,10 @@ fn table_row(
     theme: &Theme,
 ) -> Vec<TableLine> {
     let style = if header {
-        Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD)
+        crate::ui::title(theme)
     } else {
         Style::default()
     };
-    let rule = Style::default().fg(theme.rule);
     let mut texts: Vec<Arc<str>> = Vec::with_capacity(widths.len());
     let wrapped: Vec<(Vec<Line<'static>>, Vec<LinkTarget>)> = widths
         .iter()
@@ -1033,8 +1016,10 @@ fn table_row(
                     Align::Right => (pad, 0),
                     Align::Center => (pad / 2, pad - pad / 2),
                 };
-                spans.push(Span::styled("│ ", rule));
-                col_x = col_x.saturating_add(2);
+                if c > 0 {
+                    spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+                    col_x = col_x.saturating_add(COLUMN_GAP);
+                }
                 if left > 0 {
                     spans.push(Span::raw(" ".repeat(left)));
                     col_x = col_x.saturating_add(left);
@@ -1067,22 +1052,17 @@ fn table_row(
                     spans.push(Span::raw(" ".repeat(right)));
                     col_x = col_x.saturating_add(right);
                 }
-                spans.push(Span::styled(" ", rule));
-                col_x = col_x.saturating_add(1);
             }
-            spans.push(Span::styled("│", rule));
             (Line::from(spans), row_links, row_cells)
         })
         .collect()
 }
 
 fn table_sep(widths: &[usize], theme: &Theme) -> Line<'static> {
-    let mut s = String::from("├");
-    for (i, w) in widths.iter().enumerate() {
-        s.push_str(&"─".repeat(w + 2));
-        s.push(if i + 1 < widths.len() { '┼' } else { '┤' });
-    }
-    Line::styled(s, Style::default().fg(theme.rule))
+    let gaps = COLUMN_GAP * widths.len().saturating_sub(1);
+    let s = "─".repeat(widths.iter().sum::<usize>().saturating_add(gaps));
+    // Styled as a span: the transcript copies spans and drops the style of the line.
+    Line::from(Span::styled(s, Style::default().fg(theme.rule)))
 }
 
 // ---------------------------------------------------------------------------
@@ -1885,7 +1865,7 @@ after",
         let mut r = Renderer::new();
         let src = plain("# Title\n- one\n1. two\n> quote");
         let out = r.render(&src, 80);
-        assert_eq!(contents(&out[0]).join(""), "▎ Title");
+        assert_eq!(contents(&out[0]).join(""), "Title");
         assert!(out[0]
             .spans
             .last()
@@ -1904,12 +1884,13 @@ after",
         let src = plain("| a | b |\n|---|--:|\n| 1 | 2 |");
         let out = r.render(&src, 80);
         assert_eq!(out.len(), 3);
-        // header + separator + 1 row, each starting with the frame
-        assert!(contents(&out[0]).join("").starts_with("│ "));
-        assert!(contents(&out[1]).join("").starts_with("├"));
+        // header + rule + 1 row, without a frame
+        assert!(contents(&out[0]).join("").starts_with("a"));
+        assert!(contents(&out[1]).join("").starts_with("─"));
+        assert_eq!(out[1].spans[0].style.fg, Some(Theme::default().rule));
         // right-aligned column pads on the left
         let row = contents(&out[2]).join("");
-        assert!(row.ends_with("│"));
+        assert!(row.trim_end().ends_with("2"));
     }
 
     #[test]
@@ -1920,9 +1901,9 @@ after",
         assert_eq!(out.len(), 3);
 
         // Column widths are determined by the widest cell: left=4, mid=3, right=5.
-        assert_eq!(contents(&out[1]).join(""), "├──────┼─────┼───────┤");
+        assert_eq!(contents(&out[1]).join(""), "──────────────────");
         // Padding differs for left, center, and right alignment.
-        assert_eq!(contents(&out[2]).join(""), "│ x    │  y  │     z │");
+        assert_eq!(contents(&out[2]).join(""), "x       y        z");
     }
 
     #[test]
@@ -1971,30 +1952,32 @@ after",
                 .and_then(|s| s.style.fg)
         };
         assert_eq!(contents(&out[0]).join(""), "» [coord/a] do it");
-        assert_eq!(fg(&out[0], "do it"), Some(Theme::default().warn));
-        assert_eq!(fg(&out[1], "mine"), Some(Theme::default().success));
+        // Only the mark is coloured; the text keeps the body colour.
+        assert_eq!(fg(&out[0], "»"), Some(Theme::default().warn));
+        assert_eq!(fg(&out[0], "do it"), None);
+        assert_eq!(fg(&out[1], "❯"), Some(Theme::default().success));
+        assert_eq!(fg(&out[1], "mine"), None);
     }
 
     #[test]
     fn multiline_user_prompt_keeps_prompt_style_and_ignores_block_markdown() {
-        let fg = |l: &Line<'_>, text: &str| {
+        let bold = |l: &Line<'_>, text: &str| {
             l.spans
                 .iter()
                 .find(|s| s.content.contains(text))
-                .and_then(|s| s.style.fg)
+                .is_some_and(|s| s.style.add_modifier.contains(Modifier::BOLD))
         };
         let mut r = Renderer::new();
         let out = r.render(
             &plain("❯ first line\n  # not heading\n  - not bullet\n  ```\n  \n  after blank\nassistant reply"),
             80,
         );
-        assert_eq!(fg(&out[0], "first line"), Some(Theme::default().success));
-        assert_eq!(fg(&out[1], "# not heading"), Some(Theme::default().success));
-        assert_eq!(fg(&out[2], "- not bullet"), Some(Theme::default().success));
-        assert_eq!(fg(&out[3], "  "), Some(Theme::default().success));
+        assert!(bold(&out[0], "first line"));
+        assert!(bold(&out[1], "# not heading"));
+        assert!(bold(&out[2], "- not bullet"));
         assert!(r.fence.is_none());
-        assert_eq!(fg(&out[5], "after blank"), Some(Theme::default().success));
-        assert_eq!(fg(&out[6], "assistant reply"), None);
+        assert!(bold(&out[5], "after blank"));
+        assert!(!bold(&out[6], "assistant reply"));
     }
 
     #[test]
@@ -2007,8 +1990,8 @@ after",
         let out = r.render(&src, 30);
         let all: String = out.iter().map(|l| contents(l).join("")).collect();
         assert!(!all.contains('…'), "content truncated: {all}");
-        // After stripping borders and spaces, every character of the long content is preserved.
-        let body: String = all.chars().filter(|c| !"│├┼┤─ ".contains(*c)).collect();
+        // After stripping rules and spaces, every character of the long content is preserved.
+        let body: String = all.chars().filter(|c| !"─ ".contains(*c)).collect();
         assert!(body.contains(long), "content lost: {body}");
         for line in &out {
             assert!(line_width(line) <= 30, "{:?}", contents(line).join(""));
@@ -2016,7 +1999,7 @@ after",
         // Separator between wrapped rows: header, header sep, T1 wrapped, sep, T2.
         let seps = out
             .iter()
-            .filter(|l| contents(l).join("").starts_with('├'))
+            .filter(|l| contents(l).join("").starts_with('─'))
             .count();
         assert_eq!(seps, 2);
     }
@@ -2031,9 +2014,9 @@ after",
         let src = plain("| 名稱 | 值 |\n|---|---|\n| 測試 | 1 |");
         let out = r.render(&src, 80);
         assert_eq!(out.len(), 3);
-        assert_eq!(contents(&out[1]).join(""), "├──────┼────┤");
-        assert_eq!(contents(&out[0]).join(""), "│ 名稱 │ 值 │");
-        assert_eq!(contents(&out[2]).join(""), "│ 測試 │ 1  │");
+        assert_eq!(contents(&out[1]).join(""), "─────────");
+        assert_eq!(contents(&out[0]).join(""), "名稱   值");
+        assert_eq!(contents(&out[2]).join(""), "測試   1 ");
         for line in &out {
             assert!(line_width(line) <= 80);
         }
@@ -2127,10 +2110,7 @@ after",
         assert_eq!(out[0].spans[0].style.fg, Some(Theme::default().muted));
         assert_eq!(out[1].spans[0].content, "· ");
         assert_eq!(out[1].spans[0].style.fg, Some(Theme::default().muted));
-        assert_eq!(
-            out[2].spans[1].style.fg,
-            Some(Theme::default().accent_secondary)
-        );
+        assert_eq!(out[2].spans[1].style.fg, Some(Theme::default().muted));
         assert_eq!(
             out[3].spans[0].style.fg,
             Some(Theme::default().accent_secondary)

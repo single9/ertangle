@@ -3972,10 +3972,6 @@ msgstr "{label}: {what}, stopped; select it and press Enter"
 msgid "連線中"
 msgstr "Connecting"
 
-#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/hover.rs
-msgid "已連線 daemon"
-msgstr "Connected to daemon"
-
 #: crates/ertangle-tui/src/app.rs
 msgid "無法載入主題 {name} (檔案不存在或格式錯誤)"
 msgstr "Cannot load theme {name} (file is missing or malformed)"
@@ -5600,18 +5596,6 @@ msgid "已結束 ({n})"
 msgstr "Ended ({n})"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " Sessions · 全部 "
-msgstr " Sessions · all "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " Sessions "
-msgstr " Sessions "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " E 摺疊 "
-msgstr " E fold "
-
-#: crates/ertangle-tui/src/draw.rs
 msgid "等待送達 · S 立即送出"
 msgstr "pending · S send now"
 
@@ -5636,8 +5620,8 @@ msgid " (尚無 session：按 n 建立，或直接輸入 prompt) "
 msgstr " (no sessions: press n to create, or type a prompt) "
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " Diff: {label} ({branch})  {file_part}+{added} -{removed}  ·  j/k 選行 · {{/}} hunk · (/) 檔案 · Enter 摺疊 · X 退回 · c 註解 · M 合併 "
-msgstr " Diff: {label} ({branch})  {file_part}+{added} -{removed}  ·  j/k line · {{/}} hunk · (/) file · Enter fold · X discard · c comment · M merge "
+msgid " Diff: {label} ({branch})  {file_part}+{added} -{removed} "
+msgstr " Diff: {label} ({branch})  {file_part}+{added} -{removed} "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "(尚無 diff 資料，按 r 重新載入)"
@@ -5772,20 +5756,20 @@ msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session (按
 msgstr "Idle for a while, the next message uses more quota. Consider a new session (press {keys} to type)"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "按 {keys} 開始輸入，? 看說明"
-msgstr "Press {keys} to type, ? for help"
+msgid "按 {keys} 開始輸入"
+msgstr "Press {keys} to type"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session"
 msgstr "Idle for a while, the next message uses more quota. Consider a new session"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "  i 輸入  ? 說明  Space 選單  : 命令  q 離開"
-msgstr "  i type  ? help  Space menu  : command  q quit"
+msgid "  Space 選單  : 命令  ? 說明  q 離開"
+msgstr "  Space menu  : command  ? help  q quit"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "  ? 說明  e 編輯  c 註解  M 合併  q 離開"
-msgstr "  ? help  e edit  c comment  M merge  q quit"
+msgid "  (/) 檔案  {/} hunk  c 註解  X 退回  M 合併  ? 說明"
+msgstr "  (/) file  {/} hunk  c comment  X discard  M merge  ? help"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "  ? 說明  M 合併  G 清理  q 離開"
@@ -5802,30 +5786,6 @@ msgstr "  j/k select session  Enter open transcript  l graph/list  Esc/F back  E
 #: crates/ertangle-tui/src/draw.rs
 msgid "  1-4/點擊 選格 (每頁 4 個)  Enter/V 回單一逐字稿  ? 說明"
 msgstr "  1-4/click pane (4/page)  Enter/V transcript  ? help"
-
-#: crates/ertangle-tui/src/flow/draw.rs
-msgid "{n} 運作中"
-msgstr "{n} live"
-
-#: crates/ertangle-tui/src/flow/draw.rs
-msgid "{n} 忙碌"
-msgstr "{n} busy"
-
-#: crates/ertangle-tui/src/flow/draw.rs
-msgid "{n} 等待"
-msgstr "{n} waiting"
-
-#: crates/ertangle-tui/src/flow/draw.rs
-msgid "{n} 已結束"
-msgstr "{n} ended"
-
-#: crates/ertangle-tui/src/flow/draw.rs
-msgid "{n} 則訊息/10 分"
-msgstr "{n} msgs/10m"
-
-#: crates/ertangle-tui/src/flow/draw.rs
-msgid "任務 {list}"
-msgstr "tasks {list}"
 
 #: crates/ertangle-tui/src/flow/draw.rs
 msgid "已達上限"
@@ -6036,8 +5996,8 @@ msgid "網格檢視：一次看 4 個 session (Enter 返回)"
 msgstr "Grid view: watch 4 sessions at once (Enter to return)"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "顯示／隱藏 Bus (三欄時取代右欄的 Project)"
-msgstr "Show/hide Bus (replaces the Project panel in the right column of the three-column layout)"
+msgid "顯示／隱藏 Flow 與 Bus (寬螢幕停靠在右側)"
+msgstr "Show/hide Flow and Bus (docked on the right on a wide screen)"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "原始文字／Markdown；顯示／隱藏思考"
@@ -6256,8 +6216,8 @@ msgid "帳號額度最吃緊的視窗；≥70% 黃、≥90% 紅"
 msgstr "Tightest quota window of the account; ≥70% yellow, ≥90% red"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "agent:model；!bypass 表示跳過所有權限檢查"
-msgstr "agent:model; !bypass means all permission checks are skipped"
+msgid "權限不是 auto 時顯示。bypass 表示跳過所有權限檢查"
+msgstr "Shown when the permission is not auto. bypass means all permission checks are skipped"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "忙碌／閒置／失敗／結束"
@@ -7263,12 +7223,12 @@ msgid "沒有可終止的背景處理程序"
 msgstr "No background processes to terminate"
 
 #: crates/ertangle-tui/src/ps.rs
-msgid " ─── 執行中工具／Subagent ───"
-msgstr " ─── Active Tools / Subagents ───"
+msgid "  執行中工具／Subagent"
+msgstr "  Running tools / subagents"
 
 #: crates/ertangle-tui/src/ps.rs
-msgid " ─── 背景子處理程序 (PID / 執行時間 / 命令列) ───"
-msgstr " ─── Background Child Processes (PID / Elapsed / Command) ───"
+msgid "  背景子處理程序"
+msgstr "  Background child processes"
 
 #: crates/ertangle-tui/src/ps.rs
 msgid "  (目前沒有殘留的背景子處理程序)"
@@ -9053,8 +9013,8 @@ msgid "(沒有說明)"
 msgstr "(no description)"
 
 #: crates/ertangle-tui/src/tasks.rs
-msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
-msgstr " Task details (Enter go to assignee · :task-status <status>) "
+msgid " 任務說明 "
+msgstr " Task details "
 
 #: crates/ertangle-tui/src/upgrade.rs
 msgid "正在檢查更新…"
@@ -9175,6 +9135,63 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid "agent:model；!bypass 表示跳過所有權限檢查"
+#~ msgstr "agent:model; !bypass means all permission checks are skipped"
+
+#~ msgid "按 {keys} 開始輸入，? 看說明"
+#~ msgstr "Press {keys} to type, ? for help"
+
+#~ msgid "  i 輸入  ? 說明  Space 選單  : 命令  q 離開"
+#~ msgstr "  i type  ? help  Space menu  : command  q quit"
+
+#~ msgid "顯示／隱藏 Bus (三欄時取代右欄的 Project)"
+#~ msgstr "Show/hide Bus (replaces the Project panel in the right column of the three-column layout)"
+
+#~ msgid "已連線 daemon"
+#~ msgstr "Connected to daemon"
+
+#~ msgid " Sessions · 全部 "
+#~ msgstr " Sessions · all "
+
+#~ msgid " Sessions "
+#~ msgstr " Sessions "
+
+#~ msgid " E 摺疊 "
+#~ msgstr " E fold "
+
+#~ msgid " Diff: {label} ({branch})  {file_part}+{added} -{removed}  ·  j/k 選行 · {{/}} hunk · (/) 檔案 · Enter 摺疊 · X 退回 · c 註解 · M 合併 "
+#~ msgstr " Diff: {label} ({branch})  {file_part}+{added} -{removed}  ·  j/k line · {{/}} hunk · (/) file · Enter fold · X discard · c comment · M merge "
+
+#~ msgid "  ? 說明  e 編輯  c 註解  M 合併  q 離開"
+#~ msgstr "  ? help  e edit  c comment  M merge  q quit"
+
+#~ msgid "{n} 運作中"
+#~ msgstr "{n} live"
+
+#~ msgid "{n} 忙碌"
+#~ msgstr "{n} busy"
+
+#~ msgid "{n} 等待"
+#~ msgstr "{n} waiting"
+
+#~ msgid "{n} 已結束"
+#~ msgstr "{n} ended"
+
+#~ msgid "{n} 則訊息/10 分"
+#~ msgstr "{n} msgs/10m"
+
+#~ msgid "任務 {list}"
+#~ msgstr "tasks {list}"
+
+#~ msgid " ─── 執行中工具／Subagent ───"
+#~ msgstr " ─── Active Tools / Subagents ───"
+
+#~ msgid " ─── 背景子處理程序 (PID / 執行時間 / 命令列) ───"
+#~ msgstr " ─── Background Child Processes (PID / Elapsed / Command) ───"
+
+#~ msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
+#~ msgstr " Task details (Enter go to assignee · :task-status <status>) "
 
 #~ msgid "切換 Overview／Flow，在其他視圖時回到 Overview"
 #~ msgstr "Switch Overview / Flow; from another view, return to Overview"

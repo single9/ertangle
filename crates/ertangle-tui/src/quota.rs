@@ -5,7 +5,7 @@ use ertangle_core::{format_remaining, AgentKind, Quota};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
+use ratatui::widgets::{Padding, Paragraph};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -245,9 +245,10 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
             ));
         }
     }
-    // The header shows only the total cost; the token counts live here.
+    // Costs and session details are not on the main screen; they live here.
     lines.push(Line::from(""));
     lines.push(total_cost_line(app));
+    lines.extend(session_line(app));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         tr!("Tab / ← → 切換 agent · Esc / q 關閉"),
@@ -264,17 +265,8 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
         h,
     );
     crate::draw::clear_overlay(f, area, &app.theme);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .padding(Padding::new(2, 2, 1, 1))
-        .border_style(Style::default().fg(app.theme.border_focused))
-        .title(Span::styled(
-            format!(" {} ", tr!("Agent 額度 (剩餘)")),
-            Style::default()
-                .fg(app.theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ));
+    let block = crate::ui::overlay_block(&app.theme, format!(" {} ", tr!("Agent 額度 (剩餘)")))
+        .padding(Padding::new(2, 2, 1, 1));
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
@@ -288,6 +280,23 @@ fn cache_reporting_cost(app: &App) -> ertangle_core::Cost {
         }
     }
     agg
+}
+
+/// Details of the selected session that its title leaves out: cost, branch, effort, role and
+/// transport.
+pub(crate) fn session_line(app: &App) -> Option<Line<'static>> {
+    let s = app.state.sessions.get(&app.selected_id()?)?;
+    let cost = format!("${:.4}", s.cost.usd);
+    let usage = s.limit_usage().map_or(cost, |(usage, _)| usage);
+    let mut parts = vec![s.label.clone(), usage];
+    parts.extend(s.branch.as_deref().map(|b| format!("@{b}")));
+    let effort = s.effort.as_deref().filter(|e| !e.is_empty());
+    parts.extend(effort.map(|e| format!("effort {e}")));
+    parts.push(format!("role {}", s.role.id()));
+    if !s.transport.is_empty() {
+        parts.push(s.transport.clone());
+    }
+    Some(Line::styled(parts.join(" · "), crate::ui::meta(&app.theme)))
 }
 
 /// Builds the quota popup's total cost and cache hit rate summary line.

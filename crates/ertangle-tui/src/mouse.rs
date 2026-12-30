@@ -1526,7 +1526,7 @@ mod tests {
         let joined: Vec<String> = (0..lines.len())
             .filter_map(|row| logical_at(&lines, &meta, row, 2))
             .map(|(l, _)| l.text.to_string())
-            .filter(|text| !text.starts_with('├'))
+            .filter(|text| !text.starts_with('─'))
             .collect();
         // Every row of the wrapped cell reads back the source text, spaces included, and rows of
         // different table rows are never glued together.

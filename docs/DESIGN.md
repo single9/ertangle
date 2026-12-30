@@ -479,32 +479,32 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 
 ### 7.1 版面
 ```
-┌ Sessions ────────┬─ Transcript: worker/checkout ─────────┬─ Bus / Activity ──┐
-│ ▾ repo acme      │ ▍prompt: 修正 EU 郵遞區號驗證         │ 12:01 coord→w1   │
-│   ● main         │ ▸ Read validators.ts                  │ 12:02 w1: done    │
-│   ▾ fix/eu-zip   │ ▸ Edit validators.ts (+18 -3)         │ 12:03 w1→coord    │
-│     ● worker/…   │ ✓ 27 tests pass                        │ ...               │
-│     ○ reviewer/… │                                       │                   │
-│   ▾ feat/cart    │                                       │                   │
-│     ⏸ worker/…   │                                       │                   │
-├──────────────────┴───────────────────────────────────────┴───────────────────┤
-│ [Overview][Diff][Tasks][Logs]                                                 │
-│ > @worker/checkout 請把 reviewer 的意見套用                                   │
-└───────────────────────────────────────────────────────────────────────────────┘
+ 0 全部   1 acme ●   2 portal ●                              claude:5h 剩58%
+
+⠹ coord            │ worker-api · ctx 36k/1M 4% · claude-sonnet-4-5
+▌  ⠹ worker-api    │ » [coord] 實作 /api/login
+   ○ worker-ui     │ ▸ 工具 ×3 (✓3)
+                   │ 完成，8 個測試通過。
+───────────────────┴────────────────────────────────────────────────
+ › 按 i 或 Enter 開始輸入
+
+ Space 選單  : 命令  ? 說明  q 離開
 ```
 
-- **左**：repo → worktree → session 樹；狀態以顏色/符號表示 (●忙 ○閒 ⏸待核准 ✗失敗)。
+間距、顏色、圖示與元件規格見 [TUI-DESIGN-SYSTEM.md](TUI-DESIGN-SYSTEM.md)。
+
+- **左**：session 樹，以縮排表示父子關係，狀態以顏色與符號表示 (●忙 ○閒 ⏸待核准 ✗失敗)。
 - **中**：選定 session 的對話/工具呼叫/diff (結構化渲染；無法結構化時 fallback 成 PTY 原始輸出)。
   - 逐字稿會即時渲染 **Markdown**：標題、粗體／斜體／刪除線、行內程式碼、連結、無序／有序／工作清單、引言、分隔線、圍籬程式碼區塊 (含語言標籤與底色)、GFM 表格 (含對齊)。
-  - ertangle 的語意前綴分色：`❯` (使用者 prompt，綠色)、`💭` (思考，暗色斜體)、`▸` (工具呼叫，琥珀色)、`💬` (審查註解，洋紅)。
+  - ertangle 的語意前綴分色：`❯` (使用者 prompt，標記為綠色、內文粗體)、`💭` (思考，暗色斜體)、`▸` (工具呼叫，次要文字色)、`💬` (審查註解，洋紅)。
   - 支援翻頁捲動與「跟隨最新」(follow-tail)，右側顯示捲軸；滾輪可捲動，滑鼠拖曳可直接選取逐字稿 (只含中央區塊) 並以 OSC 52 複製；`F2` 可關閉滑鼠擷取改用終端機原生選取；`t` 可在渲染後與原始文字間切換。
   - `💭` 思考行預設隱藏 (`T` 或 `/thoughts` 切換)，避免長篇思考拖慢渲染。
   - `Y` 或 `/copy` 以 OSC 52 複製中央主要區塊 (不含側欄與邊框)，在 SSH / tmux 下也不需終端機原生選取。
   - Diff 視圖每行附舊／新檔行號邊欄，標題顯示 `+N -M` 統計，`{` / `}` 可跳 hunk。
-- **右**：bus 活動流 + 任務看板 (可切 tab)。
+- **右**：Flow 與 bus 活動流，預設隱藏，按 `b` 顯示 (寬度 `>= 130` 時停靠，否則覆蓋主視圖)。
 - **Tasks 視圖** (中央，`Space v k` 或 `:tasks`)：任務依狀態分組，顯示負責人與前置任務，下方是選取任務的說明；`Enter` 跳到負責人，`:task-status` 改狀態。`Task` 沒有專案欄位，只看本專案時用負責人或建立者的 session 判斷，兩者都沒有就顯示。
 - **底**：輸入框。`@session` 指定對象、`#channel` 廣播、`/` 開命令面板 (`/spawn`、`/merge`、`/task`)。
-- **標題列**：兩行——上排為視圖頁籤與 session/task 數，下排為成本、token 用量與 `md`／`think`／`mouse`／`follow` 狀態指示。
+- **標頭**：兩列。上排為專案列與 agent 額度，下排平常留白，在其他視圖顯示 `‹ Overview`，之後是主機標籤、Bus 未讀與非預設的切換狀態。
 - **Diff 視圖**：每個 worktree 的 `git diff`，可對行下註解並送回該 agent (借用 Antigravity/Orca 的 review 迴圈概念)。
 
 ### 7.2 關鍵按鍵

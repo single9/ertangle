@@ -7,7 +7,7 @@ use ertangle_protocol::{PeerInfo, Request, XHostPeersOp};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::Paragraph;
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -418,10 +418,7 @@ fn pad(s: &str, width: usize) -> String {
 /// Selection style of the row at `idx`.
 fn row_style(app: &App, selected: bool) -> Style {
     if selected {
-        Style::default()
-            .fg(app.theme.badge_fg(app.theme.surface))
-            .bg(app.theme.surface)
-            .add_modifier(Modifier::BOLD)
+        app.theme.selection()
     } else {
         Style::default()
     }
@@ -474,7 +471,7 @@ fn host_lines(app: &App, panel: &HostsPanel, inner_w: usize) -> (Vec<Line<'stati
             .get(&peer.host)
             .map_or_else(String::new, |h| h.state.sessions.len().to_string());
         lines.push(Line::from(vec![
-            Span::styled(if sel { "▶ " } else { "  " }, base),
+            Span::styled(if sel { "▌ " } else { "  " }, base),
             Span::styled(pad(&peer.host, 16), base.fg(app.theme.title)),
             Span::styled(pad(&addr, 24), base),
             Span::styled(pad(&label, 16), base.fg(color)),
@@ -515,7 +512,7 @@ fn device_lines(app: &App, panel: &HostsPanel) -> (Vec<Line<'static>>, Vec<usize
         let selected = idx == panel.cursor;
         offsets.push(lines.len());
         lines.push(Line::from(vec![Span::styled(
-            format!("{}{row}", if selected { "▶ " } else { "  " }),
+            format!("{}{row}", if selected { "▌ " } else { "  " }),
             row_style(app, selected),
         )]));
     }
@@ -641,13 +638,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
                     .fg(app.theme.badge_fg(app.theme.surface))
                     .bg(app.theme.surface),
             )
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(app.theme.border_focused))
-                    .title(tr!(" 主機 ")),
-            ),
+            .block(crate::ui::overlay_block(&app.theme, tr!(" 主機 "))),
         area,
     );
     if let Some(panel) = app.hosts_panel.as_mut() {

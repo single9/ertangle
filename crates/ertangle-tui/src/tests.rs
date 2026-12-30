@@ -185,19 +185,14 @@ fn transcript_title_keeps_the_most_useful_parts_first() {
     }
     app.layout = LayoutMode::Two;
     app.layout_pinned = true;
-    // Identity, context, agent:model, cost, effort, role, perm, scroll position, transport.
+    // Identity, context, agent:model, then only what is out of the ordinary.
     let order = [
         "[tmp]",
         "worker",
-        "@ertangle/x",
         "ctx 36k/1M 4%",
         "opencode:opus-4.5",
-        "$0.0000",
-        "effort high",
-        "role reviewer",
         "perm bypass",
-        "100%",
-        "acp",
+        "@ertangle/x",
     ];
     let (term, _) = render_size(&mut app, 200, 40);
     let title = row_text(&term, app.transcript_area.y);
@@ -208,13 +203,18 @@ fn transcript_title_keeps_the_most_useful_parts_first() {
         at = pos.unwrap() + part.len();
     }
 
-    // At 100 columns the transport goes before context, model and cost.
+    assert!(
+        !title.contains("effort") && !title.contains("role") && !title.contains('$'),
+        "details are in the quota panel: {title}"
+    );
+
+    // At 100 columns the exceptions go before context and model.
     let (term, _) = render_size(&mut app, 100, 40);
     let title = row_text(&term, app.transcript_area.y);
     for part in ["worker · ", "ctx 36k/1M 4%", "opencode:opus-4.5"] {
         assert!(title.contains(part), "{part}: {title}");
     }
-    assert!(!title.contains("acp") && !title.contains("perm"), "{title}");
+    assert!(!title.contains("@ertangle/x"), "{title}");
 
     // Narrower and narrower: what is left is always a prefix of the order, parts drop whole.
     for width in (40..200).step_by(7) {
@@ -925,21 +925,21 @@ fn layout_modes_render_expected_panes() {
     assert_eq!(app.layout, LayoutMode::Two, "預設是兩欄 (不顯示 Bus)");
     app.layout = LayoutMode::Three;
     let (_, three_bus) = render_size(&mut app, 120, 40);
-    assert!(three_bus.contains("Sessions") && three_bus.contains("worker"));
+    assert!(app.sessions_area.width > 0 && three_bus.contains("worker"));
     assert!(!three_bus.contains("Project ·"));
 
     app.right_bus = false;
     let (_, three) = render_size(&mut app, 120, 40);
-    assert!(three.contains("Sessions") && three.contains("Project ·"));
+    assert!(app.sessions_area.width > 0 && three.contains("Project ·"));
 
     app.layout = LayoutMode::Two;
     let (_, two) = render_size(&mut app, 120, 40);
-    assert!(two.contains("Sessions") && !two.contains("Project ·"));
+    assert!(app.sessions_area.width > 0 && !two.contains("Project ·"));
 
     app.layout = LayoutMode::Tabs;
     app.home_project = "/tmp".into(); // one project: no strip above the tabs
     let (term, tabs) = render_size(&mut app, 120, 40);
-    assert!(!tabs.contains("Sessions") && !tabs.contains("Project ·"));
+    assert!(!tabs.contains("Project ·"));
     assert!(row_text(&term, 2).contains("worker"));
     // Center pane occupies the full width.
     assert_eq!(app.transcript_area.width, 120);
@@ -1237,7 +1237,7 @@ fn clicking_each_session_row_selects_that_session() {
     app.layout = LayoutMode::Two;
     let _ = render_size(&mut app, 120, 40);
     let x = app.sessions_area.x + 2;
-    let first_row = app.sessions_area.y + 1;
+    let first_row = app.sessions_area.y;
     let (mut w, _peer) = pair_writer();
 
     // One row per item: first row selects first session, second row selects second session.
@@ -2491,7 +2491,11 @@ fn all_scope_shows_project_chip_and_groups_by_project() {
     let (_, text) = render_size(&mut app, 120, 40);
     let squashed: String = text.split_whitespace().collect();
     assert!(squashed.contains("beta"), "{text}");
-    assert!(squashed.contains("Sessions·全部"), "{text}");
+    assert!(squashed.contains("[beta]·worker"), "{text}");
+    assert!(
+        !squashed.contains("Sessions"),
+        "the list needs no title: {text}"
+    );
 }
 
 #[test]
@@ -2621,9 +2625,6 @@ fn tasks_view_groups_by_status_in_every_layout() {
             "{layout:?}: 缺選取任務的說明"
         );
     }
-    // Title bar counts only unfinished tasks.
-    let (_, text) = render_size(&mut app, 120, 40);
-    assert!(text.contains("4 tasks"), "{text}");
 }
 
 #[test]
@@ -3401,8 +3402,14 @@ fn budget_command_and_session_list_budget_display() {
         s.cost.usd = 1.20;
         s.budget_usd = Some(5.0);
     }
+    // Far from its limit a budget is a detail of the quota panel, near it the title warns.
     let text = render(&mut app);
-    assert!(text.contains("$1.20/$5"), "應顯示 $1.20/$5：{text}");
+    assert!(!text.contains("$1.20/$5"), "{text}");
+    let line = quota::session_line(&app).unwrap().to_string();
+    assert!(line.contains("$1.20/$5"), "{line}");
+    app.state.sessions.get_mut("ses_test").unwrap().cost.usd = 4.5;
+    let text = render(&mut app);
+    assert!(text.contains("$4.50/$5"), "{text}");
 
     let (mut w, peer) = pair_writer();
     crate::commands::execute_command(&mut app, &mut w, "budget 10").unwrap();
@@ -4138,10 +4145,7 @@ fn multi_host_logical_scope_filters_tasks_and_bus() {
     assert_eq!(app.home_project, "/work/app");
     assert_eq!(crate::tasks::visible_task_ids(&app), ["t_web"]);
     assert_eq!(crate::tasks::active_bus_task_ids(&app), ["t_web"]);
-    assert_eq!(crate::tasks::open_task_count(&app), 1);
     assert_eq!(bus(&app), ["m_web"]);
-    let m = crate::flow::build_flow_model(&app, ertangle_core::now_millis());
-    assert_eq!((m.summary.tasks_doing, m.summary.tasks_blocked), (0, 1));
 }
 
 /// Adds a session rooted at `root` to `host` of a [`two_host_app`].
@@ -7153,13 +7157,6 @@ fn flow_model() -> crate::flow::FlowModel {
     root.queued = 1;
     let child = flow_node("b", "child-agent", 1, SessionStatus::WaitingApproval);
     crate::flow::FlowModel {
-        summary: crate::flow::FlowSummary {
-            live: 2,
-            busy: 1,
-            waiting: 1,
-            messages_in_window: 5,
-            ..Default::default()
-        },
         nodes: vec![root, child],
         ended_folded: 4,
         edges: vec![
@@ -7202,7 +7199,6 @@ fn flow_renders_sections() {
     let text = render_flow(&flow_model(), 100, 24).replace(' ', "");
     for want in [
         "Flow",
-        "2運作中",
         "root-agent",
         "✉2",
         "⧗1",
@@ -7345,11 +7341,11 @@ fn flow_l_toggles_graph_and_list() {
     let (mut w, _peer) = pair_writer();
     key(&mut app, &mut w, KeyCode::Char('F'));
     let graph = render(&mut app);
-    assert!(graph.contains('╔'), "graph mode draws the cursor box");
+    assert!(graph.contains('╭'), "graph mode draws the cursor box");
     key(&mut app, &mut w, KeyCode::Char('l'));
     assert!(app.flow_list);
     let list = render(&mut app);
-    assert!(!list.contains('╔'));
+    assert!(!list.contains('╭'));
     assert!(list.contains("worker"));
     key(&mut app, &mut w, KeyCode::Char('l'));
     assert!(!app.flow_list);
@@ -8162,35 +8158,17 @@ fn quota_spans_ignores_3p_windows() {
 }
 
 #[test]
-fn header_shows_flow_tab_only_while_active() {
+fn header_shows_the_way_back_only_outside_overview() {
     let mut app = sample_app(&[]);
     let (term, _) = render_size(&mut app, 120, 40);
-    let tabs = row_text(&term, 1);
-    assert!(!tabs.contains("Flow"), "opened on demand: {tabs}");
+    assert_eq!(row_text(&term, 1).trim(), "");
+    assert!(app.view_tab_areas.is_empty());
 
     app.view = CenterView::Flow;
     let (term, _) = render_size(&mut app, 120, 40);
-    let tabs = row_text(&term, 1);
-    assert!(tabs.starts_with(" Overview   Flow "), "{tabs}");
-    assert!(
-        !tabs.contains("(F)") && !tabs.contains("(g)") && !tabs.contains('['),
-        "no key hints or brackets on the view tabs: {tabs}"
-    );
-    let (flow, _) = app
-        .view_tab_areas
-        .iter()
-        .find(|(_, v)| *v == CenterView::Flow)
-        .unwrap();
-    let (overview, _) = app
-        .view_tab_areas
-        .iter()
-        .find(|(_, v)| *v == CenterView::Transcript)
-        .unwrap();
-    let cell = |r: &Rect| term.backend().buffer()[(r.x + 1, r.y)].clone();
-    assert_eq!(cell(flow).fg, app.theme.accent);
-    assert!(cell(flow).modifier.contains(Modifier::UNDERLINED));
-    assert_ne!(cell(overview).fg, app.theme.accent);
-    assert!(!cell(overview).modifier.contains(Modifier::UNDERLINED));
+    let row = row_text(&term, 1);
+    assert_eq!(row.trim(), "‹ Overview", "{row}");
+    assert_eq!(app.view_tab_areas.len(), 1);
 }
 
 /// Text of the two header rows.
@@ -8207,18 +8185,15 @@ fn header_is_two_rows_with_and_without_the_strip() {
     let (term, _) = render_size(&mut app, 120, 30);
     let scope = row_text(&term, 0);
     assert!(scope.contains(" 1 p01 ● "), "{scope}");
-    assert!(
-        scope.trim_end().ends_with("1/1 live · 0 tasks · $0.00"),
-        "{scope}"
-    );
+    assert!(!scope.contains("live") && !scope.contains('$'), "{scope}");
     let views = row_text(&term, 1);
-    assert_eq!(views.trim(), "Overview", "the others open on demand");
+    assert_eq!(views.trim(), "", "blank while there is nothing to say");
     let header = header_rows(&term);
     assert!(!header.contains("ertangle"), "no product badge: {header}");
     assert_eq!(header.matches("p01").count(), 1, "{header}");
     assert_eq!(app.sessions_area.y, 2, "the main area starts on row 2");
     assert!(app.strip_areas.iter().all(|(r, _)| r.y == 0));
-    assert!(app.view_tab_areas.iter().all(|(r, _)| r.y == 1));
+    assert!(app.view_tab_areas.is_empty(), "no way back from Overview");
 
     // One project: no strip, the name as plain text, still two rows.
     app.state.sessions.retain(|id, _| id == "ses_p01");
@@ -8226,50 +8201,15 @@ fn header_is_two_rows_with_and_without_the_strip() {
     assert!(app.strip_areas.is_empty());
     let scope = row_text(&term, 0);
     assert!(scope.starts_with(" p01 "), "{scope}");
-    assert!(
-        scope.trim_end().ends_with("1/1 live · 0 tasks · $0.00"),
-        "{scope}"
-    );
+    assert!(!scope.contains("live") && !scope.contains('$'), "{scope}");
     let header = header_rows(&term);
     assert_eq!(header.matches("p01").count(), 1, "{header}");
-    assert!(row_text(&term, 1).starts_with(" Overview "));
+    assert_eq!(row_text(&term, 1).trim(), "");
     assert_eq!(app.sessions_area.y, 2);
 }
 
 #[test]
-fn header_summary_drops_cost_then_tasks_then_sessions() {
-    let mut app = many_projects_app(1);
-    app.home_project = "/work/p01".into();
-    app.scope_here = true;
-    // " p01", a two-column gap, then the summary and its trailing space.
-    for (width, want) in [
-        (33, Some("1/1 live · 0 tasks · $0.00")),
-        (32, Some("1/1 live · 0 tasks")),
-        (24, Some("1/1 live")),
-        (14, None),
-    ] {
-        let (term, _) = render_size(&mut app, width, 30);
-        let scope = row_text(&term, 0);
-        match want {
-            Some(want) => assert!(scope.trim_end().ends_with(want), "{width}: {scope}"),
-            None => assert_eq!(scope.trim(), "p01", "{width}"),
-        }
-    }
-
-    // With a strip the summary gives way before the strip hides chips.
-    let mut app = many_projects_app(3);
-    app.home_project = "/work/p01".into();
-    app.scope_here = true;
-    let entries = crate::strip::entries(&app);
-    let strip_w = crate::strip::min_width(&entries) as u16;
-    let (term, _) = render_size(&mut app, strip_w + 2 + 19, 30);
-    let scope = row_text(&term, 0);
-    assert!(scope.trim_end().ends_with("1/1 live · 0 tasks"), "{scope}");
-    assert!(!scope.contains('$') && !scope.contains('+'), "{scope}");
-}
-
-#[test]
-fn header_quota_sits_in_the_summary_and_drops_first() {
+fn header_quota_is_clickable_and_drops_when_it_does_not_fit() {
     use ertangle_core::{Quota, QuotaWindow};
     let mut app = many_projects_app(1);
     app.home_project = "/work/p01".into();
@@ -8292,15 +8232,9 @@ fn header_quota_sits_in_the_summary_and_drops_first() {
         );
     }
     let quota = "claude:5h 剩58% · codex:5h 剩5%";
-    let full = format!("{quota} · 1/1 live · 0 tasks · $0.00");
-    // " p01", a two-column gap, then the summary and its trailing space.
-    let full_w = 4 + 2 + unicode_width::UnicodeWidthStr::width(full.as_str()) as u16 + 1;
-    for (width, want) in [
-        (full_w, full.as_str()),
-        (full_w - 1, "1/1 live · 0 tasks · $0.00"),
-        (32, "1/1 live · 0 tasks"),
-        (24, "1/1 live"),
-    ] {
+    // " p01", a two-column gap, then the quotas and its trailing space.
+    let full_w = 4 + 2 + unicode_width::UnicodeWidthStr::width(quota) as u16 + 1;
+    for (width, want) in [(full_w, quota), (full_w - 1, "p01")] {
         let (term, _) = render_size(&mut app, width, 30);
         let scope = squash(&row_text(&term, 0));
         assert!(scope.ends_with(&squash(want)), "{width}: {scope}");
@@ -8326,27 +8260,26 @@ fn header_quota_sits_in_the_summary_and_drops_first() {
 }
 
 #[test]
-fn header_view_tabs_shorten_before_extras_are_cut() {
+fn header_back_label_shortens_before_extras_are_cut() {
     let mut app = sample_app(&[]);
     app.raw_md = true;
-    // A view opened on demand has a tab while it is shown.
     app.view = CenterView::Worktrees;
     let (term, _) = render_size(&mut app, 120, 30);
-    let views = row_text(&term, 1);
+    let row = row_text(&term, 1);
     assert!(
-        views.contains(" Worktrees ") && views.contains("[raw]"),
-        "{views}"
+        row.contains(" ‹ Overview ") && row.contains("[raw]"),
+        "{row}"
     );
 
-    let (term, _) = render_size(&mut app, 24, 30);
-    let views = row_text(&term, 1);
-    assert!(views.starts_with(" O   W "), "{views}");
-    assert!(views.contains("[raw]"), "{views}");
-    assert_eq!(app.view_tab_areas.len(), 2);
+    let (term, _) = render_size(&mut app, 14, 30);
+    let row = row_text(&term, 1);
+    assert!(!row.contains("Overview"), "{row}");
+    assert!(row.contains('‹') && row.contains("[raw]"), "{row}");
+    assert_eq!(app.view_tab_areas.len(), 1);
 }
 
 #[test]
-fn header_overview_tab_click_leaves_the_current_view() {
+fn header_back_label_click_leaves_the_current_view() {
     let mut app = sample_app(&[]);
     let (mut w, _peer) = pair_writer();
     for view in [CenterView::Diff, CenterView::Flow] {
@@ -8360,16 +8293,6 @@ fn header_overview_tab_click_leaves_the_current_view() {
         handle_mouse(&mut app, &mut w, click_at(area.x + 1, area.y)).unwrap();
         assert_eq!(app.view, CenterView::Transcript, "from {view:?}");
     }
-    // Clicking the current view keeps it (Flow does not toggle back).
-    app.view = CenterView::Flow;
-    let _ = render_size(&mut app, 120, 30);
-    let (area, _) = *app
-        .view_tab_areas
-        .iter()
-        .find(|(_, v)| *v == CenterView::Flow)
-        .unwrap();
-    handle_mouse(&mut app, &mut w, click_at(area.x, area.y)).unwrap();
-    assert_eq!(app.view, CenterView::Flow);
 }
 
 #[test]
@@ -8387,55 +8310,33 @@ fn header_keeps_the_host_filter_visible() {
 }
 
 #[test]
-fn adaptive_three_column_expansion() {
+fn wide_auto_layout_docks_the_right_column_only_on_request() {
     let mut app = sample_app(&["echo 1"]);
     app.scope_here = true;
-    app.home_project = "/work/app".into();
-    if let Some(s) = app.state.sessions.get_mut("ses_test") {
-        s.cwd = "/work/app".into();
-    }
-    // Add a second live session so live count >= 2.
-    let mut s2 = app.state.sessions.get("ses_test").unwrap().clone();
-    s2.id = "ses_test2".into();
-    s2.cwd = "/work/app".into();
-    s2.label = "worker2".into();
-    s2.status = SessionStatus::Busy;
-    app.state.sessions.insert("ses_test2".into(), s2);
+    app.home_project = "/tmp".into();
+    let shows_flow = |text: &str| squash(text).contains(&squash("Flow ·"));
 
-    assert_eq!(app.layout, LayoutMode::Two);
-    assert!(!app.layout_pinned);
+    // The transcript has the room to itself, however wide the terminal is.
+    let (_, calm) = render_size(&mut app, 160, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    assert!(!shows_flow(&calm), "{calm}");
+    let full = app.transcript_area.width;
 
-    // >= 130 width with 2 live sessions adapts to Three (showing Flow).
-    let (_, wide) = render_size(&mut app, 130, 40);
-    assert!(
-        squash(&wide).contains(&squash("Flow ·")),
-        "wide terminal adapts to Three: {wide}"
-    );
+    // Asked for, the right column sits beside the transcript.
+    app.toggle_bus();
+    let (_, docked) = render_size(&mut app, 160, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Three);
+    assert!(shows_flow(&docked), "{docked}");
+    assert!(app.transcript_area.width < full);
 
-    // Narrow terminal (< 130) stays Two.
+    // Too narrow to dock, or a chosen two-column layout: it overlays instead.
     let (_, narrow) = render_size(&mut app, 129, 40);
-    assert!(
-        !squash(&narrow).contains(&squash("Flow ·")),
-        "narrow terminal stays Two: {narrow}"
-    );
-
-    // Wide terminal (>= 130) adapts to Three even with 1 live session unless pinned.
-    app.state.sessions.get_mut("ses_test2").unwrap().status = SessionStatus::Exited;
-    let (_, single) = render_size(&mut app, 130, 40);
-    assert!(
-        squash(&single).contains(&squash("Flow ·")),
-        "wide terminal with 1 live session adapts to Three: {single}"
-    );
-
-    // Pinned layout stays Two even when wide with >= 2 live sessions.
-    app.state.sessions.get_mut("ses_test2").unwrap().status = SessionStatus::Busy;
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    assert!(shows_flow(&narrow), "{narrow}");
     app.set_layout(LayoutMode::Two);
-    assert!(app.layout_pinned);
-    let (_, pinned) = render_size(&mut app, 130, 40);
-    assert!(
-        !squash(&pinned).contains(&squash("Flow ·")),
-        "pinned layout stays Two: {pinned}"
-    );
+    let _ = render_size(&mut app, 160, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    assert_eq!(app.transcript_area.width, full);
 }
 
 #[test]
@@ -8990,18 +8891,28 @@ fn t86_layout_cycling_and_auto_sync() {
     let mut app = sample_app(&["echo 1"]);
     let (mut w, _peer) = pair_writer();
 
-    // On wide terminal (>= 130), adaptive layout renders Three while desired layout was Two.
+    // The automatic layout stays at two columns until `b` docks the right one.
     assert_eq!(app.layout, LayoutMode::Two);
     assert!(!app.layout_pinned);
     let _ = render_size(&mut app, 130, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('b'))).unwrap();
+    let _ = render_size(&mut app, 130, 40);
     assert_eq!(app.rendered_layout, LayoutMode::Three);
 
-    // Pressing 'b' in adaptive 3-column mode toggles right_bus (not bus_overlay).
-    assert!(app.right_bus);
+    // `Esc` hides it as well.
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    let _ = render_size(&mut app, 130, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
     handle_key(&mut app, &mut w, kev(KeyCode::Char('b'))).unwrap();
-    assert!(!app.right_bus);
+    let _ = render_size(&mut app, 130, 40);
+
+    // Docked, `b` hides the whole column again instead of switching to Project.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('b'))).unwrap();
-    assert!(app.right_bus);
+    let _ = render_size(&mut app, 130, 40);
+    assert_eq!(app.rendered_layout, LayoutMode::Two);
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('b'))).unwrap();
+    let _ = render_size(&mut app, 130, 40);
 
     // Pressing 'L' cycles from rendered_layout (Three): Three.next() == Two.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('L'))).unwrap();
@@ -9021,7 +8932,7 @@ fn t86_layout_cycling_and_auto_sync() {
     assert!(!app.layout_pinned);
     assert_eq!(app.layout, LayoutMode::Two);
 
-    // Re-rendering at wide width adapts to Three again.
+    // The docked column comes back with the automatic layout.
     let _ = render_size(&mut app, 130, 40);
     assert_eq!(app.rendered_layout, LayoutMode::Three);
 }
@@ -10775,7 +10686,7 @@ fn quota_ui_copilot_window_labels() {
 }
 
 #[test]
-fn t116_in_scope_and_open_task_count() {
+fn t116_tasks_in_scope() {
     use ertangle_core::TaskStatus::{Doing, Done, Todo};
     let mut app = sample_app(&["hi"]);
     app.home_project = "/work/alpha".into();
@@ -10823,7 +10734,7 @@ fn t116_in_scope_and_open_task_count() {
     // 5. Human-created unscoped task (no project_root, no assignee, no created_by) -> kept
     add_task(&mut app, "tsk_human", "human-unscoped", Todo, None, &[]);
 
-    // 6. Done task in home_project -> in scope, but not counted by open_task_count
+    // 6. Done task in home_project -> in scope
     add_task(&mut app, "tsk_done", "done-local", Done, None, &[]);
     app.state.tasks.get_mut("tsk_done").unwrap().project_root = Some("/work/alpha".into());
 
@@ -10835,10 +10746,8 @@ fn t116_in_scope_and_open_task_count() {
     assert!(visible.contains(&"tsk_done".to_string()));
     assert!(!visible.contains(&"tsk_pr_other".to_string()));
     assert!(!visible.contains(&"tsk_leg_arch".to_string()));
-    assert_eq!(crate::tasks::open_task_count(&app), 3);
 
     app.scope_here = false;
-    assert_eq!(crate::tasks::open_task_count(&app), 5);
 }
 
 #[test]
@@ -13876,8 +13785,22 @@ fn connected_cross_host_worker_nests_under_its_parent() {
     // The parent's project scope applies although the worker's project differs.
     assert_eq!(app.visible_sessions(), nested);
     assert_eq!(app.session_tree_depth("remote_box", "ses_remote_1"), 1);
-    let (_, text) = render_size(&mut app, 160, 40);
-    assert!(text.contains('↳') && text.contains("@remote_box"), "{text}");
+    let (term, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("@remote_box"), "{text}");
+    let column = |label: &str| {
+        let list = app.sessions_area;
+        (list.y..list.bottom())
+            .find_map(|y| {
+                let row: String = row_text(&term, y).chars().take(list.width.into()).collect();
+                row.find(label).map(|at| row[..at].chars().count())
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        column("remote_api"),
+        column("local_worker") + 2,
+        "a child is indented by two columns"
+    );
 
     app.scope_here = false;
     app.project_scope = None;
@@ -14136,10 +14059,10 @@ fn borderless_panels_gain_rows_at_100x24() {
     let (term, _) = render_size(&mut app, 100, 24);
     // Boxes, the input box and the strip row under the header used to leave 15 rows of
     // transcript at 100x24: 24 - 2 header - 1 strip - 3 input - 1 status - 2 borders. Now two
-    // more: the line under the input takes one of the three gained rows back.
+    // more: the blank row under the input takes one of the three gained rows back.
     assert_eq!(app.transcript_viewport, 17);
     assert_eq!(app.transcript_area.y, 2);
-    // Sessions: a title row, then a row per session down to the separator above the input.
+    // Sessions: a row per session down to the separator above the input.
     let list = crate::draw::sessions_list_area(app.sessions_area);
     assert_eq!(list.bottom(), app.input_area.y);
     assert!(row_text(&term, list.y).contains("worker-01"));
@@ -14170,13 +14093,11 @@ fn borderless_panels_show_focus_on_the_title() {
     let label = title_cell(&term, "worker-01 · ", y);
     assert_eq!(label.fg, app.theme.accent, "the Transcript has the focus");
     assert!(label.modifier.contains(Modifier::BOLD));
-    assert_ne!(title_cell(&term, "Sessions", y).fg, app.theme.accent);
 
-    // The cursor on a sidebar fold row moves the focus to Sessions.
+    // The cursor on a sidebar fold row takes the focus from the Transcript.
     app.state.sessions.get_mut("ses_p03").unwrap().status = SessionStatus::Exited;
     app.sidebar_focus = Some(crate::app::SidebarFocus::EndedFold);
     let (term, _) = render_size(&mut app, 100, 24);
-    assert_eq!(title_cell(&term, "Sessions", y).fg, app.theme.accent);
     assert_ne!(title_cell(&term, "worker-01 · ", y).fg, app.theme.accent);
 }
 
@@ -14406,10 +14327,7 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
     // Tasks: rows under the title are clickable; the detail sits under a titled line.
     app.view = CenterView::Tasks;
     let (term, text) = render_size(&mut app, 100, 30);
-    assert!(
-        squash(&text).contains("任務說明(Enter跳到負責人·:task-status<狀態>)──"),
-        "{text}"
-    );
+    assert!(squash(&text).contains("任務說明──"), "{text}");
     let (mut w, _peer) = pair_writer();
     let target = app.task_rows.iter().position(|r| *r == Some(1)).unwrap() as u16;
     let y = app.tasks_area.y + 1 + target;
@@ -14420,27 +14338,26 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
 }
 
 #[test]
-fn a_line_separates_the_input_from_the_status() {
+fn a_blank_row_separates_the_input_from_the_status() {
     let mut app = many_projects_app(2);
     app.home_project = "/work/p01".into();
     let (term, _) = render_size(&mut app, 100, 24);
-    // Bottom up: status, the line, the input row, the separator above the input.
-    assert!(row_text(&term, 23).contains("daemon") || !row_text(&term, 23).trim().is_empty());
-    let rule = row_text(&term, 22);
-    assert!(rule.chars().all(|c| c == '─'), "{rule}");
+    // Bottom up: status, a blank row, the input row, the separator above the input.
+    assert!(!row_text(&term, 23).trim().is_empty());
+    assert_eq!(row_text(&term, 22).trim(), "");
     assert!(row_text(&term, 21).contains('›'), "{}", row_text(&term, 21));
     let buf = term.backend().buffer();
-    assert_eq!(buf[(50, 22)].fg, app.theme.border);
+    assert_eq!(buf[(50, 20)].symbol(), "─");
     assert_ne!(
         buf[(60, 23)].bg,
         app.theme.surface,
         "the status row is not tinted"
     );
 
-    // While typing, the line takes the accent like the separator above the input.
+    // While typing, the separator above the input takes the accent.
     app.mode = Mode::Prompt;
     let (term, _) = render_size(&mut app, 100, 24);
-    assert_eq!(term.backend().buffer()[(50, 22)].fg, app.theme.accent);
+    assert_eq!(term.backend().buffer()[(50, 20)].fg, app.theme.accent);
 }
 
 #[test]
@@ -14562,26 +14479,6 @@ fn looked_at_failures_survive_a_restart_of_the_tui() {
 }
 
 #[test]
-fn header_summary_counts_only_the_project_in_scope() {
-    let mut app = many_projects_app(3);
-    app.home_project = "/work/p01".into();
-    app.state.sessions.get_mut("ses_p01").unwrap().cost.usd = 0.25;
-    app.state.sessions.get_mut("ses_p02").unwrap().cost.usd = 1.0;
-
-    app.scope_here = false;
-    let (term, _) = render_size(&mut app, 120, 24);
-    let row = row_text(&term, 0);
-    assert!(row.contains("3/3 live"), "{row}");
-    assert!(row.contains("$1.25"), "{row}");
-
-    app.scope_here = true;
-    let (term, _) = render_size(&mut app, 120, 24);
-    let row = row_text(&term, 0);
-    assert!(row.contains("1/1 live"), "{row}");
-    assert!(row.contains("$0.25"), "{row}");
-}
-
-#[test]
 fn selected_rows_are_tinted_and_marked_with_an_accent_bar() {
     let mut app = crate::screenshots::demo_app();
     app.view = CenterView::Tasks;
@@ -14615,8 +14512,8 @@ fn diff_cursor_row_is_tinted_without_reversing_its_colours() {
         .find(|&y| row_text(&term, y).contains("-old"))
         .expect("diff row");
     // Only the Diff panel's part of the row: from its cursor mark to the right edge.
-    let from = (0..100u16)
-        .find(|&x| buf[(x, y)].symbol() == "▸")
+    let from = (app.sessions_area.right()..100)
+        .find(|&x| buf[(x, y)].symbol() == "▌")
         .expect("cursor mark");
     let cells: Vec<_> = (from..100u16).map(|x| &buf[(x, y)]).collect();
     assert!(
@@ -15007,7 +14904,19 @@ fn reaching_a_limit_is_announced_in_the_status_line() {
 }
 
 #[test]
-fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
+fn context_usage_is_coloured_only_when_nearly_full() {
+    let theme = crate::theme::Theme::default();
+    let colour = |used, window| {
+        crate::draw::context_style(&ertangle_core::ContextUsage { used, window }, &theme).fg
+    };
+    assert_eq!(colour(79, Some(100)), Some(theme.muted));
+    assert_eq!(colour(80, Some(100)), Some(theme.warn));
+    assert_eq!(colour(92, Some(100)), Some(theme.error));
+    assert_eq!(colour(900_000, None), Some(theme.muted), "unknown window");
+}
+
+#[test]
+fn transcript_title_shows_the_cache_hit_rate_only_when_low() {
     let mut app = sample_app(&[]);
     let session = app.state.sessions.get_mut("ses_test").expect("session");
     session.cost = Cost {
@@ -15020,7 +14929,7 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         ..Default::default()
     };
     let s = app.state.sessions.get("ses_test").expect("session");
-    let no_cache: String = draw::transcript_title(&app, Some(s), None, 100, 200)
+    let no_cache: String = draw::transcript_title(&app, Some(s), None, 200)
         .spans
         .iter()
         .map(|sp| sp.content.as_ref())
@@ -15038,13 +14947,11 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         ..Default::default()
     };
     let s = app.state.sessions.get("ses_test").expect("session");
-    let high_line = draw::transcript_title(&app, Some(s), None, 100, 200);
-    let high_span = high_line
-        .spans
-        .iter()
-        .find(|sp| sp.content.contains("CR 95%"))
-        .expect("expected CR 95% badge");
-    assert_eq!(high_span.style.fg, Some(app.theme.muted));
+    let high_line = draw::transcript_title(&app, Some(s), None, 200);
+    assert!(
+        !high_line.to_string().contains("CR "),
+        "a healthy cache is not news: {high_line}"
+    );
 
     let session = app.state.sessions.get_mut("ses_test").expect("session");
     session.cost = Cost {
@@ -15057,7 +14964,7 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         ..Default::default()
     };
     let s = app.state.sessions.get("ses_test").expect("session");
-    let low_line = draw::transcript_title(&app, Some(s), None, 100, 200);
+    let low_line = draw::transcript_title(&app, Some(s), None, 200);
     let low_span = low_line
         .spans
         .iter()
@@ -15143,7 +15050,7 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
 
     let session = app.state.sessions.get("ses_test").expect("session");
     let warm_text: String =
-        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_599_999)
+        draw::transcript_title_at(&app, Some(session), None, 200, 1_000_000 + 3_599_999)
             .spans
             .iter()
             .map(|sp| sp.content.as_ref())
@@ -15151,7 +15058,7 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
     assert!(!warm_text.contains("cold"));
 
     let cold_line =
-        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_600_000);
+        draw::transcript_title_at(&app, Some(session), None, 200, 1_000_000 + 3_600_000);
     let cold_span = cold_line
         .spans
         .iter()
@@ -15163,7 +15070,7 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
     app.cold_hint_min_tokens = 200_000;
     let session = app.state.sessions.get("ses_test").expect("session");
     let hidden_text: String =
-        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_600_000)
+        draw::transcript_title_at(&app, Some(session), None, 200, 1_000_000 + 3_600_000)
             .spans
             .iter()
             .map(|sp| sp.content.as_ref())
@@ -15529,8 +15436,9 @@ fn unknown_request_error() -> ertangle_protocol::Frame {
 #[test]
 fn basic_frames_of_the_previous_release_are_understood() {
     let mut app = test_app();
+    app.status = "connecting".into();
     app.apply_host_frame("local", old_ready("1.16.0+abc1234"));
-    assert!(app.status.contains("v1.16.0"), "{}", app.status);
+    assert_eq!(app.status, "", "connected is the normal case, not news");
     app.apply_host_frame(
         "local",
         ertangle_protocol::Frame::Snapshot {
@@ -15846,4 +15754,62 @@ fn web_settings_that_cannot_be_saved_say_so_and_leave_the_daemon_alone() {
         let kept = std::fs::read_to_string(&app.global_config_path).unwrap();
         assert_eq!(kept, bad);
     }
+}
+
+#[test]
+fn quota_panel_lists_what_the_transcript_title_leaves_out() {
+    let mut app = sample_app(&[]);
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.effort = Some("high".into());
+    s.role = Role::Reviewer;
+    s.transport = "acp".into();
+    let line = quota::session_line(&app).unwrap().to_string();
+    assert_eq!(
+        line,
+        "worker · $0.0000 · @ertangle/x · effort high · role reviewer · acp"
+    );
+
+    app.state.sessions.clear();
+    assert!(quota::session_line(&app).is_none());
+}
+
+#[test]
+fn model_name_names_the_agent_once() {
+    let mut app = sample_app(&[]);
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.kind = ertangle_core::AgentKind::Codex;
+    for (model, want) in [
+        (Some("gpt-5"), "codex:gpt-5"),
+        (Some("codex-mini"), "codex-mini"),
+        (Some(""), "codex"),
+        (None, "codex"),
+    ] {
+        s.model = model.map(Into::into);
+        assert_eq!(draw::model_name(s), want);
+    }
+}
+
+#[test]
+fn only_a_branch_the_name_does_not_tell_is_unusual() {
+    for (branch, label, unusual) in [
+        ("main", "coord", false),
+        ("master", "coord", false),
+        ("ertangle/api", "api", false),
+        ("feature/login", "api", true),
+    ] {
+        assert_eq!(draw::is_unusual_branch(branch, label), unusual, "{branch}");
+    }
+}
+
+#[test]
+fn status_row_lists_view_keys_only_while_they_work() {
+    let mut app = sample_app(&[]);
+    app.status.clear();
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert!(squash(&row_text(&term, 23)).starts_with("Space選單"));
+
+    // Typing: the letters go into the input, so the keys would be a lie.
+    app.mode = Mode::Prompt;
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(row_text(&term, 23).trim(), "");
 }

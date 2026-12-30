@@ -145,9 +145,7 @@ pub(crate) fn validate(app: &mut App) -> bool {
 
 fn set(app: &mut App, found: Found) {
     // The hint only replaces text that carries no news.
-    let idle = app.status.is_empty()
-        || app.status == tr!("已連線 daemon")
-        || app.status == tr!("已開啟檔案預覽 (Esc/q 關閉)");
+    let idle = app.status.is_empty() || app.status == tr!("已開啟檔案預覽 (Esc/q 關閉)");
     let status = idle.then(|| {
         let hint = crate::sanitize_display_text(&found.target).into_owned();
         (std::mem::replace(&mut app.status, hint.clone()), hint)

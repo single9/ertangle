@@ -763,7 +763,7 @@ impl App {
             mode: Mode::Normal,
             input: String::new(),
             input_cursor: 0,
-            status: tr!("已連線 daemon"),
+            status: String::new(),
             spawn_worktree: false,
             spawn_role: cfg
                 .defaults
@@ -1964,18 +1964,13 @@ impl App {
         }
 
         match frame {
-            Frame::Ready {
-                pid,
-                version,
-                epoch,
-                ..
-            } => {
+            Frame::Ready { version, epoch, .. } => {
                 if let Some(entry) = self.hosts.get_mut(host) {
                     entry.daemon_epoch = Some(epoch.clone());
                     entry.daemon_version = Some(version.clone());
                 }
                 if is_active {
-                    self.status = format!("{host} pid={pid} v{version}");
+                    self.status.clear();
                     self.daemon_epoch = Some(epoch);
                 }
                 if host == "local" && std::mem::take(&mut self.local_reconnected) {
@@ -2605,7 +2600,11 @@ impl App {
 
     /// Toggle Bus display: swaps the right column between Project and Bus in 3-column layout; toggles overlay in other layouts.
     pub(crate) fn toggle_bus(&mut self) {
-        let on = if self.rendered_layout == LayoutMode::Three {
+        // The automatic layout docks the overlay (see `draw`), so only a chosen three-column
+        // layout switches what its right column shows.
+        let pinned_right =
+            self.layout == LayoutMode::Three && self.rendered_layout == LayoutMode::Three;
+        let on = if pinned_right {
             self.right_bus = !self.right_bus;
             self.right_bus
         } else {

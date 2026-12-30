@@ -221,13 +221,13 @@ Available semantic tokens:
 | `bg` | Base screen background (`"reset"` inherits terminal transparency; `light` sets an explicit background) |
 | `surface` | Elevated surface tint, selected row background (reverse video when it is black or `reset`), status badge, non-current search match background, and contrasting foreground on filled badges |
 | `border` | Unfocused pane and modal borders |
-| `border_focused` | Focused pane border |
+| `border_focused` | Border of the selected session in Flow |
 | `rule` | Horizontal section dividers (`─`) |
 | `underline` | Inactive baseline under tab bars |
 | `title` | Pane titles and prominent headings |
 | `text` | Primary text (session names, input box, main list rows, agent replies) |
 | `body` | Help overlay descriptions, settings descriptions, and secondary body copy |
-| `label` | Section headings (`▎…`), subheaders, and scrollbar thumb (`┃`) |
+| `label` | Section headings, subheaders, and scrollbar thumb (`┃`) |
 | `muted` | Hints, footer keybindings, thinking lines (`· …`), and inactive tabs |
 | `dim` | Collapsed/ended items, disabled controls, and low-emphasis glyphs |
 | `accent` | Primary accent (active tab underline, help key column, active pills, key highlights) |
@@ -240,8 +240,8 @@ Available semantic tokens:
 | `diff_del` | Deleted diff lines (`-`) |
 | `diff_hunk` | Diff hunk headers (`@@ ... @@`) |
 | `code` | Inline code spans and fenced code block contents |
-| `user_prompt` | Your prompt lines (`❯ ...`) in transcripts; falls back to `success` when unset |
-| `peer_prompt` | Peer/agent prompt lines (`❯[name] ...`) in transcripts; falls back to `warn` when unset |
+| `user_prompt` | Mark of your prompts (`❯`) in transcripts; falls back to `success` when unset |
+| `peer_prompt` | Mark of prompts from other agents (`» [name]`) in transcripts; falls back to `warn` when unset |
 | `project_palette` | Distinct project colors (sidebar badges and guide bars); comma-separated in `[tui.theme_colors]` |
 
 For a reusable custom theme, create `~/.config/ertangle/themes/<name>.toml` (the file stem is the theme name used by `:theme` and Settings). An optional `base = "<preset>"` inherits a built-in preset; token keys can be top-level or under `[colors]` (`[colors]` wins on conflicts). Unknown tokens, invalid colors, or missing files fall back safely to defaults.

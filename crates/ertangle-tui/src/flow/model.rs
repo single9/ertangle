@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use ertangle_core::{BusMessage, SessionId, SessionStatus, Target, TaskStatus};
 
 use super::{
-    FlowEdge, FlowEdgeKind, FlowEndpoint, FlowModel, FlowNode, FlowSummary, FLOW_EDGE_CAP,
-    FLOW_WINDOW_MS,
+    FlowEdge, FlowEdgeKind, FlowEndpoint, FlowModel, FlowNode, FLOW_EDGE_CAP, FLOW_WINDOW_MS,
 };
 use crate::app::App;
 
@@ -31,7 +30,6 @@ pub(crate) fn build_flow_model(app: &App, now_ms: u64) -> FlowModel {
     edges.truncate(FLOW_EDGE_CAP);
 
     FlowModel {
-        summary: build_summary(app, &nodes, messages.len()),
         nodes,
         ended_folded: app.ended_count(),
         edges,
@@ -107,31 +105,6 @@ fn unread_for(app: &App, id: &str) -> usize {
             _ => false,
         })
         .count()
-}
-
-fn build_summary(app: &App, nodes: &[FlowNode], messages_in_window: usize) -> FlowSummary {
-    let count_status = |s: SessionStatus| nodes.iter().filter(|n| n.status == s).count();
-    let count_task = |s: TaskStatus| {
-        app.state
-            .tasks
-            .values()
-            .filter(|t| t.status == s && crate::tasks::in_scope(app, t))
-            .count()
-    };
-    FlowSummary {
-        live: nodes.iter().filter(|n| n.status.is_live()).count(),
-        busy: count_status(SessionStatus::Busy),
-        waiting: count_status(SessionStatus::WaitingApproval),
-        ended: app.ended_count(),
-        messages_in_window,
-        tasks_todo: count_task(TaskStatus::Todo),
-        tasks_doing: count_task(TaskStatus::Doing),
-        tasks_blocked: count_task(TaskStatus::Blocked),
-        tasks_review: count_task(TaskStatus::Review),
-        host: app
-            .has_multiple_hosts()
-            .then(|| app.active_host().to_string()),
-    }
 }
 
 /// One edge per (in-scope non-done task with assignee, unfinished dependency), ordered by (task, dep).
@@ -328,7 +301,6 @@ mod tests {
         let app = app_with(&[]);
         let m = build_flow_model(&app, NOW);
         assert!(m.nodes.is_empty() && m.edges.is_empty());
-        assert_eq!(m.summary, FlowSummary::default());
         assert_eq!((m.ended_folded, m.edges_truncated, m.now_ms), (0, 0, NOW));
     }
 
@@ -348,7 +320,6 @@ mod tests {
         assert_eq!(m.nodes.len(), 1);
         assert_eq!(m.edges.len(), 1);
         assert_eq!(m.edges[0].from, "a");
-        assert_eq!(m.summary.messages_in_window, 1);
     }
 
     #[test]
@@ -374,10 +345,9 @@ mod tests {
             msg(3, "a", Target::Broadcast, MsgKind::Chat, "future", NOW + 5),
         ];
         let m = build_flow_model(&app, NOW);
-        assert_eq!(m.summary.messages_in_window, 2);
         assert_eq!(m.edges.len(), 2);
         // Tiny `now_ms` must not underflow.
-        assert_eq!(build_flow_model(&app, 0).summary.messages_in_window, 3);
+        assert_eq!(build_flow_model(&app, 0).edges.len(), 2);
     }
 
     #[test]
@@ -505,7 +475,6 @@ mod tests {
             (1, 0, 0, 0)
         );
         assert_eq!(b.tasks, vec![("T3".to_string(), TaskStatus::Todo)]);
-        assert_eq!((m.summary.tasks_doing, m.summary.tasks_todo), (1, 1));
 
         app.bus_visible = true;
         assert_eq!(build_flow_model(&app, NOW).nodes[0].unread, 0);
@@ -553,7 +522,6 @@ mod tests {
         assert_eq!(m.edges[1].to, FlowEndpoint::Unassigned);
         assert_eq!((m.edges[0].count, m.edges[0].last_ts), (1, 0));
         assert!(m.edges[0].preview.is_empty());
-        assert_eq!(m.summary.tasks_blocked, 1);
     }
 
     #[test]
@@ -588,11 +556,6 @@ mod tests {
         assert_eq!(m.edges.len(), 1, "{:?}", m.edges);
         assert_eq!(m.edges[0].from, "c");
         assert_eq!(m.edges[0].to, FlowEndpoint::Unassigned);
-        let s = &m.summary;
-        assert_eq!(
-            (s.tasks_todo, s.tasks_doing, s.tasks_blocked, s.tasks_review),
-            (1, 0, 1, 0)
-        );
 
         app.home_project = "/work/acme".into();
         let m = build_flow_model(&app, NOW);
@@ -604,14 +567,11 @@ mod tests {
                 dep: "T1".into()
             }
         );
-        let s = &m.summary;
-        assert_eq!((s.tasks_todo, s.tasks_doing, s.tasks_blocked), (0, 1, 1));
 
         // All projects: every task counts.
         app.scope_here = false;
         let m = build_flow_model(&app, NOW);
         assert_eq!(m.edges.len(), 2);
-        assert_eq!(m.summary.tasks_blocked, 2);
     }
 
     #[test]
@@ -628,14 +588,11 @@ mod tests {
         assert_eq!((m.nodes[0].depth, m.nodes[1].depth), (0, 1));
         assert_eq!(m.nodes[1].label, "lbl-c");
         assert_eq!(m.ended_folded, 2);
-        assert_eq!((m.summary.live, m.summary.busy, m.summary.ended), (2, 1, 2));
-        assert_eq!(m.summary.host, None);
 
         app.show_ended = true;
         let m = build_flow_model(&app, NOW);
         assert_eq!(m.nodes.len(), 2);
         assert_eq!(m.ended_folded, 2);
-        assert_eq!(m.summary.ended, 2);
     }
 
     #[test]

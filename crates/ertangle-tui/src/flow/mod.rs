@@ -49,7 +49,6 @@ pub(crate) const FLOW_PACKET_MS: u64 = 1500;
 /// Everything the Flow view renders, derived from `App` state at one instant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FlowModel {
-    pub summary: FlowSummary,
     /// Sessions in tree order (parent before children), as shown in the node board.
     pub nodes: Vec<FlowNode>,
     /// Ended sessions hidden because `show_ended` is off (0 when they are shown).
@@ -60,23 +59,6 @@ pub(crate) struct FlowModel {
     pub edges_truncated: usize,
     /// `now_ms` the model was built with; the renderer uses it for relative time and pulse.
     pub now_ms: u64,
-}
-
-/// Counts for the one-line summary strip.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct FlowSummary {
-    pub live: usize,
-    pub busy: usize,
-    pub waiting: usize,
-    pub ended: usize,
-    /// In-scope messages inside `FLOW_WINDOW_MS`.
-    pub messages_in_window: usize,
-    pub tasks_todo: usize,
-    pub tasks_doing: usize,
-    pub tasks_blocked: usize,
-    pub tasks_review: usize,
-    /// Active host name, only when connected to several hosts.
-    pub host: Option<String>,
 }
 
 /// One session row on the node board.

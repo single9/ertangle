@@ -1127,14 +1127,13 @@ fn draw_frame(
     } else {
         String::new()
     };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.border_focused))
-        .title(format!(
+    let block = crate::ui::overlay_block(
+        theme,
+        format!(
             " {}{}{}{} ",
             preview.display_title, range_badge, mode_badge, trunc_badge
-        ));
+        ),
+    );
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.height < 3 || inner.width < 4 {
