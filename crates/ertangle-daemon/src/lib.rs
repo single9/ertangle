@@ -730,7 +730,9 @@ impl Shared {
                 ..
             } = orphan;
             orphan_ids.insert(sid.clone());
-            // Before any status below, which would time the turn up to the restart.
+            // Before any status below, which would time the turn up to the restart. Live clients
+            // of an older version break on an unknown event, so this may only be emitted here,
+            // during restore, before any client connects.
             if is_mid_turn {
                 shared.emit(Event::TurnLost {
                     session: sid.clone(),

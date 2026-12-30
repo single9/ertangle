@@ -5070,6 +5070,48 @@ fn queue_flushes_one_at_a_time_when_idle_even_without_clients() {
 }
 
 #[test]
+fn a_queued_prompt_keeps_the_time_it_was_sent() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_q",
+        "worker/q",
+        SessionStatus::Busy,
+        ctl.as_ctl(),
+        &dir,
+    );
+    let (tx, _rx) = client_channel(None);
+    let before = now_millis();
+    shared.handle(
+        &tx,
+        Request::Prompt {
+            session: "ses_q".into(),
+            text: "later".into(),
+            attachments: vec![],
+            queue: true,
+        },
+    );
+    let after = now_millis();
+    // The queue survives a clear.
+    shared.emit(Event::SessionCleared {
+        session: "ses_q".into(),
+    });
+    std::thread::sleep(Duration::from_millis(20));
+
+    shared.ingest(
+        &"ses_q".to_string(),
+        AgentEvent::Status(SessionStatus::Idle),
+    );
+
+    assert_eq!(ctl.inputs(), ["later"]);
+    let inner = lock(&shared.inner);
+    let entry = inner.state.prompt_logs["ses_q"].entries.back().unwrap();
+    assert!((before..=after).contains(&entry.sent_ms), "{entry:?}");
+}
+
+#[test]
 fn queue_true_on_idle_session_with_empty_queue_sends_immediately() {
     let shared = test_shared();
     let dir = temp_cwd();

@@ -443,6 +443,33 @@ mod prompt_times {
     }
 
     #[test]
+    fn a_folded_prompt_after_a_cached_prefix_keeps_its_time() {
+        let sent = now();
+        let mut app = turn("first", sent, None, 120);
+        for i in 0..80 {
+            let event = Event::Output {
+                session: "ses_test".into(),
+                text: format!("reply {i}\n\n"),
+            };
+            apply(&mut app, sent, event);
+        }
+        status(&mut app, sent + 1_000, SessionStatus::Idle);
+        let _ = screen(&mut app, 120);
+        assert!(app.md_cache.as_ref().unwrap().prefix_raw_len > 1);
+        let text: Vec<String> = (0..20).map(|n| format!("line {n}")).collect();
+        prompt(&mut app, sent + 10_000, &text.join("\n"));
+        status(&mut app, sent + 10_000, SessionStatus::Busy);
+        status(&mut app, sent + 17_000, SessionStatus::Idle);
+        // Not held back by the debounce.
+        let long_ago = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1));
+        app.last_rebuild = long_ago.unwrap();
+        let added = draw(&mut app, 120);
+        assert!(!added.contains("line 19"), "not folded: {added}");
+        assert!(row(&added, "line 0").contains("· 7s"), "{added}");
+        assert_eq!(added, screen(&mut app, 120));
+    }
+
+    #[test]
     fn rows_added_to_the_cache_show_the_same_times_as_a_full_build() {
         let sent = now();
         let mut app = turn("first", sent, Some(5_000), 120);
@@ -454,9 +481,6 @@ mod prompt_times {
         let long_ago = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1));
         app.last_rebuild = long_ago.unwrap();
         let added = draw(&mut app, 120);
-        println!("{:?}", app.state.transcripts["ses_test"]);
-        println!("{:?}", rows(&app));
-        println!("{}", screen(&mut app, 120));
         assert!(row(&added, "second").contains("· 7s"), "{added}");
         assert_eq!(added, screen(&mut app, 120));
     }

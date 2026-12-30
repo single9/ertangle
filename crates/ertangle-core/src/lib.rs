@@ -2389,8 +2389,9 @@ impl State {
             status,
             Some(SessionStatus::Busy | SessionStatus::WaitingApproval | SessionStatus::Starting)
         );
-        // A session that is over runs nothing until it is resumed.
-        let is_over = matches!(status, Some(SessionStatus::Failed | SessionStatus::Exited));
+        // An exited session runs nothing until it is resumed. A failed one still takes prompts:
+        // a failed turn leaves the agent process running.
+        let is_over = status == Some(SessionStatus::Exited);
         let line = self.next_line(session);
         let arrival = Arrival {
             sent_ms,
@@ -7896,6 +7897,21 @@ mod prompt_time_tests {
         apply(&mut st, 9_000_000, Event::TurnLost { session: S.into() });
         status(&mut st, 9_000_000, SessionStatus::Failed);
         assert_eq!(times(&st), [time("❯ a", 1_000, None)]);
+    }
+
+    #[test]
+    fn a_prompt_after_a_failed_turn_is_timed() {
+        let mut st = started();
+        prompt(&mut st, 1_000, "a", false);
+        status(&mut st, 1_000, SessionStatus::Busy);
+        status(&mut st, 2_000, SessionStatus::Failed);
+        prompt(&mut st, 10_000, "retry", false);
+        status(&mut st, 10_000, SessionStatus::Busy);
+        status(&mut st, 190_000, SessionStatus::Idle);
+        assert_eq!(
+            times(&st).last(),
+            Some(&time("❯ retry", 10_000, Some(180_000)))
+        );
     }
 
     #[test]

@@ -3098,7 +3098,6 @@ impl App {
         format!("{current_file} ({line_no}{})", truncate(line_text, 48))
     }
 
-    /// Switch the active project, refresh related state, and persist it to the global config.
     /// Applies `[tui].prompt_times` as the active project has it.
     pub(crate) fn reload_prompt_times(&mut self) {
         let Some(global_dir) = self.global_config_path.parent() else {
@@ -3108,6 +3107,7 @@ impl App {
         self.prompt_times = cfg.tui.prompt_times.unwrap_or(true);
     }
 
+    /// Switch the active project, refresh related state, and persist it to the global config.
     pub(crate) fn set_active_project(&mut self, path: &std::path::Path) -> Result<(), String> {
         if !path.exists() || !path.is_dir() {
             return Err(tr!("路徑不存在或不是目錄：{path}", path = path.display()));
