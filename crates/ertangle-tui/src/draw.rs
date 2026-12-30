@@ -2983,7 +2983,9 @@ pub(crate) fn transcript_stamp(app: &App, id: &SessionId) -> TranscriptStamp {
 }
 
 /// Find a safe prefix split point in the raw transcript (0..S is the safe prefix, S..len is the tail).
-/// Choose conservatively: never split inside an unclosed Markdown fence, table, or active tool call.
+/// Choose conservatively: never split inside an unclosed Markdown fence, table, active tool call, or
+/// run of command output, which is rendered as one block with its own gutter and fences. A run that
+/// ends the buffer may still grow, so it stays in the tail.
 pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> usize {
     find_safe_boundary_from(buf, 0)
 }
@@ -3073,6 +3075,10 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
         if crate::app::strip_thought_prefix(prev).is_some()
             && crate::app::strip_thought_prefix(next).is_some()
         {
+            continue;
+        }
+        let output = ertangle_core::COMMAND_OUTPUT_MARK;
+        if prev.starts_with(output) && next.starts_with(output) {
             continue;
         }
         if next.starts_with("  ✓") {

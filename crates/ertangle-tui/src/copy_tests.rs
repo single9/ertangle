@@ -217,3 +217,46 @@ fn a_part_of_a_table_keeps_the_whole_rows_as_markdown() {
         "{head}"
     );
 }
+
+#[test]
+fn fenced_command_output_streamed_is_the_same_as_at_once() {
+    let mark = ertangle_core::COMMAND_OUTPUT_MARK;
+    let mut output = vec!["intro".to_string(), "```rust".to_string()];
+    output.extend((0..80).map(|i| format!("let x{i} = {i};")));
+    output.push("```".to_string());
+    let mut lines = vec![format!("{}/x", ertangle_core::COMMAND_PROMPT_MARK)];
+    lines.extend(output.iter().map(|line| format!("{mark}{line}")));
+    lines.extend((0..40).map(|i| format!("reply {i}")));
+
+    let mut app = drawn(&[], 120);
+    let id: ertangle_core::SessionId = "ses_test".into();
+    app.md_cache = None;
+    for (n, line) in lines.iter().enumerate() {
+        app.state
+            .transcripts
+            .entry(id.clone())
+            .or_default()
+            .push_back(line.clone());
+        crate::draw::update_transcript_cache(&mut app, &id, 80, 80);
+        let (at_once, _, meta) = crate::draw::render_transcript_slice(
+            lines.iter().take(n + 1),
+            false,
+            &app.transcript_filter(),
+            crate::app::Now::default(),
+            crate::draw::SliceLayout {
+                width: 80,
+                airy: app.airy,
+                above: crate::draw::Above::default(),
+                names: &crate::draw::sender_names(&app),
+            },
+            &app.theme,
+        );
+        let cache = app.md_cache.as_ref().expect("cache");
+        assert_eq!(cache.lines, at_once, "line {n}");
+        assert_eq!(cache.row_meta, meta, "line {n}");
+    }
+
+    let text = copy_all(&mut app);
+    let whole = format!("/x\n{}\nreply 0\n", output.join("\n"));
+    assert!(text.starts_with(&whole), "{text}");
+}
