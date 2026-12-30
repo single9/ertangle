@@ -2990,6 +2990,7 @@ fn log_rotates_with_snapshot_and_continuous_seq() {
         std::env::temp_dir(),
         None,
         cfg,
+        false,
     )
     .unwrap();
     shared.emit(Event::SessionStarted {
@@ -3206,6 +3207,7 @@ fn log_rotation_under_concurrent_emit_writes_exact_seq_snapshots() {
         std::env::temp_dir(),
         None,
         cfg,
+        false,
     )
     .unwrap();
     shared.emit(Event::SessionStarted {

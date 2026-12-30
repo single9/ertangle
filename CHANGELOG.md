@@ -17,7 +17,8 @@ All notable changes to this project will be documented in this file.
 ### 🐛 Bug Fixes
 
 - *(daemon)* Stop endless restarts after an old daemon keeps the Web port while its socket no longer reaches it. Only one daemon now runs per state directory, clients find its socket even with another `TMPDIR`, and a deleted or replaced socket is bound again
-- *(daemon)* Keep the daemon running when a `[web]` or `[listen]` address cannot be opened. It retries in the background and the TUI says why. An address given with `--web` or `--listen` still fails
+- *(daemon)* Keep the daemon running when a `[web]` or `[listen]` address cannot be opened. It retries in the background and the TUI says why. An address given with `--web` or `--listen` still fails. Turning `[listen]` off stops its retry, and a failed `:web on` keeps retrying the new address
+- *(daemon)* Do not pass `ERTANGLE_RESTARTED` on to agents, where `ertangle daemon` then exited without a word
 - *(xhost)* Retry a host that refuses the connection, for example because it disabled this one, every 10 minutes at most instead of every 30 seconds, and say so in the error. The refusing host now records which host it was, once per hour
 - *(bus)* Remind a session of messages that arrived while it was starting, waiting for its user, over its budget, out of quota or had queued prompts, or just before a failed turn or a quota wait. They were never announced before (T236)
 - *(daemon)* Keep control of a session that was resumed or cleared just as its previous process ended. It showed as busy but could no longer be stopped or prompted

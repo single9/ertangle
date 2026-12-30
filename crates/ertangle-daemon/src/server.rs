@@ -846,8 +846,7 @@ pub(crate) fn apply_listen_config(mut opts: RemoteOptions, cfg: &Config) -> Remo
 
 /// Takes the daemon lock. `None` when this process was started by a service manager or by a
 /// restart and another daemon is already there, so that there is nothing to do.
-fn become_the_daemon(autostarted: bool) -> Result<Option<InstanceLock>> {
-    let restarted = std::env::var_os(RESTARTED_ENV).is_some();
+fn become_the_daemon(autostarted: bool, restarted: bool) -> Result<Option<InstanceLock>> {
     let dir = state_dir();
     fs::create_dir_all(&dir)?;
     let patience = if restarted {
@@ -868,9 +867,14 @@ fn become_the_daemon(autostarted: bool) -> Result<Option<InstanceLock>> {
         return Ok(None);
     }
     if restarted {
+        eprintln!("{}", tr!("另一個 daemon 已接手，重啟的 daemon 結束"));
         return Ok(None);
     }
-    match instance::holder(&dir) {
+    let holder = instance::holder(&dir);
+    if let Some(e) = holder.as_ref().and_then(crate::client::listening_elsewhere) {
+        return Err(e);
+    }
+    match holder {
         Some(holder) => bail!(
             "{}",
             tr!(
@@ -975,7 +979,7 @@ fn start_listeners(
                 listeners::Kind::Remote,
                 &addr,
                 &e,
-                move |sh| listeners::start_remote_spec(sh, &spec, &remote).map(|()| true),
+                move |sh| sh.retry_remote(&spec, &remote),
             ),
         }
     }
@@ -993,11 +997,7 @@ fn start_listeners(
                 let text = listeners::failure_text(listeners::Kind::Web, &addr, &e);
                 return Err(e.context(text));
             }
-            Err(e) => {
-                listeners::retry_in_background(shared, listeners::Kind::Web, &addr, &e, move |sh| {
-                    sh.retry_web(&spec, insecure_public)
-                })
-            }
+            Err(e) => shared.keep_retrying_web(spec, insecure_public, &e),
         }
     }
     Ok(())
@@ -1008,15 +1008,14 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     // Checked before the addresses are resolved: with a daemon already running there is nothing to
     // start, and a failure would make the service manager retry.
     let autostarted = crate::autostart::take_env();
-    let Some(instance_lock) = become_the_daemon(autostarted)? else {
+    let restarted = crate::take_restarted_env();
+    let Some(instance_lock) = become_the_daemon(autostarted, restarted)? else {
         return Ok(());
     };
     let sock = socket_path();
     instance_lock.record(&sock)?;
     // Taking over in the middle of a restart: resume the sessions as the restarted daemon would.
-    if instance::take_restart(&state_dir()) {
-        std::env::set_var(RESTARTED_ENV, "1");
-    }
+    let restarted = instance::take_restart(&state_dir()) || restarted;
 
     let default_cwd = std::env::current_dir()?;
     let cfg = Config::load(&config_dir(), &default_cwd);
@@ -1050,7 +1049,14 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     // Removes the socket again if anything below fails.
     let (listener, own_socket) = OwnSocket::bind(&sock)?;
 
-    let shared = Shared::restore(&log_path(), None, default_cwd, auth_token)?;
+    let shared = Shared::restore_with(
+        &log_path(),
+        None,
+        default_cwd,
+        auth_token,
+        LogConfig::from_env(),
+        restarted,
+    )?;
     shared.init_policy(&config_dir(), &state_dir());
     shared.init_xhost_peers(&state_dir());
     shared.start_link_keeper();
@@ -1070,8 +1076,12 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
         has_token,
         token_file: token_source_path(&opts),
     };
-    start_listeners(&shared, remote, tcp, web)?;
+    // Stored first, so that a shutdown during startup removes the file too.
     *lock(&shared.own_socket) = Some(own_socket);
+    if let Err(e) = start_listeners(&shared, remote, tcp, web) {
+        lock(&shared.own_socket).take();
+        return Err(e);
+    }
 
     tracing::info!(
         "ertangle daemon 已啟動：socket={sock:?} log={:?}",

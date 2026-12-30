@@ -7,6 +7,7 @@ use nix::errno::Errno;
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 
 use super::*;
+use crate::config::Config;
 use crate::instance::OwnSocket;
 use crate::server::{handle_conn, resolve_listen_addr, validate_listen};
 
@@ -131,13 +132,14 @@ pub(crate) fn start_web(shared: &Arc<Shared>, spec: &str, insecure_public: bool)
 }
 
 /// For an address from the config: reports the failure and keeps trying, so that the daemon and
-/// its local socket go on working. `attempt` returns `Ok(false)` to give up.
+/// its local socket go on working. `attempt` returns `Ok` when there is nothing left to do, having
+/// cleared the warning itself.
 pub(crate) fn retry_in_background(
     shared: &Arc<Shared>,
     kind: Kind,
     addr: &str,
     error: &anyhow::Error,
-    attempt: impl Fn(&Arc<Shared>) -> Result<bool> + Send + 'static,
+    attempt: impl Fn(&Arc<Shared>) -> Result<()> + Send + 'static,
 ) {
     let text = tr!(
         "{reason}，背景重試中",
@@ -152,16 +154,17 @@ pub(crate) fn retry_in_background(
         loop {
             std::thread::sleep(delay);
             match attempt(&shared) {
-                Ok(true) => {
-                    shared.set_listener_warning(kind.key(), None);
-                    return;
-                }
-                Ok(false) => return,
+                Ok(()) => return,
                 Err(e) => tracing::debug!("{} 重試失敗：{e:#}", kind.key()),
             }
             delay = delay.saturating_mul(2).min(MAX_RETRY_DELAY);
         }
     });
+}
+
+/// Whether the config still asks for the `[listen]` address being retried.
+fn still_configured(cfg: &Config, spec: &str) -> bool {
+    cfg.listen.is_enabled() && cfg.listen.resolved_addr() == spec
 }
 
 impl Shared {
@@ -181,21 +184,73 @@ impl Shared {
         }
     }
 
-    /// The user turned the Web server on or off by hand: stop retrying the configured address.
-    pub(crate) fn cancel_web_retry(&self) {
-        *lock(&self.web_retry_cancelled) = true;
-        self.set_listener_warning(Kind::Web.key(), None);
+    /// One retry of a `[listen]` address. A config that no longer asks for it ends the retry:
+    /// opening a remote port the user has turned off would be a surprise.
+    pub(crate) fn retry_remote(self: &Arc<Self>, spec: &str, remote: &Remote) -> Result<()> {
+        let cfg = Config::load(&config_dir(), &self.default_cwd());
+        if still_configured(&cfg, spec) {
+            start_remote_spec(self, spec, remote)?;
+        }
+        self.set_listener_warning(Kind::Remote.key(), None);
+        Ok(())
     }
 
-    /// One retry of the configured Web address; `Ok(false)` once cancelled.
-    pub(crate) fn retry_web(self: &Arc<Self>, spec: &str, insecure_public: bool) -> Result<bool> {
+    /// Retries the Web server on `spec` until it starts or the user turns it on or off by hand.
+    pub(crate) fn keep_retrying_web(
+        self: &Arc<Self>,
+        spec: String,
+        insecure_public: bool,
+        error: &anyhow::Error,
+    ) {
+        let generation = *lock(&self.web_retry);
+        let addr = spec.clone();
+        retry_in_background(self, Kind::Web, &addr, error, move |sh| {
+            sh.retry_web(generation, &spec, insecure_public)
+        });
+    }
+
+    fn retry_web(
+        self: &Arc<Self>,
+        generation: u64,
+        spec: &str,
+        insecure_public: bool,
+    ) -> Result<()> {
         // Held while starting, so that `:web off` cannot be overtaken by a retry.
-        let cancelled = lock(&self.web_retry_cancelled);
-        if *cancelled {
-            return Ok(false);
+        let current = lock(&self.web_retry);
+        if *current == generation {
+            start_web(self, spec, insecure_public)?;
+            self.set_listener_warning(Kind::Web.key(), None);
         }
-        start_web(self, spec, insecure_public)?;
-        Ok(true)
+        Ok(())
+    }
+
+    /// `:web on`: a start by hand replaces a pending retry, and a failed one retries the new
+    /// address instead of giving up.
+    pub(crate) fn web_on(self: &Arc<Self>, spec: &str) -> Result<String> {
+        let mut generation = lock(&self.web_retry);
+        let started = self.start_web(spec, false);
+        let pending = lock(&self.inner)
+            .state
+            .listener_warnings
+            .contains_key(Kind::Web.key());
+        if started.is_ok() || pending {
+            *generation = generation.wrapping_add(1);
+        }
+        drop(generation);
+        match &started {
+            Ok(_) => self.set_listener_warning(Kind::Web.key(), None),
+            Err(e) if pending => self.keep_retrying_web(spec.to_string(), false, e),
+            Err(_) => {}
+        }
+        started
+    }
+
+    /// `:web off`: ends a pending retry and stops the server. Returns whether one was running.
+    pub(crate) fn web_off(&self) -> bool {
+        let mut generation = lock(&self.web_retry);
+        *generation = generation.wrapping_add(1);
+        self.set_listener_warning(Kind::Web.key(), None);
+        self.stop_web()
     }
 }
 
@@ -304,14 +359,99 @@ mod tests {
         assert!(shared.snapshot().listener_warnings.is_empty());
     }
 
+    fn warning(shared: &Shared) -> Option<String> {
+        shared.snapshot().listener_warnings.get("web").cloned()
+    }
+
+    fn web_control(shared: &Arc<Shared>, enabled: bool, addr: &str) {
+        let (tx, _rx) = client_channel(None);
+        shared.handle(
+            &tx,
+            Request::WebControl {
+                enabled: Some(enabled),
+                addr: Some(addr.into()),
+            },
+        );
+    }
+
     #[test]
-    fn turning_web_off_by_hand_ends_the_retry() {
-        let shared = shared();
-        shared.set_listener_warning("web", Some("busy".into()));
-        shared.cancel_web_retry();
-        assert!(shared.snapshot().listener_warnings.is_empty());
-        assert!(!shared.retry_web("127.0.0.1:0", false).unwrap());
+    fn a_failed_web_on_keeps_retrying_the_new_address_until_off() {
+        let dir = ertangle_test_support::temp_dir("ertangle-web-retry");
+        let shared =
+            Shared::restore(&dir.join("events.jsonl"), None, dir, Some("t".into())).unwrap();
+        let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = taken.local_addr().unwrap().to_string();
+
+        web_control(&shared, true, &addr);
+        assert_eq!(warning(&shared), None, "nothing was pending");
+
+        shared.set_listener_warning("web", Some("older".into()));
+        web_control(&shared, true, &addr);
+        let text = warning(&shared).expect("still warned");
+        assert!(text.contains(&addr), "{text}");
+
+        web_control(&shared, false, &addr);
+        assert_eq!(warning(&shared), None);
+        drop(taken);
+        std::thread::sleep(Duration::from_millis(1500));
         assert_eq!(shared.web_info(), "off");
+    }
+
+    #[test]
+    fn a_retry_started_by_web_on_opens_the_freed_port() {
+        let dir = ertangle_test_support::temp_dir("ertangle-web-retry-on");
+        let shared =
+            Shared::restore(&dir.join("events.jsonl"), None, dir, Some("t".into())).unwrap();
+        let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = taken.local_addr().unwrap().to_string();
+        shared.set_listener_warning("web", Some("older".into()));
+        web_control(&shared, true, &addr);
+        drop(taken);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while shared.web_info() == "off" || warning(&shared).is_some() {
+            assert!(Instant::now() < deadline, "the retry never started it");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        shared.web_off();
+    }
+
+    #[test]
+    fn listen_retry_needs_the_config_to_still_ask_for_the_address() {
+        let cfg = |toml| Config::parse(toml).unwrap();
+        let spec = "127.0.0.1:9";
+        assert!(still_configured(
+            &cfg("[listen]\naddr = \"127.0.0.1:9\"\n"),
+            spec
+        ));
+        for gone in [
+            "",
+            "[listen]\nenabled = false\naddr = \"127.0.0.1:9\"\n",
+            "[listen]\naddr = \"127.0.0.1:10\"\n",
+        ] {
+            assert!(!still_configured(&cfg(gone), spec), "{gone}");
+        }
+    }
+
+    #[test]
+    fn a_logged_snapshot_drops_and_forgets_listener_warnings() {
+        let dir = ertangle_test_support::temp_dir("ertangle-warn-log");
+        let log = dir.join("events.jsonl");
+        let mut state = State::default();
+        state.listener_warnings.insert("web".into(), "busy".into());
+        assert!(crate::scratch::loggable(&state)
+            .listener_warnings
+            .is_empty());
+        // As a log written before they were left out holds it.
+        let record = ertangle_core::Record {
+            seq: 1,
+            ts: 0,
+            event: Event::Snapshot {
+                state: Box::new(state),
+            },
+        };
+        fs::write(&log, encode_line(&record).unwrap()).unwrap();
+        let shared = Shared::restore(&log, None, dir, None).unwrap();
+        assert!(shared.snapshot().listener_warnings.is_empty());
     }
 
     #[test]

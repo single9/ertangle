@@ -137,10 +137,10 @@ daemon 的 socket 放 `$XDG_RUNTIME_DIR/ertangle/daemon.sock` (或 `~/.local/sta
 **每個狀態目錄一個 daemon** (`instance.rs`、`listeners.rs`)：以鎖而非 socket 判斷 daemon 是否存在，因為 socket 可能被刪除、取代，或因 `TMPDIR` 不同而找不到，但 daemon 仍占著 Web 連接埠。
 
 - `run_remote` 第一步是對 `<state_dir>/daemon.lock` 取得非阻塞獨占 `flock`，持有到處理程序結束。fd 為 close-on-exec，agent 子處理程序不會繼承。持有者寫入 pid 與 socket 絕對路徑。沒有鎖的舊版 daemon 仍以「socket 有回應」判斷。
-- 預設 socket 連不上 (未設 `ERTANGLE_SOCKET`) 時，client 改用鎖檔記錄的路徑。`ensure_daemon` 在鎖被持有時只等待不 spawn，逾時回報 pid，不自動終止任何處理程序。
+- 預設 socket 連不上 (未設 `ERTANGLE_SOCKET`) 時，client 改用鎖檔記錄的路徑。`ensure_daemon` 在鎖被持有時只等待不 spawn，逾時回報 pid，不自動終止任何處理程序。持有者在另一個 socket 上有回應 (`ERTANGLE_SOCKET` 指向別處) 時立即回報該路徑。
 - daemon 每 2 秒比對 socket 路徑的 dev+inode，遺失或被取代就重新綁定，既有連線不受影響。路徑上另有回應中的 daemon (不同狀態目錄) 時不搶回。結束時只移除自己的 socket。
-- `restart` 在釋放鎖 (`exec`) 前寫入 `daemon.restarting` (30 秒有效)。client 看到標記會等待。若仍有人在空檔取得鎖，它會讀到標記並視為重啟後的 daemon，session 照常自動接續。
-- 設定檔的 `[web]` / `[listen]` 開不起來時以退避方式重試，訊息放在 `State::listener_warnings` 供 TUI 顯示，手動 `:web on|off` 停止重試。命令列指定的位址開不起來仍是致命錯誤。
+- `restart` 在釋放鎖 (`exec`) 前寫入 `daemon.restarting` (30 秒有效)。client 看到標記會等待。若仍有人在空檔取得鎖，它會讀到標記並視為重啟後的 daemon，session 照常自動接續。`ERTANGLE_RESTARTED` 讀一次就移除，agent 不會繼承。
+- 設定檔的 `[web]` / `[listen]` 開不起來時以退避方式重試，訊息放在 `State::listener_warnings` 供 TUI 顯示，手動 `:web off` 停止重試，`:web on` 失敗時改為重試新位址。`[listen]` 每次重試前重讀設定，已關閉或改了位址就放棄。這些訊息不寫入事件日誌。命令列指定的位址開不起來仍是致命錯誤。
 
 ### 3.1 更新
 

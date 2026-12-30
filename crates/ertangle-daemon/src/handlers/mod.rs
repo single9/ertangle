@@ -578,9 +578,8 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 let _ = reply.send(Frame::ok_note(info));
             }
             Some(true) => {
-                shared.cancel_web_retry();
                 let addr_spec = addr.as_deref().unwrap_or("tailscale");
-                match shared.start_web(addr_spec, false) {
+                match shared.web_on(addr_spec) {
                     Ok(url) => {
                         let _ = reply.send(Frame::ok_note(tr!("Web 版已啟動：{url}", url = url)));
                     }
@@ -590,8 +589,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 }
             }
             Some(false) => {
-                shared.cancel_web_retry();
-                let stopped = shared.stop_web();
+                let stopped = shared.web_off();
                 let msg = if stopped {
                     tr!("已停止 Web 版")
                 } else {

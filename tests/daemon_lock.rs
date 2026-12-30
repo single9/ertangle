@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -87,7 +88,12 @@ fn hello(root: &Path, stream: &mut BufReader<UnixStream>) -> Option<u32> {
 }
 
 fn connect(sock: &Path) -> Option<BufReader<UnixStream>> {
-    UnixStream::connect(sock).ok().map(BufReader::new)
+    let stream = UnixStream::connect(sock).ok()?;
+    // A regression must fail the test, not hang it.
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    Some(BufReader::new(stream))
 }
 
 fn pid_at(root: &Path, sock: &Path) -> Option<u32> {
@@ -306,4 +312,145 @@ fn a_silent_lock_holder_is_reported_and_not_replaced() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("kill 424242"), "{error}");
     assert!(!socket(&root).exists(), "no second daemon was started");
+}
+
+#[test]
+fn a_client_pointed_elsewhere_is_told_where_the_daemon_is() {
+    let root = root("dl-elsewhere");
+    let daemons = start(&root);
+    let pid = daemons.0[0].id().to_string();
+    let other = root.join("other.sock");
+
+    for command in ["tui", "daemon"] {
+        let started = Instant::now();
+        let output = ertangle(&root, &[command])
+            .env("ERTANGLE_SOCKET", &other)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{command} waited"
+        );
+        let error = String::from_utf8_lossy(&output.stderr);
+        for part in [pid.as_str(), "daemon.sock", "other.sock"] {
+            assert!(error.contains(part), "{command}: {error}");
+        }
+        assert!(!error.contains("kill"), "{command}: {error}");
+    }
+}
+
+#[test]
+fn a_listen_retry_ends_when_the_config_no_longer_asks_for_it() {
+    let root = root("dl-listen-off");
+    let blocker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = blocker.local_addr().unwrap().port();
+    let config = root.join("config/ertangle");
+    std::fs::create_dir_all(&config).unwrap();
+    let write = |text: String| std::fs::write(config.join("config.toml"), text).unwrap();
+    write(format!("[listen]\naddr = \"127.0.0.1:{port}\"\n"));
+    let _daemons = start(&root);
+
+    write("[listen]\nenabled = false\n".into());
+    drop(blocker);
+    // Longer than the first two retry delays.
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+}
+
+/// A Claude stand-in that records its environment and arguments, and never finishes a turn.
+const BUSY_AGENT: &str = r#"#!/bin/sh
+env > "$HOME/agent.env"
+echo "$@" >> "$HOME/agent.args"
+while IFS= read -r line; do
+  case "$line" in
+    *'"subtype":"initialize"'*)
+      printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ertangle-init","response":{"commands":[]}}}'
+      ;;
+    *)
+      printf '%s\n' '{"type":"system","subtype":"init","session_id":"busy-native-1","model":"fake-model","tools":[]}'
+      ;;
+  esac
+done
+"#;
+
+/// A daemon whose Claude is [`BUSY_AGENT`].
+fn busy_agent_daemon(root: &Path) -> Command {
+    let script = root.join("agent.sh");
+    if !script.exists() {
+        std::fs::write(&script, BUSY_AGENT).unwrap();
+        std::fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let mut cmd = ertangle(root, &["daemon"]);
+    cmd.env("ERTANGLE_CLAUDE_BIN", script).stderr(Stdio::null());
+    cmd
+}
+
+fn read(path: PathBuf) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// Spawns a session and waits until its turn is running and resumable.
+fn spawn_busy_session(root: &Path) {
+    let spawned = ertangle(root, &["spawn", "--kind", "claude", "--prompt", "work"])
+        .output()
+        .unwrap();
+    assert!(
+        spawned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&spawned.stderr)
+    );
+    wait_until("the turn is running", || {
+        read(root.join("state/ertangle/events.jsonl")).contains("busy-native-1")
+    });
+}
+
+#[test]
+fn agents_do_not_inherit_the_restart_variable() {
+    let root = root("dl-env");
+    let _daemons = Daemons(vec![busy_agent_daemon(&root)
+        .env("ERTANGLE_RESTARTED", "1")
+        .spawn()
+        .unwrap()]);
+    ready_pid(&root, &socket(&root));
+    spawn_busy_session(&root);
+    wait_until("the agent reports", || {
+        read(root.join("agent.args")).contains("--")
+    });
+    let env = read(root.join("agent.env"));
+    assert!(env.contains("HOME="), "{env}");
+    assert!(!env.contains("ERTANGLE_RESTARTED"), "{env}");
+}
+
+#[test]
+fn taking_over_a_restart_resumes_the_running_session() {
+    for marked in [true, false] {
+        let root = root("dl-takeover");
+        let config = root.join("config/ertangle");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("config.toml"),
+            "[agent_spawn]\nauto_resume = false\n",
+        )
+        .unwrap();
+        let mut first = Daemons(vec![busy_agent_daemon(&root).spawn().unwrap()]);
+        ready_pid(&root, &socket(&root));
+        spawn_busy_session(&root);
+        first.0[0].kill().unwrap();
+        first.0[0].wait().unwrap();
+        std::fs::remove_file(root.join("agent.args")).unwrap();
+        if marked {
+            std::fs::write(root.join("state/ertangle/daemon.restarting"), "").unwrap();
+        }
+
+        let _second = Daemons(vec![busy_agent_daemon(&root).spawn().unwrap()]);
+        ready_pid(&root, &socket(&root));
+        let resumed = || read(root.join("agent.args")).contains("--resume busy-native-1");
+        if marked {
+            wait_until("the session is resumed", resumed);
+        } else {
+            std::thread::sleep(Duration::from_secs(2));
+            assert!(!resumed(), "auto_resume is off");
+        }
+    }
 }

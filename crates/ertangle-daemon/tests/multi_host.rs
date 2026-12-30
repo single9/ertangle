@@ -383,6 +383,15 @@ fn host_without_listener_is_reached_over_its_own_connection() {
     assert!(!a.received("gone"));
 }
 
+thread_local! {
+    /// The step of the proxy test under way, so that a stalled read says where.
+    static STAGE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("start") };
+}
+
+fn stage(name: &'static str) {
+    STAGE.set(name);
+}
+
 /// A client connection to a paired host, proxied by a local daemon.
 struct Proxied {
     reader: BufReader<UnixStream>,
@@ -422,7 +431,10 @@ impl Proxied {
     /// `None` once the connection is closed.
     fn recv(&mut self) -> Option<Frame> {
         let mut line = String::new();
-        let read = self.reader.read_line(&mut line).unwrap();
+        let read = self
+            .reader
+            .read_line(&mut line)
+            .unwrap_or_else(|e| panic!("stalled at stage \"{}\": {e}", STAGE.get()));
         (read > 0).then(|| decode_line(line.trim()).unwrap())
     }
 
@@ -462,11 +474,13 @@ fn paired_hosts_are_viewed_through_the_local_daemon() {
     a.call(&Request::Spawn(spawn_request(&root, "coordinator")));
     let session = wait_for("coordinator", || a.session_named("coordinator"));
 
+    stage("unknown host");
     let Err(unknown) = Proxied::open(&b, "nobody") else {
         panic!("an unknown host was viewable");
     };
     assert!(unknown.contains("nobody"), "{unknown}");
 
+    stage("view A over its link");
     // B to A, which has no listener: over A's own link.
     let mut view = wait_for("A to be viewable", || Proxied::open(&b, "alpha").ok());
     assert!(view.snapshot().sessions.contains_key(&session));
@@ -482,10 +496,12 @@ fn paired_hosts_are_viewed_through_the_local_daemon() {
         a.received("from the viewer").then_some(())
     });
 
+    stage("view B by dialling");
     // A to B, which it dials.
     let mut back = wait_for("B to be viewable", || Proxied::open(&a, "b").ok());
     assert!(!back.snapshot().sessions.contains_key(&session));
 
+    stage("open the stalled viewer");
     // A viewer that stops reading fills its own window only.
     a.send(&session, &session, &"x".repeat(200 * 1024));
     let mut stalled = Proxied::open(&b, "alpha").unwrap();
@@ -493,11 +509,14 @@ fn paired_hosts_are_viewed_through_the_local_daemon() {
         stalled.send(&Request::Snapshot);
     }
     std::thread::sleep(Duration::from_secs(1));
+    stage("second viewer beside the stalled one");
     let mut other = Proxied::open(&b, "alpha").unwrap();
     assert!(other.snapshot().sessions.contains_key(&session));
+    stage("first viewer beside the stalled one");
     view.send(&Request::Snapshot);
     assert!(view.snapshot().sessions.contains_key(&session));
 
+    stage("revoke");
     // Revoking closes the viewers, and new ones are refused.
     a.peer_revoked("b", true);
     view.errors_until_closed();
@@ -510,6 +529,7 @@ fn paired_hosts_are_viewed_through_the_local_daemon() {
     a.peer_revoked("b", false);
     b.peer_revoked("alpha", false);
 
+    stage("host vanishes");
     // A vanishing host ends the view.
     let mut view = wait_for("A to be viewable again", || Proxied::open(&b, "alpha").ok());
     view.snapshot();

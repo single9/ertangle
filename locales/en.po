@@ -2113,6 +2113,10 @@ msgid "daemon 已關閉連線"
 msgstr "The daemon closed the connection"
 
 #: crates/ertangle-daemon/src/client.rs
+msgid "daemon (pid {pid}) 正在 {sock} 監聽，與 ERTANGLE_SOCKET ({wanted}) 不同，請改用該路徑或取消 ERTANGLE_SOCKET"
+msgstr "The daemon (pid {pid}) listens on {sock}, not on ERTANGLE_SOCKET ({wanted}). Use that path or unset ERTANGLE_SOCKET"
+
+#: crates/ertangle-daemon/src/client.rs
 msgid "daemon (pid {pid}) 仍在執行但沒有回應，確認後可用 `kill {pid}` 結束它再重試"
 msgstr "The daemon (pid {pid}) is still running but does not answer. After checking it, stop it with `kill {pid}` and retry"
 
@@ -3283,6 +3287,10 @@ msgstr "Cannot change {dir} to 0700; run chmod 700 manually"
 #: crates/ertangle-daemon/src/server.rs
 msgid "已有 daemon 在執行，不再自動啟動"
 msgstr "A daemon is already running; not starting another"
+
+#: crates/ertangle-daemon/src/server.rs
+msgid "另一個 daemon 已接手，重啟的 daemon 結束"
+msgstr "Another daemon has taken over, so the restarted daemon exits"
 
 #: crates/ertangle-daemon/src/server.rs
 msgid "已有 daemon 在執行 (pid {pid})，請直接連線，或先 `ertangle shutdown` (沒有回應時用 `kill {pid}`)"

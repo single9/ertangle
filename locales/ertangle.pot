@@ -2101,6 +2101,10 @@ msgid "daemon 已關閉連線"
 msgstr ""
 
 #: crates/ertangle-daemon/src/client.rs
+msgid "daemon (pid {pid}) 正在 {sock} 監聽，與 ERTANGLE_SOCKET ({wanted}) 不同，請改用該路徑或取消 ERTANGLE_SOCKET"
+msgstr ""
+
+#: crates/ertangle-daemon/src/client.rs
 msgid "daemon (pid {pid}) 仍在執行但沒有回應，確認後可用 `kill {pid}` 結束它再重試"
 msgstr ""
 
@@ -3247,6 +3251,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs
 msgid "已有 daemon 在執行，不再自動啟動"
+msgstr ""
+
+#: crates/ertangle-daemon/src/server.rs
+msgid "另一個 daemon 已接手，重啟的 daemon 結束"
 msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs

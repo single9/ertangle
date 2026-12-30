@@ -142,6 +142,8 @@ pub(crate) fn is_scratch_content(state: &State, event: &Event) -> bool {
 /// A copy of `state` fit for the event log: without the content of scratch sessions.
 pub(crate) fn loggable(state: &State) -> State {
     let mut state = state.clone();
+    // They describe this run only: a later daemon may well open the port.
+    state.listener_warnings.clear();
     let scratch: Vec<String> = state
         .sessions
         .values()

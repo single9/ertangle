@@ -559,8 +559,8 @@ pub(crate) struct Shared {
     /// Sessions already warned about approaching budget (re-warned only after dropping below threshold or raising limit).
     pub(crate) budget_warned: Mutex<std::collections::HashSet<SessionId>>,
     pub(crate) web_server: Mutex<Option<WebServerState>>,
-    /// Set once the user turns the Web server on or off, ending the retry of a configured address.
-    pub(crate) web_retry_cancelled: Mutex<bool>,
+    /// Bumped when the user turns the Web server on or off, ending the retry in progress.
+    pub(crate) web_retry: Mutex<u64>,
     /// The local socket once it is being served; taken on the way out, which removes the file.
     pub(crate) own_socket: Mutex<Option<instance::OwnSocket>>,
     /// Remote TCP listener address and token file the daemon actually bound (set once at startup).
@@ -585,7 +585,8 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    /// Restores state by replaying existing log and constructs `Shared`; sessions still live in the log are marked lost.
+    /// [`Shared::restore_with`] with the default log settings, for tests.
+    #[cfg(test)]
     fn restore(
         log_file: &Path,
         policy: impl Into<Option<PolicyEngine>>,
@@ -598,17 +599,22 @@ impl Shared {
             default_cwd,
             auth_token,
             LogConfig::from_env(),
+            false,
         )
     }
 
+    /// Restores state by replaying existing log and constructs `Shared`; sessions still live in the log are marked lost.
     fn restore_with(
         log_file: &Path,
         policy: impl Into<Option<PolicyEngine>>,
         default_cwd: PathBuf,
         auth_token: Option<String>,
         log_cfg: LogConfig,
+        restarted: bool,
     ) -> Result<Arc<Shared>> {
-        let (state, backlog, seq) = replay_log_bounded(log_file, BACKLOG_CAP)?;
+        let (mut state, backlog, seq) = replay_log_bounded(log_file, BACKLOG_CAP)?;
+        // Snapshots written before they were left out of the log.
+        state.listener_warnings.clear();
         let (health_tx, health_rx) = mpsc::channel();
         let (log_tx, log_ok, log_rotation_due) =
             spawn_log_writer(log_file.to_path_buf(), log_cfg, Some(health_tx));
@@ -654,7 +660,7 @@ impl Shared {
             deferred_run: Default::default(),
             budget_warned: Default::default(),
             web_server: Mutex::new(None),
-            web_retry_cancelled: Mutex::new(false),
+            web_retry: Mutex::new(0),
             own_socket: Mutex::new(None),
             web_highlights: Default::default(),
             remote_bound: Mutex::new((None, None)),
@@ -694,7 +700,6 @@ impl Shared {
         let orphans: Vec<Orphan> = {
             // Load config before locking: `default_cwd()` also locks `inner`.
             let cfg = config::Config::load(&config_dir(), &shared.default_cwd());
-            let restarted = std::env::var_os(RESTARTED_ENV).is_some();
             let now = ertangle_core::now_millis();
             let inner = lock(&shared.inner);
             inner
@@ -1768,6 +1773,15 @@ pub fn detach_if_requested() {
         // The only error is that this process already leads its session or process group.
         let _ = nix::unistd::setsid();
     }
+}
+
+/// Whether this daemon was started by a restart. Removes the variable, so that agents do not
+/// pass it on to daemons of their own. Call it after [`detach_if_requested`] and before starting
+/// any thread.
+pub(crate) fn take_restarted_env() -> bool {
+    let restarted = std::env::var_os(RESTARTED_ENV).is_some();
+    std::env::remove_var(RESTARTED_ENV);
+    restarted
 }
 
 /// Path to our own executable; strips the ` (deleted)` suffix after binary replacement (upgrade) so child processes

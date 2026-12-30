@@ -394,11 +394,31 @@ fn wait_for_existing() -> Result<bool> {
         if is_running() {
             return Ok(true);
         }
+        if let Some(e) = instance::holder(&dir).and_then(|h| listening_elsewhere(&h)) {
+            return Err(e);
+        }
     }
     match instance::holder(&dir) {
         Some(holder) => Err(unresponsive(&holder)),
         None => Ok(false),
     }
+}
+
+/// The error for a healthy daemon this process cannot reach because `ERTANGLE_SOCKET` points
+/// elsewhere: it must not be told to kill it.
+pub(crate) fn listening_elsewhere(holder: &instance::Holder) -> Option<anyhow::Error> {
+    let wanted = ertangle_core::env_var_os("ERTANGLE_SOCKET")?;
+    let socket = holder.socket.as_ref()?;
+    let same = std::path::absolute(&wanted).is_ok_and(|w| &w == socket);
+    if same || UnixStream::connect(socket).is_err() {
+        return None;
+    }
+    Some(anyhow::anyhow!(tr!(
+        "daemon (pid {pid}) 正在 {sock} 監聽，與 ERTANGLE_SOCKET ({wanted}) 不同，請改用該路徑或取消 ERTANGLE_SOCKET",
+        pid = holder.pid_text(),
+        sock = format!("{socket:?}"),
+        wanted = format!("{wanted:?}")
+    )))
 }
 
 fn unresponsive(holder: &instance::Holder) -> anyhow::Error {
