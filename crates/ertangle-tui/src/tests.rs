@@ -14489,26 +14489,32 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
 }
 
 #[test]
-fn a_blank_row_separates_the_input_from_the_status() {
+fn lines_above_and_below_enclose_the_input() {
     let mut app = many_projects_app(2);
     app.home_project = "/work/p01".into();
     let (term, _) = render_size(&mut app, 100, 24);
-    // Bottom up: status, a blank row, the input row, the separator above the input.
+    // Bottom up: status, the line below the input, the input row, the line above it.
     assert!(!row_text(&term, 23).trim().is_empty());
-    assert_eq!(row_text(&term, 22).trim(), "");
+    let below = row_text(&term, 22);
+    assert!(below.chars().all(|c| c == '─'), "{below}");
     assert!(row_text(&term, 21).contains('>'), "{}", row_text(&term, 21));
     let buf = term.backend().buffer();
     assert_eq!(buf[(50, 20)].symbol(), "─");
+    assert_eq!(buf[(50, 22)].fg, buf[(50, 20)].fg);
     assert_ne!(
         buf[(60, 23)].bg,
         app.theme.surface,
         "the status row is not tinted"
     );
 
-    // While typing, the separator above the input takes the accent.
+    // While typing, both lines take the accent, also around several rows of text.
     app.mode = Mode::Prompt;
+    app.input = "one\ntwo".into();
     let (term, _) = render_size(&mut app, 100, 24);
-    assert_eq!(term.backend().buffer()[(50, 20)].fg, app.theme.accent);
+    for y in [19, 22] {
+        let cell = &term.backend().buffer()[(99, y)];
+        assert_eq!((cell.symbol(), cell.fg), ("─", app.theme.accent), "row {y}");
+    }
 }
 
 #[test]

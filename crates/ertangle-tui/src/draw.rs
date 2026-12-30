@@ -65,7 +65,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
             Constraint::Length(header_h), // projects and quota, then notices or a blank row
             Constraint::Min(6),           // main area
             Constraint::Length(input_h),  // input
-            Constraint::Length(1),        // blank row between the input and the status
+            Constraint::Length(1),        // line below the input
             Constraint::Length(1),        // status
         ])
         .split(f.area());
@@ -239,6 +239,9 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
     let status_chunk = chunks.get(4).copied().unwrap_or(f.area());
     draw_input(f, input_chunk, app);
+    if let Some(&below) = chunks.get(3) {
+        draw_input_bottom(f, below, app);
+    }
     if app.mode.is_command_line() {
         draw_command_line(f, status_chunk, app);
     } else {
@@ -4646,6 +4649,16 @@ fn draw_input_separator(
             cell.set_symbol("┴");
         }
     }
+}
+
+/// The line that closes the input box, in the colour of the one above it.
+fn draw_input_bottom(f: &mut TuiFrame, area: Rect, app: &App) {
+    let color = input_state_color(app).unwrap_or(app.theme.border);
+    let line = "─".repeat(usize::from(area.width));
+    f.render_widget(
+        Paragraph::new(Line::styled(line, Style::default().fg(color))),
+        area,
+    );
 }
 
 /// The bottom line while ertangle itself is operated: what is typed on the left, the status and
