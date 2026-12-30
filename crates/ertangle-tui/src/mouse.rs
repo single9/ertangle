@@ -1,5 +1,7 @@
 //! Mouse event handling and transcript block selection.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::style::{Modifier, Style};
@@ -11,6 +13,7 @@ use crate::app::{scroll_transcript_lines, App, CenterView, Mode};
 use crate::clipboard::write_clipboard;
 use crate::hosts::HostRouter;
 use crate::logical::Logical;
+use crate::markdown::{SourceKind, SourceLine};
 use crate::request_selected_diff;
 
 /// Mouse handling while a `Mode::Pick` overlay is open: events never reach the widgets below.
@@ -564,54 +567,115 @@ pub(crate) fn slice_display(s: &str, from: usize, to: usize) -> String {
     out
 }
 
-/// Plain text of the current mouse selection (center transcript only, excluding sidebars and
-/// borders). Rows of one wrapped line are joined again, and rows that only add spacing
-/// are left out.
+/// Selected rows that were drawn from one transcript line.
+struct SelectedLine<'a> {
+    source: Option<&'a Arc<SourceLine>>,
+    /// The selected part as shown.
+    shown: Vec<String>,
+    /// Whether the whole line is selected, not only a part of it.
+    full: bool,
+}
+
+/// Text of the current mouse selection (center transcript only, excluding sidebars and borders).
+/// A line selected in full is copied as its Markdown source, a part of a line as shown.
 pub(crate) fn selection_text(app: &App) -> String {
-    let Some(sel) = app.selection else {
+    let (Some(sel), Some(cache)) = (app.selection, &app.md_cache) else {
         return String::new();
     };
-    let Some(cache) = &app.md_cache else {
-        return String::new();
+    join_selected(&selected_lines(cache, normalize_selection(sel)))
+}
+
+/// Group the selected rows by the line they were drawn from. Rows of one wrapped line are joined
+/// again, and rows that only add spacing are left out.
+fn selected_lines(
+    cache: &crate::app::MdCache,
+    ((l0, c0), (l1, c1)): ((usize, usize), (usize, usize)),
+) -> Vec<SelectedLine<'_>> {
+    let source_at = |row: Option<usize>| {
+        row.and_then(|row| cache.row_meta.get(row))
+            .and_then(|meta| meta.source.as_ref())
     };
-    if cache.lines.is_empty() {
-        return String::new();
-    }
-    let ((l0, c0), (l1, c1)) = normalize_selection(sel);
-    let last = l1.min(cache.lines.len() - 1);
-    let mut out: Vec<String> = Vec::new();
-    for (i, line) in cache.lines.iter().enumerate().take(last + 1).skip(l0) {
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        let from = if i == l0 { c0 } else { 0 };
-        let to = if i == l1 { c1 + 1 } else { usize::MAX };
+    let mut out: Vec<SelectedLine<'_>> = Vec::new();
+    let rows = cache.lines.iter().enumerate();
+    for (i, line) in rows.take(l1.saturating_add(1)).skip(l0) {
         let meta = cache.row_meta.get(i);
         if meta.is_some_and(|m| m.spacer) {
             continue;
         }
-        // Without the padding after the code of a code row.
-        let to = to.min(meta.and_then(|m| m.content_col_end).unwrap_or(usize::MAX));
-        let continued = out
-            .last_mut()
-            .filter(|_| i > l0 && meta.is_some_and(|m| m.soft_wrap));
-        match continued {
-            Some(line) => {
-                // Without the gutter of a code row, which the first row already has.
-                let gutter = meta.map_or(0, |m| m.content_col_start);
-                line.push_str(&slice_display(&text, from.max(gutter), to));
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        // Without the bar or gutter before the text and the padding after it.
+        let start = meta.map_or(0, |m| m.content_col_start);
+        let end = meta.and_then(|m| m.content_col_end).unwrap_or(usize::MAX);
+        let from = if i == l0 { c0.max(start) } else { start };
+        let to = if i == l1 {
+            c1.saturating_add(1).min(end)
+        } else {
+            end
+        };
+        let shown = slice_display(&text, from, to);
+
+        let source = meta.and_then(|m| m.source.as_ref());
+        let same = |other: Option<&Arc<SourceLine>>| matches!((source, other), (Some(a), Some(b)) if Arc::ptr_eq(a, b));
+        let blank = |from, to| slice_display(&text, from, to).trim().is_empty();
+        let full = blank(start, from)
+            && blank(to, end)
+            && !(i == l0 && same(source_at(i.checked_sub(1))))
+            && !(i == l1 && same(source_at(i.checked_add(1))));
+
+        let continued = meta.is_some_and(|m| m.soft_wrap);
+        match out.last_mut() {
+            Some(last) if continued || same(last.source) => {
+                last.full &= full;
+                match last.shown.last_mut().filter(|_| continued) {
+                    Some(row) => row.push_str(&shown),
+                    None => last.shown.push(shown),
+                }
             }
-            None => {
-                // The bar of a prompt is not part of its text.
-                let bar = meta
-                    .filter(|m| m.bar.is_some())
-                    .map_or(0, |m| m.content_col_start);
-                out.push(slice_display(&text, from.max(bar), to));
+            _ => out.push(SelectedLine {
+                source,
+                shown: vec![shown],
+                full,
+            }),
+        }
+    }
+    out
+}
+
+fn join_selected(lines: &[SelectedLine<'_>]) -> String {
+    let count = lines.len();
+    // Code selected on its own is copied without the fences around it.
+    let only_code = lines.iter().enumerate().all(|(i, line)| {
+        line.source.is_some_and(|s| {
+            s.kind == SourceKind::Code
+                && (i == 0 || s.opens.is_none())
+                && (i.saturating_add(1) == count || s.closes.is_none())
+        })
+    });
+    let mut out: Vec<String> = Vec::new();
+    // A closing fence is only copied after the one that opens its block.
+    let mut open = false;
+    for (i, line) in lines.iter().enumerate() {
+        let source = line.source.filter(|_| !only_code);
+        let opens = source.and_then(|s| s.opens.as_ref());
+        if let Some(fence) = opens.filter(|_| line.full || i > 0) {
+            out.push(fence.clone());
+            open = true;
+        }
+        match line.source.filter(|_| line.full) {
+            Some(source) => {
+                out.push(source.text.clone());
+                open |= source.kind == SourceKind::Fence;
+            }
+            None => out.extend(line.shown.iter().map(|row| row.trim_end().to_string())),
+        }
+        let closes = source.and_then(|s| s.closes.as_ref());
+        if let Some(fence) = closes.filter(|_| line.full || i.saturating_add(1) < count) {
+            if std::mem::take(&mut open) {
+                out.push(fence.clone());
             }
         }
     }
-    for line in &mut out {
-        line.truncate(line.trim_end().len());
-    }
-    while out.last().is_some_and(|l| l.is_empty()) {
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
         out.pop();
     }
     out.join("\n")

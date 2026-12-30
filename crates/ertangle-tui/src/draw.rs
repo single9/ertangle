@@ -3324,14 +3324,19 @@ pub(crate) fn render_transcript_slice<'a>(
                 out.flush(&mut batch, width, above, theme);
                 // Folded activity takes one row. Summaries are owned, the agent's lines borrowed.
                 let folded = !filter.show_tools || matches!(l, Cow::Owned(_));
-                if folded && s.starts_with("▸ ") {
-                    out.lines.push(cut_line(line, width));
-                    out.meta.push(markdown::WrapRowMeta::default());
+                let (lines, mut meta) = if folded && s.starts_with("▸ ") {
+                    let row = markdown::WrapRowMeta::default();
+                    (vec![cut_line(line, width)], vec![row])
                 } else {
-                    let (lines, meta) = markdown::wrap_line_with_meta(line, width);
-                    out.lines.extend(lines);
-                    out.meta.extend(meta);
+                    markdown::wrap_line_with_meta(line, width)
+                };
+                let source = markdown::SourceLine::new(s, markdown::SourceKind::Text);
+                let source = std::sync::Arc::new(source);
+                for row in &mut meta {
+                    row.source = Some(std::sync::Arc::clone(&source));
                 }
+                out.lines.extend(lines);
+                out.meta.extend(meta);
             } else {
                 if let Some((open, _)) = markdown::open_fence(s) {
                     fence = Some(open);

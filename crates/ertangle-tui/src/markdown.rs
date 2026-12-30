@@ -46,8 +46,96 @@ pub struct WrapRowMeta {
     pub cells: Vec<TableCell>,
     /// Drawn behind the bar of a prompt in this colour. The wrapper adds the bar to every row.
     pub(crate) bar: Option<Color>,
-    /// Blank row added for spacing. It is not part of the transcript and is never copied.
+    /// Row added for spacing. It is not part of the transcript and is never copied.
     pub(crate) spacer: bool,
+    /// The transcript line this row was drawn from, shared by all of its rows.
+    pub(crate) source: Option<Arc<SourceLine>>,
+}
+
+/// A transcript line as received, for copying it as Markdown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SourceLine {
+    /// Without the marks that ertangle adds to stored lines.
+    pub(crate) text: String,
+    pub(crate) kind: SourceKind,
+    /// Opening fence above this line that has no row of its own.
+    pub(crate) opens: Option<String>,
+    /// Closing fence below this line, which never has a row of its own.
+    pub(crate) closes: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SourceKind {
+    #[default]
+    Text,
+    /// A fence that names its language, which is drawn as the header of the block.
+    Fence,
+    /// A line inside a fenced block.
+    Code,
+}
+
+impl SourceLine {
+    /// `raw` keeps its tabs. A line with other control characters is copied as it is shown.
+    pub(crate) fn new(raw: &str, kind: SourceKind) -> Self {
+        let unsafe_text = raw.chars().any(|c| c.is_control() && c != '\t');
+        let text = if unsafe_text {
+            crate::sanitize_display_text(raw).into_owned()
+        } else {
+            raw.to_string()
+        };
+        Self {
+            text,
+            kind,
+            ..Self::default()
+        }
+    }
+}
+
+/// What a source line adds to the drawn rows.
+enum Step {
+    /// Its rows are drawn from this line.
+    Rows(SourceLine),
+    /// A fence that opens a block and draws nothing.
+    Opens(String),
+    /// A fence that closes a block and draws nothing.
+    Closes(String),
+    /// Its rows name their source themselves.
+    Done,
+}
+
+/// Name the source line of every row. `steps` are the lines in order, each with the index of its
+/// first row.
+fn attach_sources(rows: &mut [LineWithLinksAndMeta], steps: Vec<(usize, Step)>) {
+    let mut lines: Vec<(usize, Option<SourceLine>)> = Vec::with_capacity(steps.len());
+    let mut opens: Option<String> = None;
+    for (start, step) in steps {
+        match step {
+            Step::Rows(mut line) => {
+                line.opens = opens.take();
+                lines.push((start, Some(line)));
+            }
+            Step::Opens(fence) => opens = Some(fence),
+            Step::Closes(fence) => {
+                // Without a row between them the block is empty and there is nothing to select.
+                if opens.take().is_none() {
+                    if let Some((_, Some(line))) = lines.last_mut() {
+                        line.closes = Some(fence);
+                    }
+                }
+            }
+            Step::Done => lines.push((start, None)),
+        }
+    }
+    let mut lines = lines.into_iter().peekable();
+    while let Some((start, line)) = lines.next() {
+        let end = lines.peek().map_or(rows.len(), |(next, _)| *next);
+        let Some(line) = line.map(Arc::new) else {
+            continue;
+        };
+        for (_, _, meta) in rows.get_mut(start..end).into_iter().flatten() {
+            meta.source = Some(Arc::clone(&line));
+        }
+    }
 }
 
 /// The part of one table cell that is shown on a visual row, with the whole cell text so a link
@@ -169,14 +257,19 @@ impl Renderer {
         let theme = &self.theme;
         let mut prompt_color: Option<Color> = None;
         let mut out = Vec::with_capacity(sanitized.len());
+        let mut steps: Vec<(usize, Step)> = Vec::with_capacity(sanitized.len());
         let mut i = 0usize;
         while i < sanitized.len() {
             let Some(line) = sanitized.get(i).map(|s| s.as_ref()) else {
                 break;
             };
+            let original = raw.get(i).copied().unwrap_or(line);
+            let from = |text: &str, kind| Step::Rows(SourceLine::new(text, kind));
 
             if let Some(color) = prompt_color {
                 if let Some(rest) = line.strip_prefix("  ") {
+                    let text = original.strip_prefix("  ").unwrap_or(rest);
+                    steps.push((out.len(), from(text, SourceKind::Text)));
                     let (spans, links) = inline_with_links(rest.trim_end(), prompt_body(), theme);
                     out.push((Line::from(spans), links, prompt_row(color)));
                     i += 1;
@@ -197,6 +290,7 @@ impl Renderer {
                     })
                     .unzip();
                 i += shown.len();
+                steps.push((out.len(), Step::Done));
                 out.extend(command_output_lines(&shown, &originals, width, theme));
                 continue;
             }
@@ -204,6 +298,7 @@ impl Renderer {
             if self.fence.is_none() {
                 if let Some(((l, links), color)) = prompt_line(line, theme) {
                     prompt_color = Some(color);
+                    steps.push((out.len(), from(&prompt_text(original), SourceKind::Text)));
                     out.push((l, links, prompt_row(color)));
                     i += 1;
                     continue;
@@ -214,7 +309,9 @@ impl Renderer {
                 // The bar and the tint already mark the block: the closing fence draws nothing.
                 if is_closing_fence(line, open) {
                     self.fence = None;
+                    steps.push((out.len(), Step::Closes(original.to_string())));
                 } else {
+                    steps.push((out.len(), from(original, SourceKind::Code)));
                     let at = self.code.as_mut().map(|(source, next)| {
                         let at = (Arc::clone(source), *next);
                         *next += 1;
@@ -264,14 +361,20 @@ impl Renderer {
                     (fence_source(body, open, &lang, self.start_col), 0)
                 });
                 // Only a named language gets a header row; the fence itself is never drawn.
-                if !lang.is_empty() {
+                if lang.is_empty() {
+                    steps.push((out.len(), Step::Opens(original.to_string())));
+                } else {
+                    steps.push((out.len(), from(original, SourceKind::Fence)));
                     out.push((
                         Line::from(vec![
                             Span::styled("  ▌ ", Style::default().fg(theme.rule)),
                             Span::styled(lang, crate::ui::meta(theme)),
                         ]),
                         Vec::new(),
-                        WrapRowMeta::default(),
+                        WrapRowMeta {
+                            content_col_start: 4,
+                            ..WrapRowMeta::default()
+                        },
                     ));
                 }
                 i += 1;
@@ -290,15 +393,21 @@ impl Renderer {
                     block.push(row_str);
                     j += 1;
                 }
-                out.extend(render_table(&block, sep_line, width, theme));
+                steps.push((out.len(), Step::Done));
+                let mut table = render_table(&block, sep_line, width, theme);
+                name_table_sources(&mut table, raw.get(i..j).unwrap_or(&[]));
+                out.extend(table.into_iter().map(|(_, row)| row));
                 i = j;
                 continue;
             }
 
+            let text = crate::app::strip_thought_prefix(original).unwrap_or(original);
+            steps.push((out.len(), from(text, SourceKind::Text)));
             let (l, links) = render_line_with_links(line, width, theme);
             out.push((l, links, WrapRowMeta::default()));
             i += 1;
         }
+        attach_sources(&mut out, steps);
         out
     }
 
@@ -398,6 +507,15 @@ fn prompt_line(line: &str, theme: &Theme) -> Option<(LineWithLinks, Color)> {
             (shown, color)
         }
     })
+}
+
+/// The first line of a prompt as it is copied: without its mark, but with the name of the sender.
+fn prompt_text(line: &str) -> String {
+    match ertangle_core::parse_prompt_line(line) {
+        Some((Some(name), rest)) => format!("[{name}] {rest}"),
+        Some((None, rest)) => rest.to_string(),
+        None => line.to_string(),
+    }
 }
 
 /// Metadata of a prompt row, before the wrapper adds the bar.
@@ -837,12 +955,24 @@ fn truncate_spans(spans: Vec<Span<'static>>, max: usize, theme: &Theme) -> Vec<S
     out
 }
 
+/// Name the source line of every table row. `raw` are the lines of the table.
+fn name_table_sources(table: &mut [(Option<usize>, LineWithLinksAndMeta)], raw: &[&str]) {
+    let lines: Vec<Arc<SourceLine>> = raw
+        .iter()
+        .map(|line| Arc::new(SourceLine::new(line, SourceKind::Text)))
+        .collect();
+    for (line, (_, _, meta)) in table {
+        meta.source = line.and_then(|i| lines.get(i)).cloned();
+    }
+}
+
+/// The rows of a table, each with the index of its line in the table source.
 fn render_table<S: AsRef<str>>(
     rows: &[S],
     sep: &str,
     width: usize,
     theme: &Theme,
-) -> Vec<LineWithLinksAndMeta> {
+) -> Vec<(Option<usize>, LineWithLinksAndMeta)> {
     let header = rows
         .first()
         .map_or_else(Vec::new, |r| split_row(r.as_ref()));
@@ -912,22 +1042,26 @@ fn render_table<S: AsRef<str>>(
         };
         (line, links, meta)
     };
-    let separator = || {
+    // Only the rule below the header is part of the source.
+    let separator = |spacer: bool| {
         (
             clip(table_sep(&widths, theme), width, theme),
             Vec::new(),
             WrapRowMeta {
+                spacer,
                 ..WrapRowMeta::default()
             },
         )
     };
-    let mut out: Vec<LineWithLinksAndMeta> = head_lines.into_iter().map(row).collect();
-    out.push(separator());
+    let mut out: Vec<(Option<usize>, LineWithLinksAndMeta)> =
+        head_lines.into_iter().map(|l| (Some(0), row(l))).collect();
+    out.push((Some(1), separator(false)));
     for (i, lines) in body_lines.into_iter().enumerate() {
         if multiline && i > 0 {
-            out.push(separator());
+            out.push((None, separator(true)));
         }
-        out.extend(lines.into_iter().map(row));
+        let source = i.saturating_add(2);
+        out.extend(lines.into_iter().map(|l| (Some(source), row(l))));
     }
     out
 }
@@ -1675,6 +1809,7 @@ pub fn wrap_lines_with_meta_and_links(
             soft_wrap: true,
             bar: initial_meta.bar,
             content_col_start: initial_meta.bar.map_or(0, |_| BAR_WIDTH),
+            source: initial_meta.source.clone(),
             ..WrapRowMeta::default()
         };
         let extra = wl.len().saturating_sub(1);

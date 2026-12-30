@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - *(tui)* Show the project and session that will receive the text at the start of the input box title (T235)
 - *(tui)* Keep an unsent prompt or message with its session. Selecting another session shows that session's own draft, `Esc` leaves the input box without losing the text, and `✎` marks the sessions with a draft (T237)
 - *(bus)* Tell the sender of a direct message whether the recipient was woken, is busy, waits for its user or is being resumed (T236)
+- *(tui)* Copy transcript lines selected in full with the mouse as their Markdown source, and send every copy to the terminal through OSC 52 as well, so that it shows its own notice
 
 ### 🚜 Refactor
 

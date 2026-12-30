@@ -202,7 +202,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `T` (or `:thoughts`) | Toggle agent thought lines (folded into one row by default) |
 | `O` (or `:tools`) | Fold / unfold tool calls (consecutive successful calls are folded by default) |
 | `f` (or `:find <text>`) | **Incremental search** in transcript or diff (`Enter`/`↓` next, `↑` previous, `Esc` exit) |
-| Mouse Drag | Select text in center pane; release to copy via **OSC 52** |
+| Mouse Drag | Select text in center pane; release to copy. Transcript lines selected in full are copied as Markdown, a part of a line as shown |
 | Left Click Link / File Path | Links open in the browser and files open in the centered **File Preview** overlay (`file://` links, Markdown links and plain/backticked paths, including wrapped lines, code blocks and table cells, with `#L<start>-L<end>`, `:line` and `(lines A-B)` suffixes). Links inside the overlay are clickable too |
 | `Ctrl`+Left Click | Alternative to a plain click: opens on button press without starting a selection, and reports files it cannot find in the status line. Some macOS terminals show a context menu instead |
 | Mouse Hover | Clickable links and file paths are underlined in bold, and the target shows in the status line when it holds no other message |
@@ -215,6 +215,14 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Home` / `End` | Jump to top / jump to bottom and follow the latest output again. While you are scrolled up, `↓ Jump to latest (End)` stands at the bottom left of the transcript and can be clicked |
 | `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`). In multi-host Scope mode this toggles the `Scope` project while preserving the host filter; `◆N` badges surface pending items in other projects/hosts |
 | `H` | (Multi-host) Cycle the host filter: all hosts → local → each remote → all hosts. |
+
+A drag copy in the transcript follows the selection:
+
+- A line selected in full is copied as its Markdown source, including headings, emphasis, links, table rows and code. Wrapped rows come out as one line, and a tool or thought row cut to the width gives its full text.
+- Code selected on its own comes without fences. A selection that reaches beyond the code includes them.
+- Marks that ertangle adds, such as the prompt bar and the `⎿` gutter, are not copied. In the raw view (`t`) the text is copied as shown.
+
+Every copy goes to the terminal through OSC 52, so the terminal can show its own notice. Outside SSH, `pbcopy`, `wl-copy`, `xclip` or `xsel` copies it as well. Very long text is sent to the terminal only when none of these tools works.
 
 ### Prompt Input & Queuing
 
