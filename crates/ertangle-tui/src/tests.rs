@@ -9100,9 +9100,14 @@ fn t87_sidebar_activation_and_project_switch() {
     assert_eq!(app.selected, 1, "focuses the first ended session");
 
     // The fold header sits above the expanded ended sessions: row 1 of the list, ended at row 2.
-    assert_eq!(app.ended_fold_row(app.visible_sessions().len()), 1);
-    assert_eq!(app.session_list_row(0, true), 0);
-    assert_eq!(app.session_list_row(1, true), 2);
+    assert_eq!(
+        app.sidebar_rows(),
+        [
+            crate::app::SidebarRow::Session(0),
+            crate::app::SidebarRow::EndedFold,
+            crate::app::SidebarRow::Session(1),
+        ]
+    );
 
     // Navigate up onto EndedFold again and collapse with 'h'.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
@@ -12396,6 +12401,7 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
             SidebarRow::Session(1),
             SidebarRow::LogicalProject("other".into()),
             SidebarRow::Session(2),
+            SidebarRow::Blank,
             SidebarRow::EndedFold,
         ]
     );
@@ -13859,8 +13865,12 @@ fn connected_cross_host_worker_nests_under_its_parent() {
     };
     assert_eq!(
         column("remote_api"),
-        column("local_worker") + 2,
-        "a child is indented by two columns"
+        column("local_worker") + 3,
+        "a child is one tree level in"
+    );
+    assert!(
+        text.contains("└─ "),
+        "a tree line leads to the worker: {text}"
     );
 
     app.scope_here = false;
@@ -15496,7 +15506,7 @@ fn the_project_chip_of_the_selected_row_keeps_its_colours() {
             let y = (area.y..area.bottom())
                 .find(|y| term.backend().buffer()[(area.x, *y)].symbol() == "▌")
                 .unwrap();
-            let cell = &term.backend().buffer()[(area.x + 1, y)];
+            let cell = &term.backend().buffer()[(area.x + 2, y)];
             assert_eq!(cell.fg, app.theme.badge_fg(fill), "{name}: fg");
             assert_eq!(cell.bg, fill, "{name}: bg");
             assert!(!cell.modifier.contains(ratatui::style::Modifier::REVERSED));
@@ -16029,9 +16039,167 @@ fn sidebar_is_as_wide_as_the_longest_name() {
     };
     assert_eq!(width(&mut app, "ui", 160), 20);
     let medium = width(&mut app, "a-longer-name", 160);
-    assert!((21..37).contains(&medium), "{medium}");
-    assert_eq!(width(&mut app, &"long".repeat(20), 160), 37);
+    assert!((21..41).contains(&medium), "{medium}");
+    assert_eq!(width(&mut app, &"long".repeat(20), 160), 41);
     assert_eq!(width(&mut app, &"long".repeat(20), 80), 23);
+}
+
+/// The sidebar rows as text, without the selection bar column and trailing spaces.
+fn sidebar_text(term: &Terminal<TestBackend>, app: &App) -> Vec<String> {
+    let list = app.sessions_area;
+    (list.y..list.bottom())
+        .map(|y| {
+            let row: String = row_text(term, y)
+                .chars()
+                .take(usize::from(list.width.saturating_sub(crate::ui::PANEL_GAP)))
+                .skip(1)
+                .collect();
+            row.trim_end().to_string()
+        })
+        .collect()
+}
+
+/// `ses_test` with three workers (one of them nested), a plain session and an ended one.
+fn tree_app() -> App {
+    let mut app = sample_app(&[]);
+    app.scope_here = true;
+    app.home_project = "/tmp".into();
+    app.state.sessions.get_mut("ses_test").unwrap().label = "boss".into();
+    for (n, (id, label, parent)) in [
+        ("ses_w1", "w1", "ses_test"),
+        ("ses_n1", "nested", "ses_w1"),
+        ("ses_w2", "w2", "ses_test"),
+        ("ses_solo", "solo", ""),
+        ("ses_old", "old", "ses_test"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        add_session(&mut app, id, label, n as u64 + 2);
+        let s = app.state.sessions.get_mut(id).unwrap();
+        s.parent = (!parent.is_empty()).then(|| parent.into());
+        s.cwd = "/tmp".into();
+        if id == "ses_old" {
+            s.status = SessionStatus::Exited;
+        }
+    }
+    app.state.sessions.get_mut("ses_test").unwrap().cwd = "/tmp".into();
+    app
+}
+
+/// `text` without its state glyph, which spins for a busy session.
+fn without_glyph(text: &str, label: &str) -> String {
+    let at = text.find(label).unwrap();
+    let mut head: Vec<char> = text[..at].chars().collect();
+    head.truncate(head.len().saturating_sub(2));
+    head.into_iter().collect()
+}
+
+#[test]
+fn sidebar_draws_tree_lines_under_the_parent_glyph() {
+    let mut app = tree_app();
+    let (term, _) = render_size(&mut app, 130, 40);
+    let rows = sidebar_text(&term, &app);
+    let lead = |label: &str| {
+        let row = rows.iter().find(|r| r.contains(label)).unwrap();
+        without_glyph(row, label)
+    };
+    assert_eq!(lead("boss"), " ");
+    assert_eq!(lead("w1"), " ├─ ");
+    assert_eq!(lead("nested"), " │  └─ ");
+    // The ended sibling is in the fold, so `w2` closes the line.
+    assert_eq!(lead("w2"), " └─ ");
+    assert_eq!(lead("solo"), " ");
+    let stroke =
+        term.backend().buffer()[(app.sessions_area.x + 2, app.sessions_area.y + 1)].clone();
+    assert_eq!(stroke.symbol(), "├");
+    assert_eq!(stroke.fg, app.theme.muted);
+
+    // Under the fold the worker's parent is not there, so it gets no line.
+    app.show_ended = true;
+    let (term, _) = render_size(&mut app, 130, 40);
+    let old = sidebar_text(&term, &app)
+        .into_iter()
+        .find(|r| r.contains("old"))
+        .unwrap();
+    assert!(!old.contains(['└', '├', '│']), "{old}");
+}
+
+#[test]
+fn sidebar_blank_rows_are_skipped_by_keys_and_ignore_clicks() {
+    let mut app = tree_app();
+    let (mut w, _peer) = pair_writer();
+    let (term, _) = render_size(&mut app, 130, 40);
+    let rows = sidebar_text(&term, &app);
+    let blank = rows.iter().position(|r| r.is_empty()).unwrap();
+    assert_eq!(blank, 4, "{rows:?}");
+    assert!(rows[blank + 1].contains("solo"));
+    assert_eq!(rows[blank + 2], "", "a blank row before the fold");
+    assert!(rows[blank + 3].contains("▸"), "{rows:?}");
+
+    let list = app.sessions_area;
+    app.selected = 0;
+    let row = |n: usize| list.y + n as u16;
+    handle_mouse(&mut app, &mut w, click_at(list.x + 3, row(blank))).unwrap();
+    assert_eq!((app.selected, app.sidebar_focus.clone()), (0, None));
+    // A row below a blank one selects what is drawn there.
+    handle_mouse(&mut app, &mut w, click_at(list.x + 3, row(blank + 1))).unwrap();
+    assert_eq!(app.selected_id().as_deref(), Some("ses_solo"));
+
+    // The keyboard steps over the blank rows, both ways.
+    key(&mut app, &mut w, KeyCode::Char('j'));
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::EndedFold));
+    key(&mut app, &mut w, KeyCode::Char('k'));
+    assert_eq!(app.selected_id().as_deref(), Some("ses_solo"));
+    key(&mut app, &mut w, KeyCode::Char('k'));
+    assert_eq!(app.selected_id().as_deref(), Some("ses_w2"));
+}
+
+#[test]
+fn sidebar_has_no_blank_rows_on_a_short_screen_or_when_they_do_not_fit() {
+    let mut app = tree_app();
+    let (term, _) = render_size(&mut app, 130, 24);
+    let rows = sidebar_text(&term, &app);
+    assert!(rows[..6].iter().all(|r| !r.is_empty()), "{rows:?}");
+    assert!(!app.sidebar_rows().contains(&crate::app::SidebarRow::Blank));
+
+    // Tall, but too many sessions for the blank rows to fit.
+    for n in 0..30 {
+        let id = format!("ses_more{n}");
+        add_session(&mut app, &id, &format!("more{n}"), 100 + n);
+        app.state.sessions.get_mut(id.as_str()).unwrap().cwd = "/tmp".into();
+    }
+    let _ = render_size(&mut app, 130, 30);
+    assert!(!app.sidebar_rows().contains(&crate::app::SidebarRow::Blank));
+}
+
+#[test]
+fn sidebar_click_maps_to_the_drawn_row_when_scrolled() {
+    let mut app = tree_app();
+    let (mut w, _peer) = pair_writer();
+    for n in 0..40 {
+        let id = format!("ses_more{n}");
+        add_session(&mut app, &id, &format!("more{n}"), 100 + n);
+        app.state.sessions.get_mut(id.as_str()).unwrap().cwd = "/tmp".into();
+    }
+    app.selected = 40;
+    let (term, _) = render_size(&mut app, 130, 30);
+    assert!(app.sessions_offset > 0);
+    let rows = sidebar_text(&term, &app);
+    let (n, label) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(n, r)| {
+            r.split_whitespace()
+                .last()
+                .filter(|l| l.starts_with("more"))
+                .map(|l| (n, l.to_string()))
+        })
+        .unwrap();
+    let list = app.sessions_area;
+    handle_mouse(&mut app, &mut w, click_at(list.x + 3, list.y + n as u16)).unwrap();
+    let id = app.selected_id().unwrap();
+    assert_eq!(app.state.sessions[&id].label, label);
 }
 
 /// Sample app with an unsent draft for its session, back in `Normal` mode.

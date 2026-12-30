@@ -131,7 +131,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
           └── Calls ertangle_task_update(T2, status="done", report="Added login form")
 ```
 
-- **Left Sessions Pane**: Displays the parent-child hierarchy by indentation and animates running sessions.
+- **Left Sessions Pane**: Displays the parent-child hierarchy with tree lines (`├─`, `└─`) and animates running sessions. On terminals with at least 30 rows, while the list fits, a blank row sets a tree with children apart from its neighbours and precedes the ended fold.
 - **Center Tasks View (`Space v k`)**: Shows T1 and T2 in `doing`. As soon as both T1 and T2 reach `done`, the daemon automatically unlocks T3 from `blocked` (`⧗`) to `todo` and wakes its assignee.
 - **Token-Efficient Protocol**: Inter-agent messages follow a strict English protocol (`TASK_DONE`, `TASK_BLOCKED`, `QUERY:`, `ANSWER:`) with zero pleasantries—once a worker sends `TASK_DONE`, it terminates its turn immediately.
 

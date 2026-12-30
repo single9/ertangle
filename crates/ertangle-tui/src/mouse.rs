@@ -226,33 +226,7 @@ pub(crate) fn handle_mouse(
                 // One session per row; `ListState.offset` is an item count (equal to row count here).
                 let rel_row = mouse.row.saturating_sub(list.y);
                 let idx = app.sessions_offset + (rel_row / crate::SESSION_ITEM_ROWS) as usize;
-                if app.has_multiple_hosts() {
-                    return click_grouped_row(app, writer, idx);
-                }
-                let visible = app.session_ids().len();
-                let has_fold = app.ended_count() > 0;
-                let fold_row = app.ended_fold_row(visible);
-                if has_fold && idx == fold_row {
-                    crate::app::toggle_ended(app, None);
-                    return Ok(());
-                }
-                // Rows below an expanded fold header map back to the session index minus one.
-                let idx = if has_fold && app.show_ended && idx > fold_row {
-                    idx - 1
-                } else {
-                    idx
-                };
-                if idx < visible {
-                    app.selected = idx;
-                    app.sidebar_focus = None;
-                    app.sync_active_host_from_selection();
-                    writer.set_active(&app.active_host);
-                    app.selection = None;
-                    if app.view == CenterView::Diff {
-                        request_selected_diff(app, writer)?;
-                    }
-                }
-                return Ok(());
+                return click_sidebar_row(app, writer, idx);
             }
             if crate::tasks::click_task(app, mouse.column, mouse.row) {
                 return Ok(());
@@ -379,7 +353,7 @@ fn click_view_tab(app: &mut App, writer: &mut HostRouter, view: CenterView) -> R
     Ok(())
 }
 
-fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Result<()> {
+fn click_sidebar_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Result<()> {
     let Some(row) = app.sidebar_rows().get(idx).cloned() else {
         return Ok(());
     };
@@ -399,6 +373,7 @@ fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Resu
             app.focus_sidebar_row(&row);
         }
         crate::app::SidebarRow::Session(_) => app.focus_sidebar_row(&row),
+        crate::app::SidebarRow::Blank => return Ok(()),
     }
     app.sync_active_host_from_selection();
     writer.set_active(&app.active_host);

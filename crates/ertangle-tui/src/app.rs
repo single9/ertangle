@@ -228,7 +228,7 @@ pub(crate) enum SidebarFocus {
     LogicalProjectHeader(String),
 }
 
-/// One row of the grouped sidebar (multi-host mode only).
+/// One row of the sidebar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarRow {
     /// Collapsible cross-host logical project header (Scope mode with `project_scope == None`).
@@ -237,6 +237,8 @@ pub(crate) enum SidebarRow {
     Session(usize),
     /// The "Ended (N)" fold header.
     EndedFold,
+    /// Space between trees on a tall screen; not selectable.
+    Blank,
 }
 
 /// Main area layout mode.
@@ -1298,18 +1300,33 @@ impl App {
         groups
     }
 
-    /// Rows of the grouped sidebar in multi-host mode.
+    /// The rows of the sidebar as drawn: the one mapping between list rows and sessions. A tall
+    /// screen gets blank rows between trees, as long as the list still fits the drawn sidebar.
     pub(crate) fn sidebar_rows(&self) -> Vec<SidebarRow> {
+        let rows = self.listed_rows();
+        if !self.airy {
+            return rows;
+        }
+        let nodes = self.sidebar_tree(&rows);
+        crate::sidebar::space_out(rows, &nodes, usize::from(self.sessions_area.height))
+    }
+
+    /// The tree position of each visible session among `rows`.
+    pub(crate) fn sidebar_tree(&self, rows: &[SidebarRow]) -> Vec<crate::sidebar::TreeNode> {
+        let sessions = self.visible_sessions();
+        let parents = self.tree_parents(&sessions);
+        crate::sidebar::tree_nodes(rows, &sessions, &parents)
+    }
+
+    /// The sidebar rows without the blank ones.
+    fn listed_rows(&self) -> Vec<SidebarRow> {
         let mut rows = Vec::new();
         let mut vis_idx = 0usize;
 
-        let scope = self.effective_project_scope();
-        if scope.is_some() {
+        if !self.has_multiple_hosts() || self.effective_project_scope().is_some() {
             let live_len = self.visible_sessions_with(false).len();
-            for _ in 0..live_len {
-                rows.push(SidebarRow::Session(vis_idx));
-                vis_idx += 1;
-            }
+            rows.extend((0..live_len).map(SidebarRow::Session));
+            vis_idx = live_len;
         } else {
             for (logical, items) in self.scope_logical_project_groups() {
                 rows.push(SidebarRow::LogicalProject(logical.clone()));
@@ -1322,22 +1339,17 @@ impl App {
             }
         }
 
-        let ended = self.ended_count();
-        if ended > 0 {
+        if self.ended_count() > 0 {
             rows.push(SidebarRow::EndedFold);
             if self.show_ended {
                 let total = self.visible_sessions_with(true).len();
-                let ended_len = total.saturating_sub(vis_idx);
-                for _ in 0..ended_len {
-                    rows.push(SidebarRow::Session(vis_idx));
-                    vis_idx += 1;
-                }
+                rows.extend((vis_idx..total).map(SidebarRow::Session));
             }
         }
         rows
     }
 
-    /// Sidebar row the cursor is on in grouped mode.
+    /// Sidebar row the cursor is on.
     pub(crate) fn current_sidebar_row(&self) -> Option<SidebarRow> {
         match &self.sidebar_focus {
             Some(SidebarFocus::LogicalProjectHeader(name)) => {
@@ -1349,7 +1361,7 @@ impl App {
         }
     }
 
-    /// Put the sidebar cursor on `row` (grouped mode); returns whether it changed focus.
+    /// Put the sidebar cursor on `row`; a blank row leaves it where it is.
     pub(crate) fn focus_sidebar_row(&mut self, row: &SidebarRow) {
         match row {
             SidebarRow::LogicalProject(name) => {
@@ -1361,6 +1373,7 @@ impl App {
                 self.selected = *i;
             }
             SidebarRow::EndedFold => self.sidebar_focus = Some(SidebarFocus::EndedFold),
+            SidebarRow::Blank => {}
         }
     }
 
@@ -1384,26 +1397,6 @@ impl App {
     /// Number of visible live sessions (those listed above the ended fold header).
     pub(crate) fn live_visible_count(&self) -> usize {
         self.visible_sessions_with(false).len()
-    }
-
-    /// Sidebar list row of the ended fold header: after the live sessions when expanded
-    /// (ended sessions follow it), otherwise after all `visible` sessions.
-    pub(crate) fn ended_fold_row(&self, visible: usize) -> usize {
-        if self.show_ended {
-            self.live_visible_count().min(visible)
-        } else {
-            visible
-        }
-    }
-
-    /// Sidebar list row of the visible session at `idx`, skipping over the fold header
-    /// that is inserted between live and ended sessions.
-    pub(crate) fn session_list_row(&self, idx: usize, has_fold: bool) -> usize {
-        if has_fold && self.show_ended && idx >= self.live_visible_count() {
-            idx + 1
-        } else {
-            idx
-        }
     }
 
     /// Number of ended (non-live) sessions in scope, across all hosts when connected to several.
@@ -2724,72 +2717,11 @@ impl App {
         }
     }
 
-    /// Move sidebar selection from top to bottom: `Sessions` list and `EndedFold`.
+    /// Move the sidebar selection over its rows, landing on the fold and project headers too.
     pub(crate) fn move_selection(&mut self, delta: isize) {
-        if delta == 0 {
-            return;
-        }
-        if self.has_multiple_hosts() {
-            self.move_selection_grouped(delta);
-            return;
-        }
-        let steps = delta.abs();
-        for _ in 0..steps {
-            let n = self.visible_sessions().len();
-            let ended = self.ended_count();
-
-            if delta > 0 {
-                match self.sidebar_focus {
-                    None => {
-                        let live = self.live_visible_count();
-                        let at_live_end = self.show_ended && ended > 0 && self.selected + 1 == live;
-                        if at_live_end {
-                            self.sidebar_focus = Some(SidebarFocus::EndedFold);
-                        } else if n > 0 && self.selected + 1 < n {
-                            self.selected += 1;
-                        } else if ended > 0 && !self.show_ended {
-                            self.sidebar_focus = Some(SidebarFocus::EndedFold);
-                        }
-                    }
-                    Some(SidebarFocus::LogicalProjectHeader(_)) => self.sidebar_focus = None,
-                    Some(SidebarFocus::EndedFold) => {
-                        let live = self.live_visible_count();
-                        if self.show_ended && n > live {
-                            // Expanded: the ended sessions sit right below the fold header.
-                            self.sidebar_focus = None;
-                            self.selected = live;
-                        }
-                    }
-                }
-            } else {
-                match self.sidebar_focus {
-                    None => {
-                        let live = self.live_visible_count();
-                        if self.show_ended && ended > 0 && self.selected == live && live > 0 {
-                            self.sidebar_focus = Some(SidebarFocus::EndedFold);
-                        } else if self.selected > 0 {
-                            self.selected = self.selected.saturating_sub(1);
-                        }
-                    }
-                    Some(SidebarFocus::LogicalProjectHeader(_)) => self.sidebar_focus = None,
-                    Some(SidebarFocus::EndedFold) => {
-                        let live = self.live_visible_count();
-                        let last = if self.show_ended { live } else { n };
-                        if last > 0 {
-                            self.sidebar_focus = None;
-                            self.selected = last - 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// `move_selection` for the host-grouped sidebar: walks `sidebar_rows()`, landing on
-    /// host headers too.
-    fn move_selection_grouped(&mut self, delta: isize) {
         for _ in 0..delta.unsigned_abs() {
-            let rows = self.sidebar_rows();
+            let mut rows = self.sidebar_rows();
+            rows.retain(|r| *r != SidebarRow::Blank);
             let Some(first) = rows.first().cloned() else {
                 return;
             };
@@ -2799,9 +2731,8 @@ impl App {
             let target = match (pos, delta > 0) {
                 (None, true) => Some(first),
                 (None, false) => None,
-                (Some(p), true) => rows.get(p + 1).cloned(),
-                (Some(0), false) => None,
-                (Some(p), false) => rows.get(p - 1).cloned(),
+                (Some(p), true) => rows.get(p.saturating_add(1)).cloned(),
+                (Some(p), false) => p.checked_sub(1).and_then(|p| rows.get(p)).cloned(),
             };
             if let Some(row) = target {
                 self.focus_sidebar_row(&row);

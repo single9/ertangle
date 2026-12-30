@@ -84,6 +84,14 @@ impl App {
         }
     }
 
+    /// The parent of each of `rows`, following cross-host spawns.
+    pub(crate) fn tree_parents(&self, rows: &[Row]) -> Vec<Option<Row>> {
+        let links = self.remote_links();
+        rows.iter()
+            .map(|row| self.tree_parent(row, &links))
+            .collect()
+    }
+
     /// Parents of `row`, nearest first.
     fn ancestors(&self, row: &Row, links: &[RemoteLink]) -> Vec<Row> {
         std::iter::successors(self.tree_parent(row, links), |r| self.tree_parent(r, links))

@@ -105,9 +105,9 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.task_rows.clear();
 
     let (max_l, side_r) = if w >= 140 {
-        (37, 46)
+        (41, 46)
     } else if w >= 110 {
-        (33, 40)
+        (37, 40)
     } else if w >= 84 {
         (27, 32)
     } else {
@@ -2501,6 +2501,8 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let show_project_guide = multi_host && app.effective_project_scope().is_none();
     // Without the padding column.
     let inner_w = usize::from(sessions_list_area(area).width.saturating_sub(1));
+    let rows = app.sidebar_rows();
+    let tree = app.sidebar_tree(&rows);
 
     // Single row per session: status + label + a few alert markers.
     // Model, branch, context, cost, etc. are shown in the transcript footer below, not repeated in the sidebar.
@@ -2515,11 +2517,12 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             let color = crate::project::session_color(s, &theme);
             let dim = Style::default().fg(theme.muted);
             let is_ended = !s.status.is_live();
-            let depth = app.session_tree_depth(host_name, &s.id);
+            let node = tree.get(row_idx).cloned().unwrap_or_default();
             // A cross-host worker whose host is not reachable: a read-only stand-in.
             let placeholder = app.is_remote_placeholder(host_name, &s.id);
             let mut spans: Vec<Span<'static>> = Vec::new();
             let mut used = 0usize;
+            push_span(&mut spans, &mut used, ROW_PAD, dim);
 
             if is_ended {
                 push_span(&mut spans, &mut used, "  ", dim);
@@ -2529,32 +2532,40 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 ));
                 push_span(&mut spans, &mut used, "│", Style::default().fg(guide_color));
             }
-            if depth > 0 {
-                let indent = if !is_ended && show_project_guide {
-                    depth.min(3)
-                } else {
-                    depth.min(3) * 2
-                };
-                push_span(&mut spans, &mut used, " ".repeat(indent), dim);
-            }
+            // A row's chip is that of the top of its tree: the children leave the same room, so
+            // the tree line runs under the parent's state glyph.
+            let chip_text = sessions.get(node.root).and_then(|(_, root)| {
+                let ungrouped = !(multi_host && node.root < live_count);
+                (show_project && ungrouped).then(|| {
+                    let name = project_name(root.project_root(), &roots);
+                    (
+                        format!("{} ", truncate_width(&name, 8)),
+                        theme.project_color(crate::app::project_color_index(root.project_root())),
+                    )
+                })
+            });
             let mut chip = None;
-            if show_project && depth == 0 && !(multi_host && row_idx < live_count) {
-                let fill = theme.project_color(crate::app::project_color_index(s.project_root()));
-                let start = used;
-                push_span(
-                    &mut spans,
-                    &mut used,
-                    format!(
-                        "{} ",
-                        truncate_width(&project_name(s.project_root(), &roots), 8)
-                    ),
-                    Style::default().fg(theme.badge_fg(fill)).bg(fill),
-                );
-                chip = Some(ProjectChip {
-                    columns: start..used,
-                    fill,
-                });
+            match chip_text {
+                Some((text, fill)) if node.depth == 0 => {
+                    let start = used;
+                    push_span(
+                        &mut spans,
+                        &mut used,
+                        text,
+                        Style::default().fg(theme.badge_fg(fill)).bg(fill),
+                    );
+                    chip = Some(ProjectChip {
+                        columns: start..used,
+                        fill,
+                    });
+                }
+                Some((text, _)) => {
+                    let blank = " ".repeat(text.width());
+                    push_span(&mut spans, &mut used, blank, dim);
+                }
+                None => {}
             }
+            push_span(&mut spans, &mut used, node.prefix, dim);
             chips.push(chip);
             let glyph = if s.status == SessionStatus::Busy {
                 spinner_frame()
@@ -2635,51 +2646,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         })
         .collect();
 
-    if multi_host {
-        draw_grouped_sessions(f, area, app, session_items, &chips);
-        return;
-    }
-    let mut items = session_items;
-
-    // Fold header for ended sessions. When expanded it sits between the live and the ended
-    // sessions so the ended ones render below it; when collapsed it closes the session list.
-    let ended = app.ended_count();
-    let fold_row = app.ended_fold_row(sessions.len());
-    if ended > 0 {
-        items.insert(
-            fold_row.min(items.len()),
-            ListItem::new(ended_fold_line(app, ended)),
-        );
-    }
-
-    let mut list_state = ListState::default();
-    if let Some(focus) = &app.sidebar_focus {
-        match focus {
-            SidebarFocus::EndedFold => {
-                if ended > 0 {
-                    list_state.select(Some(fold_row));
-                }
-            }
-            SidebarFocus::LogicalProjectHeader(_) => {}
-        }
-    } else if !sessions.is_empty() {
-        let selected = app.selected.min(sessions.len() - 1);
-        list_state.select(Some(app.session_list_row(selected, ended > 0)));
-    }
-
-    let block = panel_block(&theme, false);
-    let list_area = sessions_list_area(area);
-    let inner = block.inner(list_area);
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(theme.selection());
-    f.render_stateful_widget(list, list_area, &mut list_state);
-    if app.sidebar_focus.is_none() {
-        let chip = chips.get(app.selected).and_then(Option::as_ref);
-        restore_selected_chip(f, inner, &list_state, chip, &theme);
-    }
-    draw_selection_bar(f, area, &list_state, &theme);
-    app.sessions_offset = list_state.offset();
+    draw_session_rows(f, area, app, &rows, session_items, &chips);
 }
 
 /// The filled project name of a Sessions row, as columns from the start of the row.
@@ -2799,21 +2766,35 @@ fn sidebar_width(app: &App, max: u16) -> u16 {
     let multi_host = app.has_multiple_hosts();
     let all_projects = app.effective_project_scope().is_none();
     let sessions = app.visible_sessions();
-    let longest = sessions
+    let rows = app.sidebar_rows();
+    let tree = app.sidebar_tree(&rows);
+    let longest = rows
         .iter()
-        .filter_map(|(host, id)| {
+        .filter_map(|row| {
+            let crate::app::SidebarRow::Session(i) = row else {
+                return None;
+            };
+            let (host, id) = sessions.get(*i)?;
             let s = app.row_session(host, id)?;
-            let depth = app.session_tree_depth(host, &s.id);
+            let node = tree.get(*i)?;
             let ended = !s.status.is_live();
             // Before the name: tree indent, state glyph and space, then what tells the project.
-            let mut lead = depth.min(3).saturating_mul(2).saturating_add(2);
+            let mut lead = node
+                .depth
+                .saturating_mul(crate::sidebar::TREE_STEP)
+                .saturating_add(ROW_PAD.len() + 2);
             if ended {
                 lead = lead.saturating_add(2);
             } else if multi_host && all_projects {
                 lead = lead.saturating_add(1);
             }
-            if all_projects && depth == 0 && (ended || !multi_host) {
-                let name = project_name(s.project_root(), &roots).width().min(8);
+            if all_projects && (ended || !multi_host) {
+                // Children leave the room of their tree's chip.
+                let root = sessions
+                    .get(node.root)
+                    .and_then(|(h, i)| app.row_session(h, i));
+                let root_dir = root.as_ref().map_or(s.project_root(), |r| r.project_root());
+                let name = project_name(root_dir, &roots).width().min(8);
                 lead = lead.saturating_add(name).saturating_add(1);
             }
             let tag = host_tag(app, host, &s).map_or(0, |(tag, _)| tag.width() + 1);
@@ -2823,11 +2804,13 @@ fn sidebar_width(app: &App, max: u16) -> u16 {
         .unwrap_or(0);
     // The fold of ended sessions, with its count of failed ones, is never cut.
     let ended = app.ended_count();
-    let fold = (ended > 0).then(|| ended_fold_line(app, ended).width());
+    let fold = (ended > 0).then(|| ended_fold_line(app, ended).width() + ROW_PAD.len());
     let longest = longest.max(fold.unwrap_or(0).saturating_sub(SIDEBAR_MARKER));
     // `▾ ■ name (3)`
-    let headers = app.sidebar_rows().into_iter().filter_map(|row| match row {
-        crate::app::SidebarRow::LogicalProject(name) => Some(name.width().saturating_add(8)),
+    let headers = rows.iter().filter_map(|row| match row {
+        crate::app::SidebarRow::LogicalProject(name) => {
+            Some(name.width().saturating_add(8 + ROW_PAD.len()))
+        }
         _ => None,
     });
     let wanted = headers
@@ -2927,11 +2910,12 @@ pub(crate) fn logical_project_header_line(
     Line::from(spans)
 }
 
-/// Multi-host sidebar: sessions grouped by logical project, with the Ended fold at the bottom.
-fn draw_grouped_sessions(
+/// Put the sessions, the headers and the blank rows in the order of `rows` and draw them.
+fn draw_session_rows(
     f: &mut TuiFrame,
     area: Rect,
     app: &mut App,
+    rows: &[crate::app::SidebarRow],
     session_items: Vec<ListItem<'static>>,
     chips: &[Option<ProjectChip>],
 ) {
@@ -2939,17 +2923,19 @@ fn draw_grouped_sessions(
     // Without the padding column.
     let inner_w = usize::from(sessions_list_area(area).width.saturating_sub(1));
     let ended = app.ended_count();
-    let rows = app.sidebar_rows();
     let current = app.current_sidebar_row();
     let mut slots: Vec<Option<ListItem<'static>>> = session_items.into_iter().map(Some).collect();
     let mut items: Vec<ListItem> = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for row in rows {
         let item = match row {
-            crate::app::SidebarRow::LogicalProject(name) => Some(ListItem::new(
-                logical_project_header_line(app, name, inner_w),
-            )),
+            crate::app::SidebarRow::LogicalProject(name) => Some(ListItem::new(padded(
+                logical_project_header_line(app, name, inner_w.saturating_sub(ROW_PAD.len())),
+            ))),
             crate::app::SidebarRow::Session(i) => slots.get_mut(*i).and_then(Option::take),
-            crate::app::SidebarRow::EndedFold => Some(ListItem::new(ended_fold_line(app, ended))),
+            crate::app::SidebarRow::EndedFold => {
+                Some(ListItem::new(padded(ended_fold_line(app, ended))))
+            }
+            crate::app::SidebarRow::Blank => None,
         };
         items.push(item.unwrap_or_else(|| ListItem::new(Line::default())));
     }
@@ -2972,6 +2958,14 @@ fn draw_grouped_sessions(
     }
     draw_selection_bar(f, area, &list_state, &theme);
     app.sessions_offset = list_state.offset();
+}
+
+/// The blank column that keeps sidebar text off the edge; the selection bar sits left of it.
+const ROW_PAD: &str = " ";
+
+fn padded(mut line: Line<'static>) -> Line<'static> {
+    line.spans.insert(0, Span::raw(ROW_PAD));
+    line
 }
 
 pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {

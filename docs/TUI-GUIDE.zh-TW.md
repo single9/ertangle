@@ -131,7 +131,7 @@
           └── Calls ertangle_task_update(T2, status="done", report="Added login form")
 ```
 
-- **左側 Sessions 面板**：以縮排顯示父子階層，並以動畫標示執行中的 Session。
+- **左側 Sessions 面板**：以樹狀線 (`├─`、`└─`) 顯示父子階層，並以動畫標示執行中的 Session。終端機高度達 30 列且清單放得下時，有子 Session 的樹與相鄰項目之間、以及「已結束」摺疊區上方會空一列。
 - **中央 Tasks 視圖 (`Space v k`)**：即時顯示 T1 與 T2 處於 `doing` 狀態。當 T1 與 T2 皆完成為 `done` 時，Daemon 會自動將 T3 從 `blocked` (`⧗`) 解鎖為 `todo`，並喚醒其負責人。
 - **省 Token 通訊協定**：Agent 間的訊息嚴格遵循精簡英文格式 (`TASK_DONE`、`TASK_BLOCKED`、`QUERY:`、`ANSWER:`) 且零寒暄。Worker 送出 `TASK_DONE` 後會立即結束回合。
 

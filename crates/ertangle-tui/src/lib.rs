@@ -49,6 +49,7 @@ mod reload;
 mod remote_tree;
 mod search;
 mod settings;
+mod sidebar;
 mod strip;
 mod tasks;
 mod term_reply;
