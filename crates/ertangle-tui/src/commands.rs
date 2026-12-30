@@ -1386,15 +1386,31 @@ fn agent_hints(app: &App) -> Vec<(String, String)> {
             tr!("{agent} 沒有回報任何指令", agent = agent),
         )];
     }
-    let desc = tr!("{agent} 指令", agent = agent);
     // A recalled entry is walked through with the arrows, so no list opens over it.
     if app.prompt_history.is_recalled(&app.input) {
         return Vec::new();
     }
+    let described = app
+        .selected_id()
+        .and_then(|id| app.state.sessions.get(&id))
+        .map_or(&[][..], |s| s.command_info.as_slice());
     matching_commands(cmds, input)
         .into_iter()
-        .map(|c| (c.clone(), desc.clone()))
+        .map(|c| (c.clone(), command_text(described, c)))
         .collect()
+}
+
+/// The argument hint and description of `name`, empty when the agent gave none.
+fn command_text(described: &[ertangle_core::CommandInfo], name: &str) -> String {
+    let Some(info) = described.iter().find(|i| i.name == name) else {
+        return String::new();
+    };
+    [info.hint.as_str(), info.description.as_str()]
+        .iter()
+        .filter(|part| !part.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("  ")
 }
 
 /// Commands matching `typed`, ignoring case: the exact name, then names that start with it, then

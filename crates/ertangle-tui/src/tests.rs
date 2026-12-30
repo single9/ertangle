@@ -36,6 +36,7 @@ pub(crate) fn sample_app(lines: &[&str]) -> App {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -2332,6 +2333,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -3187,6 +3189,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -3226,6 +3229,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -3265,6 +3269,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -3457,6 +3462,7 @@ fn native_commands_read_as_commands_with_their_output() {
         ertangle_core::Event::SessionCommands {
             session: "ses_test".into(),
             commands: vec!["context".into()],
+            details: Vec::new(),
         },
     );
     apply(
@@ -3479,17 +3485,10 @@ fn native_commands_read_as_commands_with_their_output() {
     assert!(text.contains("Category"), "{text}");
     assert!(!text.contains("|---|"), "table rendered: {text}");
 
-    // The hint names the agent the command belongs to.
     app.mode = Mode::Prompt;
     app.input = "/conte".into();
     let hints = crate::commands::line_hints(&app);
-    let kind = app.state.sessions["ses_test"].kind.id();
-    assert!(
-        hints
-            .iter()
-            .any(|(n, d)| n == "context" && d.contains(kind)),
-        "{hints:?}"
-    );
+    assert_eq!(hints, [("context".to_string(), String::new())]);
 }
 
 /// Sample app whose selected session reported `compact`, `context` and `model` (shared with ertangle's `:model`).
@@ -3501,6 +3500,7 @@ fn app_with_agent_commands() -> App {
         event: ertangle_core::Event::SessionCommands {
             session: "ses_test".into(),
             commands: vec!["compact".into(), "context".into(), "model".into()],
+            details: Vec::new(),
         },
     });
     app.selected = 0;
@@ -3586,7 +3586,8 @@ fn slash_lists_only_the_agents_commands() {
     let h = crate::commands::line_hints(&app);
     let names: Vec<&str> = h.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["compact", "context"]);
-    assert!(h.iter().all(|(_, d)| d.contains(&kind)), "{h:?}");
+    // Nothing was described, so the column stays empty.
+    assert!(h.iter().all(|(_, d)| d.is_empty()), "{h:?}");
     app.input = "/".into();
     assert_eq!(crate::commands::line_hints(&app).len(), 3);
     // The prompt and the hint box title name the side and the agent.
@@ -3594,7 +3595,7 @@ fn slash_lists_only_the_agents_commands() {
     let text = render(&mut app);
     assert!(text.contains(" › /co"), "slash prompt: {text}");
     let squashed = text.replace(' ', "");
-    assert!(squashed.contains(&format!("╭{kind}指令─")), "{text}");
+    assert!(squashed.contains(&format!("╭{kind}指令╮")), "{text}");
     assert!(!squashed.contains("ertangle命令"), "{text}");
 }
 
@@ -5981,6 +5982,7 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -6111,6 +6113,7 @@ fn test_resume_picker_tab_toggle_and_project_command() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -6215,6 +6218,7 @@ fn test_question_picker_single_and_multi_select() {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -6414,6 +6418,7 @@ fn make_test_session(id: &str) -> Session {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -9124,6 +9129,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
         handed_off_to: None,
         scratch: false,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -16634,6 +16640,7 @@ fn slash_app(cmds: &[&str], text: &str) -> App {
         event: ertangle_core::Event::SessionCommands {
             session: "ses_test".into(),
             commands: cmds.iter().map(|c| c.to_string()).collect(),
+            details: Vec::new(),
         },
     });
     app.selected = 0;
@@ -16773,4 +16780,32 @@ fn the_slash_list_scrolls_with_a_position_in_the_title() {
     key(&mut app, &mut w, KeyCode::Up);
     let (_, text) = render_size(&mut app, 80, 24);
     assert!(text.contains("(30/30)") && text.contains("cmd29"), "{text}");
+}
+
+#[test]
+fn the_slash_list_shows_the_agents_descriptions_cut_to_one_row() {
+    let mut app = slash_app(&["compact", "clear"], "/c");
+    app.state.apply(&ertangle_core::Record {
+        seq: 2,
+        ts: 2,
+        event: ertangle_core::Event::SessionCommands {
+            session: "ses_test".into(),
+            commands: vec!["compact".into(), "clear".into()],
+            details: vec![ertangle_core::CommandInfo::new(
+                "compact",
+                &"long ".repeat(40),
+                "<focus>",
+            )],
+        },
+    });
+    let rows = crate::commands::line_hints(&app);
+    assert!(rows[0].1.starts_with("<focus>  long"), "{rows:?}");
+    assert!(rows[1].1.is_empty(), "{rows:?}");
+    let (term, _) = render_size(&mut app, 80, 24);
+    let shown: Vec<String> = (0..24)
+        .map(|y| row_text(&term, y))
+        .filter(|r| r.contains("long"))
+        .collect();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].contains('…'), "{shown:?}");
 }

@@ -4808,10 +4808,6 @@ msgid "{agent} 沒有回報任何指令"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "{agent} 指令"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
 msgid "未知的 playbook：{name}"
 msgstr ""
 

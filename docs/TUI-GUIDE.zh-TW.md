@@ -326,7 +326,7 @@ Shell 指令 (`!<cmd>`) 不會移動。`@file` 仍會指向原專案的檔案。
 - `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`，省略目標時會開啟自動偵測選擇器)
 - `:shutdown` — 關閉 Daemon 與所有執行中的 Agent (需以 `:shutdown!` 確認)
 
-**Agent 指令**：按 `/` 開啟輸入框並填入 `/`，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣。清單不分大小寫，先列出開頭相符的名稱，再列出名稱中包含輸入文字的指令。`↑`／`↓` 或 `Ctrl-P`／`Ctrl-N` 移動，`Tab` 把選取的指令填入輸入框。輸入的名稱正好是某個指令且沒有移動選取時，`Enter` 直接送出。否則 `Enter` 只填入指令，再按一次才送出。用 `↑` 取回的歷史紀錄在修改前不會開啟清單。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)。`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)。Claude 指令印出的內容會顯示在 `⎿` 之後。
+**Agent 指令**：按 `/` 開啟輸入框並填入 `/`，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣。清單不分大小寫，先列出開頭相符的名稱，再列出名稱中包含輸入文字的指令。`↑`／`↓` 或 `Ctrl-P`／`Ctrl-N` 移動，`Tab` 把選取的指令填入輸入框。輸入的名稱正好是某個指令且沒有移動選取時，`Enter` 直接送出。否則 `Enter` 只填入指令，再按一次才送出。用 `↑` 取回的歷史紀錄在修改前不會開啟清單。Agent 有提供時，名稱後面會顯示參數提示與說明 (Claude 與透過 ACP 連線的 Agent)，超出寬度的部分會截斷。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)。`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)。Claude 指令印出的內容會顯示在 `⎿` 之後。
 
 | 輸入 | 結果 |
 | --- | --- |

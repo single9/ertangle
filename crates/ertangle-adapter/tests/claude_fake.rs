@@ -109,7 +109,11 @@ fn claude_reports_commands_before_the_first_prompt() {
         }
     }
     ctl.kill().unwrap();
-    assert_eq!(commands.expect("應收到指令清單"), ["compact", "context"]);
+    let commands = commands.expect("應收到指令清單");
+    let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["compact", "context"]);
+    assert_eq!(commands[0].description, "Summarize the conversation");
+    assert_eq!(commands[0].hint, "<focus>");
 }
 
 #[test]

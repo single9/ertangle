@@ -592,6 +592,7 @@ pub(crate) fn handle_spawn_with(
         quota_streak: None,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,

@@ -389,7 +389,12 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
                     .fg(app.theme.warn)
                     .add_modifier(Modifier::BOLD),
             );
-            let desc = Span::styled(d.clone(), Style::default().fg(app.theme.label));
+            // Two mark columns, the name and its gap come before the description.
+            let room = row_w.saturating_sub(name_w + 4);
+            let desc = Span::styled(
+                truncate_width(d, room),
+                Style::default().fg(app.theme.label),
+            );
             match selected {
                 Some(sel) => crate::ui::select_row(vec![name, desc], i == sel, row_w, &app.theme),
                 None => Line::from(vec![Span::raw(" "), name, desc]),

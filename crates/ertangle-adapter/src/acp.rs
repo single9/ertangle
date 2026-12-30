@@ -739,14 +739,24 @@ impl Conn {
         let kind = update["sessionUpdate"].as_str().unwrap_or("");
         match kind {
             "available_commands_update" => {
-                let names: Vec<String> = update["availableCommands"]
+                let commands = update["availableCommands"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|c| c["name"].as_str())
-                    .map(|n| n.trim_start_matches('/').to_string())
+                    .filter_map(|c| {
+                        let name = c["name"].as_str()?.trim_start_matches('/');
+                        Some(ertangle_core::CommandInfo::new(
+                            name,
+                            c.get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                            c.pointer("/input/hint")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                        ))
+                    })
                     .collect();
-                self.emit(AgentEvent::Commands(names));
+                self.emit(AgentEvent::Commands(commands));
             }
             "usage_update" => {
                 // ACP: `used` (current context tokens) and `size` (window size).
@@ -3514,6 +3524,33 @@ mod rate_limit_tests {
         assert_eq!(last.cache_read_tokens, 8000);
         assert_eq!(last.cache_write_tokens, 500);
         assert!((last.usd - 0.02).abs() < 1e-9);
+    }
+
+    #[test]
+    fn available_commands_carry_their_description_and_input_hint() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+        conn.on_update(&json!({
+            "params": { "update": {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [
+                    { "name": "/review", "description": "Review changes", "input": { "hint": "path" } },
+                    { "name": "init" },
+                ]
+            } }
+        }));
+        let _ = child.kill();
+        let _ = child.wait();
+        let commands = rx.try_iter().find_map(|e| match e {
+            AgentEvent::Commands(c) => Some(c),
+            _ => None,
+        });
+        assert_eq!(
+            commands,
+            Some(vec![
+                ertangle_core::CommandInfo::new("review", "Review changes", "path"),
+                ertangle_core::CommandInfo::new("init", "", ""),
+            ])
+        );
     }
 
     #[test]

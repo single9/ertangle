@@ -4860,10 +4860,6 @@ msgid "{agent} 沒有回報任何指令"
 msgstr "{agent} reported no commands"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "{agent} 指令"
-msgstr "{agent} command"
-
-#: crates/ertangle-tui/src/commands.rs
 msgid "未知的 playbook：{name}"
 msgstr "Unknown playbook: {name}"
 
@@ -9417,6 +9413,9 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid "{agent} 指令"
+#~ msgstr "{agent} command"
 
 #~ msgid "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :"
 #~ msgstr "{agent} commands (Tab to complete), sent to the selected session; use : for ertangle commands"

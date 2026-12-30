@@ -1048,9 +1048,10 @@ impl Shared {
                 session: sid.clone(),
                 model: m,
             },
-            AgentEvent::Commands(commands) => Event::SessionCommands {
+            AgentEvent::Commands(reported) => Event::SessionCommands {
                 session: sid.clone(),
-                commands,
+                commands: reported.iter().map(|c| c.name.clone()).collect(),
+                details: reported.into_iter().filter(|c| c.is_described()).collect(),
             },
             AgentEvent::NativeId(native_id) => Event::SessionNativeId {
                 session: sid.clone(),

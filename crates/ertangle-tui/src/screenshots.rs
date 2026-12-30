@@ -82,6 +82,7 @@ pub(crate) fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: 
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,

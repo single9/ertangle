@@ -350,6 +350,7 @@ fn add_session(
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -1179,6 +1180,7 @@ fn wt_session(repo: &Path, id: &str) -> Session {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -2106,6 +2108,7 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
         scratch: false,
         effort: None,
         slash_commands: Vec::new(),
+        command_info: Vec::new(),
         active_tools: Vec::new(),
         bg_procs: Vec::new(),
         tool_calls: 0,
@@ -4641,6 +4644,7 @@ fn auto_compact_sends_once_when_idle_over_threshold_then_skips_its_own_turn() {
     shared.emit(Event::SessionCommands {
         session: "ses_ac".into(),
         commands: vec!["compact".into()],
+        details: Vec::new(),
     });
     shared.emit(Event::SessionContext {
         session: "ses_ac".into(),
@@ -4689,6 +4693,7 @@ fn idle_compact_sweep_runs_once_per_idle_backs_off_on_failure_and_resets_on_new_
     shared.emit(Event::SessionCommands {
         session: "ses_ic".into(),
         commands: vec!["compact".into()],
+        details: Vec::new(),
     });
     shared.emit(Event::SessionContext {
         session: "ses_ic".into(),
@@ -4849,6 +4854,7 @@ fn checkpoint_session_of(
     shared.emit(Event::SessionCommands {
         session: "ses_cp".into(),
         commands: cmds.iter().map(|c| c.to_string()).collect(),
+        details: Vec::new(),
     });
 }
 
@@ -8647,6 +8653,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -8690,6 +8697,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -10474,6 +10482,7 @@ mod t128_project_bus_tests {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,

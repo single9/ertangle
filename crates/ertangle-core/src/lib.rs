@@ -513,6 +513,47 @@ pub fn parse_tokens(text: &str) -> Option<u64> {
     (n.is_finite() && n >= 0.0).then_some((n * unit).round() as u64)
 }
 
+/// Longest command description and argument hint kept, in characters.
+const COMMAND_DESCRIPTION_MAX: usize = 200;
+const COMMAND_HINT_MAX: usize = 60;
+
+/// What an agent says about one of its slash commands. The text is the agent's: it is not
+/// translated, and it is not passed on to other agents.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandInfo {
+    /// Name without `/`, as in `Session::slash_commands`.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Arguments the command takes, e.g. `<file>`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+}
+
+impl CommandInfo {
+    /// Makes agent text safe to show on one line of bounded length.
+    pub fn new(name: &str, description: &str, hint: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            description: one_line(description, COMMAND_DESCRIPTION_MAX),
+            hint: one_line(hint, COMMAND_HINT_MAX),
+        }
+    }
+
+    /// Whether there is anything besides the name.
+    pub fn is_described(&self) -> bool {
+        !self.description.is_empty() || !self.hint.is_empty()
+    }
+}
+
+fn one_line(text: &str, max: usize) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.join(" ").chars().take(max).collect()
+}
+
 /// A running instance of an agent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
@@ -573,6 +614,9 @@ pub struct Session {
     /// Native slash commands reported by agent (without `/`; Claude `slash_commands`, ACP `available_commands_update`).
     #[serde(default)]
     pub slash_commands: Vec<String>,
+    /// Descriptions of `slash_commands`, for the ones the agent described.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_info: Vec<CommandInfo>,
     /// Currently executing tools or subagents.
     #[serde(default)]
     pub active_tools: Vec<ActiveTool>,
@@ -1563,6 +1607,9 @@ pub enum Event {
     SessionCommands {
         session: SessionId,
         commands: Vec<String>,
+        /// Descriptions, when the agent sends them; absent in older logs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        details: Vec<CommandInfo>,
     },
     /// Reasoning effort switched at runtime (or configured at startup).
     SessionEffort {
@@ -2475,9 +2522,19 @@ impl State {
                     s.model = Some(model.clone());
                 }
             }
-            Event::SessionCommands { session, commands } => {
+            Event::SessionCommands {
+                session,
+                commands,
+                details,
+            } => {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.slash_commands = commands.clone();
+                    // A later report of names only keeps what was already described.
+                    if details.is_empty() {
+                        s.command_info.retain(|i| commands.contains(&i.name));
+                    } else {
+                        s.command_info = details.clone();
+                    }
                 }
                 // The command list can arrive after a prompt was echoed, so re-mark what is already there.
                 if let Some(buf) = self.transcripts.get_mut(session) {
@@ -2513,6 +2570,7 @@ impl State {
                     s.context = None;
                     s.status_note = None;
                     s.slash_commands.clear();
+                    s.command_info.clear();
                     s.active_tools.clear();
                     s.bg_procs.clear();
                     s.tool_calls = 0;
@@ -4550,6 +4608,7 @@ pub(crate) mod tests {
             scratch: false,
             effort: None,
             slash_commands: Vec::new(),
+            command_info: Vec::new(),
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
@@ -7110,5 +7169,65 @@ mod quota_wait_tests {
         );
         let s = &st.sessions["s1"];
         assert_eq!((s.quota_wait.clone(), s.quota_streak), (None, None));
+    }
+
+    #[test]
+    fn command_text_is_one_bounded_line_without_control_characters() {
+        let info = CommandInfo::new("x", " first\nsecond\t\u{1b}[31m ", &"h".repeat(100));
+        assert_eq!(info.description, "first second [31m");
+        assert_eq!(info.hint.len(), COMMAND_HINT_MAX);
+        let long = CommandInfo::new("x", &"說".repeat(500), "");
+        assert_eq!(long.description.chars().count(), COMMAND_DESCRIPTION_MAX);
+        assert!(!CommandInfo::new("x", " \n ", "").is_described());
+    }
+
+    #[test]
+    fn command_descriptions_survive_a_names_only_report_and_old_logs_read() {
+        let mut st = State::default();
+        st.sessions.insert("s1".into(), tests::sample_session("s1"));
+        let report = |st: &mut State, event: Event| {
+            st.apply(&Record {
+                seq: 1,
+                ts: 1,
+                event,
+            })
+        };
+        let described = vec![CommandInfo::new("compact", "Summarize", "")];
+        report(
+            &mut st,
+            Event::SessionCommands {
+                session: "s1".into(),
+                commands: vec!["compact".into(), "gone".into()],
+                details: described.clone(),
+            },
+        );
+        report(
+            &mut st,
+            Event::SessionCommands {
+                session: "s1".into(),
+                commands: vec!["compact".into()],
+                details: Vec::new(),
+            },
+        );
+        assert_eq!(st.sessions["s1"].command_info, described);
+        report(
+            &mut st,
+            Event::SessionCommands {
+                session: "s1".into(),
+                commands: vec!["clear".into()],
+                details: Vec::new(),
+            },
+        );
+        assert!(st.sessions["s1"].command_info.is_empty());
+
+        // A record written before descriptions existed.
+        let old = serde_json::to_string(&Event::SessionCommands {
+            session: "s1".into(),
+            commands: vec!["compact".into()],
+            details: Vec::new(),
+        })
+        .unwrap();
+        assert!(!old.contains("details"), "{old}");
+        assert!(serde_json::from_str::<Event>(&old).is_ok());
     }
 }

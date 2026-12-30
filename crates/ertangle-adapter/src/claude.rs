@@ -17,6 +17,7 @@
 use crate::stream::StreamBuf;
 use crate::{AgentControl, AgentEvent, SessionSpec};
 use anyhow::{bail, Context, Result};
+use ertangle_core::CommandInfo;
 use ertangle_core::{Cost, Decision, SessionStatus};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -221,7 +222,8 @@ impl Conn {
                 self.emit(AgentEvent::Model(model.to_string()));
             }
             if let Some(cmds) = msg["slash_commands"].as_array() {
-                self.emit_commands(cmds.iter().filter_map(Value::as_str));
+                let names = cmds.iter().filter_map(Value::as_str);
+                self.emit_commands(names.map(|n| CommandInfo::new(n, "", "")));
             }
             // Send every time: after resuming the ID may change; the latest takes precedence.
             if let Some(id) = msg["session_id"].as_str().filter(|s| !s.is_empty()) {
@@ -243,14 +245,22 @@ impl Conn {
         }
         let commands = msg.pointer("/response/response/commands");
         if let Some(cmds) = commands.and_then(Value::as_array) {
-            self.emit_commands(cmds.iter().filter_map(|c| c.get("name")?.as_str()));
+            self.emit_commands(cmds.iter().filter_map(|c| {
+                let text = |key| c.get(key).and_then(Value::as_str).unwrap_or_default();
+                let name = c.get("name")?.as_str()?;
+                Some(CommandInfo::new(
+                    name,
+                    text("description"),
+                    text("argumentHint"),
+                ))
+            }));
         }
     }
 
-    fn emit_commands<'a>(&self, names: impl Iterator<Item = &'a str>) {
-        let names: Vec<String> = names.map(str::to_string).collect();
-        if !names.is_empty() {
-            self.emit(AgentEvent::Commands(names));
+    fn emit_commands(&self, commands: impl Iterator<Item = CommandInfo>) {
+        let commands: Vec<CommandInfo> = commands.collect();
+        if !commands.is_empty() {
+            self.emit(AgentEvent::Commands(commands));
         }
     }
 

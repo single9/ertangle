@@ -53,7 +53,7 @@ pub enum AgentEvent {
     Cost(Cost),
     Model(String),
     /// Native slash command names of the agent (without `/`).
-    Commands(Vec<String>),
+    Commands(Vec<ertangle_core::CommandInfo>),
     /// Native session ID of the agent (for resumption). Sent only when resumption is possible with this ID.
     NativeId(String),
     /// Quota exhausted / rate limited.
