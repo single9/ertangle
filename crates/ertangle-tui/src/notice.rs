@@ -7,6 +7,8 @@ use tr::tr;
 /// Something the user should know until it no longer applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Notice {
+    /// The daemon of the active host cannot open a configured listener yet.
+    Listener(String),
     /// A new version is installed and the local daemon still runs an older one.
     Installed {
         version: String,
@@ -22,6 +24,7 @@ pub(crate) enum Notice {
 impl Notice {
     pub(crate) fn text(&self) -> String {
         match self {
+            Notice::Listener(text) => text.clone(),
             Notice::Installed {
                 version,
                 use_cli: false,
@@ -60,7 +63,12 @@ fn new_version(app: &App) -> Option<Notice> {
 
 /// The one notice to show: the first that applies.
 pub(crate) fn current(app: &App) -> Option<Notice> {
-    installed(app)
+    app.state
+        .listener_warnings
+        .values()
+        .next()
+        .map(|w| Notice::Listener(w.clone()))
+        .or_else(|| installed(app))
         .or_else(|| app.reopen_needed.then_some(Notice::ReopenTui))
         .or_else(|| new_version(app))
 }

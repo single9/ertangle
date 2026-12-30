@@ -3,6 +3,8 @@
 use super::*;
 use crate::async_net::LinkHandle;
 use crate::config::Config;
+use crate::instance::{self, InstanceLock, OwnSocket};
+use crate::listeners;
 use crate::noise::Pattern;
 use crate::xhost_noise::{Accepted, Identity, InboundLink, Session};
 use crate::xhost_reverse::RouteGuard;
@@ -842,90 +844,211 @@ pub(crate) fn apply_listen_config(mut opts: RemoteOptions, cfg: &Config) -> Remo
     opts
 }
 
+/// Takes the daemon lock. `None` when this process was started by a service manager or by a
+/// restart and another daemon is already there, so that there is nothing to do.
+fn become_the_daemon(autostarted: bool) -> Result<Option<InstanceLock>> {
+    let restarted = std::env::var_os(RESTARTED_ENV).is_some();
+    let dir = state_dir();
+    fs::create_dir_all(&dir)?;
+    let patience = if restarted {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_millis(500)
+    };
+    let sock = socket_path();
+    let lock = instance::try_lock(&dir, patience)?;
+    // Daemons of older versions hold no lock, only the socket.
+    if let Some(lock) = lock {
+        if UnixStream::connect(&sock).is_err() {
+            return Ok(Some(lock));
+        }
+    }
+    if autostarted {
+        eprintln!("{}", tr!("已有 daemon 在執行，不再自動啟動"));
+        return Ok(None);
+    }
+    if restarted {
+        return Ok(None);
+    }
+    match instance::holder(&dir) {
+        Some(holder) => bail!(
+            "{}",
+            tr!(
+                "已有 daemon 在執行 (pid {pid})，請直接連線，或先 `ertangle shutdown` (沒有回應時用 `kill {pid}`)",
+                pid = holder.pid_text()
+            )
+        ),
+        None => bail!(
+            "{}",
+            tr!(
+                "已有 daemon 在執行 ({sock})，請直接連線，或先 `ertangle shutdown`",
+                sock = format!("{sock:?}")
+            )
+        ),
+    }
+}
+
+/// Creates the directory of the socket, private when it is the runtime directory.
+pub(crate) fn prepare_socket_dir(sock: &Path) -> Result<()> {
+    let Some(dir) = sock.parent() else {
+        return Ok(());
+    };
+    if dir == runtime_dir() {
+        ensure_private_dir(dir)
+    } else {
+        fs::create_dir_all(dir).with_context(|| tr!("建立 {dir} 失敗", dir = format!("{dir:?}")))
+    }
+}
+
+fn web_spec(opts: &RemoteOptions, cfg: &Config) -> Option<String> {
+    let configured = cfg.web.is_enabled().then(|| cfg.web.resolved_addr());
+    match (opts.web.clone(), opts.web_port) {
+        (Some(spec), Some(port)) => Some(apply_port_to_spec(&spec, port)),
+        (Some(spec), None) => Some(spec),
+        (None, Some(port)) => {
+            let base = configured.unwrap_or_else(|| "tailscale".to_string());
+            Some(apply_port_to_spec(&base, port))
+        }
+        (None, None) => configured,
+    }
+}
+
+/// A listener to open: the spec, what it resolved to, and whether the command line asked for it.
+struct Wanted {
+    spec: String,
+    resolved: Result<String>,
+    explicit: bool,
+}
+
+/// Resolves and checks a listener before anything is bound. Only an address from the config may
+/// fail to resolve, to be retried later (e.g. Tailscale is not up yet).
+fn wanted(
+    spec: Option<String>,
+    explicit: bool,
+    resolve: fn(&str) -> Result<(String, bool)>,
+    has_token: bool,
+    insecure_public: bool,
+) -> Result<Option<Wanted>> {
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    let resolved = resolve(&spec).map(|(addr, _)| addr);
+    let resolved = match resolved {
+        Ok(addr) => {
+            validate_listen(&addr, has_token, insecure_public)?;
+            Ok(addr)
+        }
+        Err(e) if explicit => return Err(e),
+        Err(e) => Err(e),
+    };
+    Ok(Some(Wanted {
+        spec,
+        resolved,
+        explicit,
+    }))
+}
+
+/// Opens the TCP and Web listeners. Fails only for one the command line asked for.
+fn start_listeners(
+    shared: &Arc<Shared>,
+    remote: listeners::Remote,
+    tcp: Option<Wanted>,
+    web: Option<Wanted>,
+) -> Result<()> {
+    let insecure_public = remote.insecure_public;
+    if let Some(Wanted {
+        spec,
+        resolved,
+        explicit,
+    }) = tcp
+    {
+        let addr = resolved.as_ref().ok().unwrap_or(&spec).clone();
+        let started = resolved.and_then(|a| listeners::start_remote(shared, &a, &remote));
+        match started {
+            Ok(()) => {}
+            Err(e) if explicit => {
+                let text = listeners::failure_text(listeners::Kind::Remote, &addr, &e);
+                return Err(e.context(text));
+            }
+            Err(e) => listeners::retry_in_background(
+                shared,
+                listeners::Kind::Remote,
+                &addr,
+                &e,
+                move |sh| listeners::start_remote_spec(sh, &spec, &remote).map(|()| true),
+            ),
+        }
+    }
+    if let Some(Wanted {
+        spec,
+        resolved,
+        explicit,
+    }) = web
+    {
+        let addr = resolved.as_ref().ok().unwrap_or(&spec).clone();
+        let started = resolved.and_then(|a| listeners::start_web(shared, &a, insecure_public));
+        match started {
+            Ok(()) => {}
+            Err(e) if explicit => {
+                let text = listeners::failure_text(listeners::Kind::Web, &addr, &e);
+                return Err(e.context(text));
+            }
+            Err(e) => {
+                listeners::retry_in_background(shared, listeners::Kind::Web, &addr, &e, move |sh| {
+                    sh.retry_web(&spec, insecure_public)
+                })
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Runs the daemon in the foreground, optionally opening a TCP remote listener (M5, with security checks).
 pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     // Checked before the addresses are resolved: with a daemon already running there is nothing to
     // start, and a failure would make the service manager retry.
     let autostarted = crate::autostart::take_env();
-    if autostarted && std::os::unix::net::UnixStream::connect(socket_path()).is_ok() {
-        eprintln!("{}", tr!("已有 daemon 在執行，不再自動啟動"));
+    let Some(instance_lock) = become_the_daemon(autostarted)? else {
         return Ok(());
+    };
+    let sock = socket_path();
+    instance_lock.record(&sock)?;
+    // Taking over in the middle of a restart: resume the sessions as the restarted daemon would.
+    if instance::take_restart(&state_dir()) {
+        std::env::set_var(RESTARTED_ENV, "1");
     }
+
     let default_cwd = std::env::current_dir()?;
     let cfg = Config::load(&config_dir(), &default_cwd);
+    let explicit_listen = opts.listen.is_some();
+    let explicit_web = opts.web.is_some() || opts.web_port.is_some();
     let opts = apply_listen_config(opts, &cfg);
-
-    let resolved_listen = if let Some(addr_spec) = &opts.listen {
-        let (resolved, _) = resolve_listen_addr(addr_spec)?;
-        Some(resolved)
-    } else {
-        None
-    };
-
-    let web_spec: Option<String> = if let Some(spec) = opts.web.as_deref() {
-        if let Some(port) = opts.web_port {
-            Some(apply_port_to_spec(spec, port))
-        } else {
-            Some(spec.to_string())
-        }
-    } else if let Some(port) = opts.web_port {
-        let base = if cfg.web.is_enabled() {
-            cfg.web.resolved_addr()
-        } else {
-            "tailscale".to_string()
-        };
-        Some(apply_port_to_spec(&base, port))
-    } else if cfg.web.is_enabled() {
-        Some(cfg.web.resolved_addr())
-    } else {
-        None
-    };
-
-    let resolved_web = if let Some(addr_spec) = web_spec.as_deref() {
-        let (resolved, _) = resolve_web_addr(addr_spec)?;
-        Some(resolved)
-    } else {
-        None
-    };
-
     let auth_token = resolve_token(&opts, &cfg)?;
-    if let Some(addr) = &resolved_listen {
-        validate_listen(addr, auth_token.is_some(), opts.insecure_listen_public)?;
-    }
-    if let Some(addr) = &resolved_web {
-        validate_listen(addr, auth_token.is_some(), opts.insecure_listen_public)?;
-    }
-    let listen_tcp = resolved_listen;
-    let sock = socket_path();
-    if let Some(dir) = sock.parent() {
-        if dir == runtime_dir() {
-            ensure_private_dir(dir)?;
-        } else {
-            fs::create_dir_all(dir)
-                .with_context(|| tr!("建立 {dir} 失敗", dir = format!("{dir:?}")))?;
-        }
-    }
-    if sock.exists() {
-        if is_running() {
-            // Another daemon came up since the check above.
-            if autostarted {
-                return Ok(());
-            }
-            bail!(
-                "{}",
-                tr!(
-                    "已有 daemon 在執行 ({sock})；請直接連線，或先 `ertangle shutdown`",
-                    sock = format!("{sock:?}")
-                )
-            );
-        }
-        // Remove stale orphan socket file; ignore if it does not exist
-        let _ = fs::remove_file(&sock);
-    }
-    let listener = UnixListener::bind(&sock)
-        .with_context(|| tr!("綁定 {sock} 失敗", sock = format!("{sock:?}")))?;
+    let has_token = auth_token.is_some();
+    let tcp = wanted(
+        opts.listen.clone(),
+        explicit_listen,
+        resolve_listen_addr,
+        has_token,
+        opts.insecure_listen_public,
+    )?;
+    let web = wanted(
+        web_spec(&opts, &cfg),
+        explicit_web,
+        resolve_web_addr,
+        has_token,
+        opts.insecure_listen_public,
+    )?;
 
-    fs::create_dir_all(state_dir())?;
+    prepare_socket_dir(&sock)?;
+    // We hold the lock and nothing answers: what is there is stale.
+    if let Err(e) = fs::remove_file(&sock) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!("移除舊 socket {sock:?} 失敗：{e}");
+        }
+    }
+    // Removes the socket again if anything below fails.
+    let (listener, own_socket) = OwnSocket::bind(&sock)?;
 
     let shared = Shared::restore(&log_path(), None, default_cwd, auth_token)?;
     shared.init_policy(&config_dir(), &state_dir());
@@ -942,76 +1065,20 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     let keep_awake = opts.keep_awake.unwrap_or_else(|| cfg.power.keep_awake());
     *lock(&shared.wake_lock) = crate::power::WakeLock::acquire(keep_awake);
 
-    // If `--listen <host:port>` is specified, start TCP listener in a background thread (M5 remote mode).
-    if let Some(addr) = listen_tcp {
-        let tcp_listener =
-            TcpListener::bind(&addr).with_context(|| tr!("綁定 TCP {addr} 失敗", addr = addr))?;
-        // Report the real bound address (differs from the spec for port 0).
-        let bound = tcp_listener
-            .local_addr()
-            .map_or_else(|_| addr.clone(), |a| a.to_string());
-        *lock(&shared.remote_bound) = (
-            Some(bound),
-            token_source_path(&opts).map(|p| p.display().to_string()),
-        );
-        tracing::info!("ertangle daemon 遠端監聽已啟動：tcp={addr}");
-        eprintln!(
-            "{}",
-            tr!("ertangle daemon 遠端監聽已啟動：tcp={addr}", addr = addr)
-        );
-        let token_p = default_token_path();
-        if token_p.exists() {
-            eprintln!(
-                "{}",
-                tr!(
-                    "遠端認證 Token 檔案：{path}",
-                    path = format!("{:?}", token_p)
-                )
-            );
-        }
-        let shared_tcp = shared.clone();
-        std::thread::spawn(move || {
-            for stream in tcp_listener.incoming() {
-                match stream {
-                    Ok(s) => {
-                        let shared = shared_tcp.clone();
-                        std::thread::spawn(move || {
-                            // Connection closure or errors are handled and logged inside `handle_conn`
-                            let _ = handle_conn(shared, ConnStream::Tcp(s), true);
-                        });
-                    }
-                    Err(e) => tracing::warn!("TCP accept 失敗：{e}"),
-                }
-            }
-        });
-    }
-
-    // If `--web <host:port>` is specified or `[web]` is enabled in config, start Web HTTP/WebSocket server.
-    if let Some(web_addr) = resolved_web {
-        let url = shared.start_web(&web_addr, opts.insecure_listen_public)?;
-        tracing::info!("ertangle Web 版已啟動：{url}");
-        eprintln!("{}", tr!("ertangle Web 版已啟動：{url}", url = url));
-    }
+    let remote = listeners::Remote {
+        insecure_public: opts.insecure_listen_public,
+        has_token,
+        token_file: token_source_path(&opts),
+    };
+    start_listeners(&shared, remote, tcp, web)?;
+    *lock(&shared.own_socket) = Some(own_socket);
 
     tracing::info!(
         "ertangle daemon 已啟動：socket={sock:?} log={:?}",
         log_path()
     );
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(s) => {
-                let shared = shared.clone();
-                std::thread::spawn(move || {
-                    if let Err(e) = handle_conn(shared, ConnStream::Unix(s), false) {
-                        tracing::debug!("client 連線結束：{e}");
-                    }
-                });
-            }
-            Err(e) => tracing::warn!("accept 失敗：{e}"),
-        }
-    }
-    // Clean up socket file on daemon exit; ignore if already removed
-    let _ = fs::remove_file(&sock);
-    Ok(())
+    let served = listeners::serve_local(&shared, listener);
+    drop(instance_lock);
+    served
 }

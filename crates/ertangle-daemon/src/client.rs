@@ -162,7 +162,7 @@ impl Client {
         if let Some(remote) = ertangle_core::env_var("ERTANGLE_REMOTE") {
             return Self::connect_remote(None, remote.trim(), get_client_token());
         }
-        let unix = UnixStream::connect(socket_path()).with_context(|| {
+        let unix = connect_local().with_context(|| {
             tr!(
                 "無法連線 daemon ({path})",
                 path = format!("{:?}", socket_path())
@@ -184,7 +184,7 @@ impl Client {
     /// Connects to the paired host `host` through the local daemon, over the host link between
     /// the two daemons.
     pub fn connect_proxy(host: &str) -> Result<Client> {
-        let unix = UnixStream::connect(socket_path()).with_context(|| {
+        let unix = connect_local().with_context(|| {
             tr!(
                 "無法連線 daemon ({path})",
                 path = format!("{:?}", socket_path())
@@ -344,6 +344,73 @@ pub fn remote_daemon_addr() -> Option<String> {
     ertangle_core::env_var("ERTANGLE_REMOTE").map(|r| r.trim().to_string())
 }
 
+/// Connects to the local daemon's socket. When the default path leads nowhere (deleted, or
+/// another `TMPDIR` than the daemon's), uses the one the lock holder recorded.
+pub(crate) fn connect_local() -> std::io::Result<UnixStream> {
+    connect_at(
+        &socket_path(),
+        ertangle_core::env_var_os("ERTANGLE_SOCKET").is_none(),
+        state_dir,
+    )
+}
+
+fn connect_at(
+    path: &Path,
+    may_look_up: bool,
+    state_dir: impl FnOnce() -> PathBuf,
+) -> std::io::Result<UnixStream> {
+    UnixStream::connect(path).or_else(|e| {
+        let recorded = may_look_up
+            .then(|| instance::holder(&state_dir())?.socket)
+            .flatten();
+        match recorded {
+            Some(other) if other != path => UnixStream::connect(other),
+            _ => Err(e),
+        }
+    })
+}
+
+/// The path of the local daemon's socket as a client finds it, for display.
+pub fn client_socket_path() -> PathBuf {
+    let path = socket_path();
+    if ertangle_core::env_var_os("ERTANGLE_SOCKET").is_some() || UnixStream::connect(&path).is_ok()
+    {
+        return path;
+    }
+    instance::holder(&state_dir())
+        .and_then(|h| h.socket)
+        .unwrap_or(path)
+}
+
+/// Waits while a daemon holds the lock, or is restarting, without answering yet. `Ok(true)` when
+/// it answered; `Ok(false)` when there is none to wait for.
+fn wait_for_existing() -> Result<bool> {
+    let dir = state_dir();
+    for _ in 0..START_POLLS {
+        if instance::holder(&dir).is_none() && !instance::restart_pending(&dir) {
+            return Ok(false);
+        }
+        std::thread::sleep(START_POLL);
+        if is_running() {
+            return Ok(true);
+        }
+    }
+    match instance::holder(&dir) {
+        Some(holder) => Err(unresponsive(&holder)),
+        None => Ok(false),
+    }
+}
+
+fn unresponsive(holder: &instance::Holder) -> anyhow::Error {
+    anyhow::anyhow!(tr!(
+        "daemon (pid {pid}) 仍在執行但沒有回應，確認後可用 `kill {pid}` 結束它再重試",
+        pid = holder.pid_text()
+    ))
+}
+
+const START_POLL: Duration = Duration::from_millis(50);
+const START_POLLS: u32 = 120;
+
 /// Whether the daemon is running.
 pub fn is_running() -> bool {
     Client::connect().is_ok()
@@ -367,6 +434,9 @@ pub fn ensure_daemon() -> Result<()> {
             "{}",
             tr!("無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon (請確認對方 daemon 以 --listen 或 [listen] 開啟遠端監聽，且位址與 token 正確)")
         );
+    }
+    if wait_for_existing()? {
+        return Ok(());
     }
     let sock = socket_path();
     if let Some(dir) = sock.parent() {
@@ -396,12 +466,21 @@ pub fn ensure_daemon() -> Result<()> {
         cmd.stderr(Stdio::null());
     }
     let mut child = cmd.spawn().with_context(|| tr!("無法啟動 daemon"))?;
-    for _ in 0..120 {
-        std::thread::sleep(Duration::from_millis(50));
+    let mut exited = false;
+    for _ in 0..START_POLLS {
+        std::thread::sleep(START_POLL);
         if is_running() {
             return Ok(());
         }
+        if exited {
+            continue;
+        }
         if let Ok(Some(status)) = child.try_wait() {
+            // Lost to a daemon someone else started at the same moment: wait for that one.
+            if instance::holder(&state_dir()).is_some() {
+                exited = true;
+                continue;
+            }
             let detail = fs::read_to_string(&log_path)
                 .ok()
                 .and_then(|s| {
@@ -418,6 +497,9 @@ pub fn ensure_daemon() -> Result<()> {
             }
         }
     }
+    if let Some(holder) = instance::holder(&state_dir()) {
+        return Err(unresponsive(&holder));
+    }
     bail!(
         "{}",
         tr!(
@@ -425,6 +507,29 @@ pub fn ensure_daemon() -> Result<()> {
             path = format!("{:?}", socket_path())
         )
     )
+}
+
+#[cfg(test)]
+mod connect_tests {
+    use super::connect_at;
+    use crate::instance;
+    use std::os::unix::net::UnixListener;
+    use std::time::Duration;
+
+    #[test]
+    fn the_recorded_socket_is_used_only_when_allowed_and_held() {
+        let dir = ertangle_test_support::temp_dir("ertangle-connect");
+        let (missing, real) = (dir.join("missing.sock"), dir.join("real.sock"));
+        let _listener = UnixListener::bind(&real).unwrap();
+        let connect = |may| connect_at(&missing, may, || dir.clone());
+        assert!(connect(true).is_err(), "no lock");
+        let lock = instance::try_lock(&dir, Duration::ZERO).unwrap().unwrap();
+        lock.record(&real).unwrap();
+        assert!(connect(true).is_ok());
+        assert!(connect(false).is_err(), "ERTANGLE_SOCKET was set");
+        drop(lock);
+        assert!(connect(true).is_err(), "the recorded path is stale");
+    }
 }
 
 #[cfg(test)]

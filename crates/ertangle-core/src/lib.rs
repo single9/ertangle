@@ -1887,6 +1887,9 @@ pub struct State {
     /// Event log write health status (defaults to normal).
     #[serde(default = "default_true")]
     pub log_ok: bool,
+    /// Configured listeners the daemon cannot open yet (`web` / `listen` -> message for people).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub listener_warnings: BTreeMap<String, String>,
     /// Latest quota reported by each agent (agent ID -> quota).
     #[serde(default)]
     pub quotas: BTreeMap<String, Quota>,
@@ -1957,6 +1960,7 @@ impl Default for State {
             pending_questions: BTreeMap::new(),
             transcripts: HashMap::new(),
             log_ok: true,
+            listener_warnings: BTreeMap::new(),
             quotas: BTreeMap::new(),
             auth_statuses: BTreeMap::new(),
             queues: BTreeMap::new(),
@@ -2018,6 +2022,7 @@ impl State {
             pending_questions,
             transcripts: _,
             log_ok,
+            listener_warnings,
             quotas,
             auth_statuses,
             queues,
@@ -2040,6 +2045,7 @@ impl State {
             pending_questions: pending_questions.clone(),
             transcripts: HashMap::new(),
             log_ok: *log_ok,
+            listener_warnings: listener_warnings.clone(),
             quotas: quotas.clone(),
             auth_statuses: auth_statuses.clone(),
             queues: queues.clone(),

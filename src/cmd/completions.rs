@@ -229,7 +229,7 @@ pub(crate) fn cmd_complete_sessions() -> Result<()> {
 fn fetch_session_names() -> Option<Vec<String>> {
     // In local mode, skip connecting if the socket does not exist.
     if ertangle_core::env_var_os("ERTANGLE_REMOTE").is_none()
-        && !ertangle_daemon::socket_path().exists()
+        && !ertangle_daemon::client_socket_path().exists()
     {
         return None;
     }

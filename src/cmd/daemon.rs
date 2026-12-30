@@ -207,7 +207,7 @@ fn apply_daemon_endpoints(ep: &mut RemoteEndpoints, info: ertangle_protocol::Rem
 }
 
 pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
-    let sock = ertangle_daemon::socket_path();
+    let sock = ertangle_daemon::client_socket_path();
     let running = ertangle_daemon::is_running();
     let cfg = ertangle_daemon::config::Config::load_file(
         &ertangle_daemon::config_dir().join("config.toml"),

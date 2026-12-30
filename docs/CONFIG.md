@@ -551,6 +551,13 @@ Replacing `remote.token` logs out every TUI / Web client that signed in with it;
 
 ---
 
+## Troubleshooting
+
+One daemon runs per state directory (`~/.local/state/ertangle`).
+
+- **The status bar says an address is already in use**: when a `[web]` or `[listen]` address cannot be opened, the daemon keeps working and retries in the background. If an old daemon still holds the port, find it with `lsof -nP -iTCP:7421 -sTCP:LISTEN` and stop it after checking. An address given with `--web` / `--listen` makes the start fail instead.
+- **The daemon is running but does not answer**: the error names its pid. After checking it, stop it with `kill <pid>` and retry.
+
 ## Development & Pre-commit Verification
 
 ```bash

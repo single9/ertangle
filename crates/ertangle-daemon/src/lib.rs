@@ -22,7 +22,9 @@ pub mod config;
 mod git;
 mod handlers;
 mod handoff;
+mod instance;
 mod limits;
+mod listeners;
 mod logwriter;
 pub mod noise;
 mod permission;
@@ -66,8 +68,8 @@ mod paths;
 pub mod power;
 pub(crate) mod procs;
 pub use client::{
-    ensure_daemon, is_running, outdated_daemon_version, query_older_daemon, remote_daemon_addr,
-    send_request, Client, ConnStream,
+    client_socket_path, ensure_daemon, is_running, outdated_daemon_version, query_older_daemon,
+    remote_daemon_addr, send_request, Client, ConnStream,
 };
 pub use git::{
     compute_worktree_diff, compute_worktree_diff_with_options, is_generated_or_lock_file,
@@ -557,6 +559,10 @@ pub(crate) struct Shared {
     /// Sessions already warned about approaching budget (re-warned only after dropping below threshold or raising limit).
     pub(crate) budget_warned: Mutex<std::collections::HashSet<SessionId>>,
     pub(crate) web_server: Mutex<Option<WebServerState>>,
+    /// Set once the user turns the Web server on or off, ending the retry of a configured address.
+    pub(crate) web_retry_cancelled: Mutex<bool>,
+    /// The local socket once it is being served; taken on the way out, which removes the file.
+    pub(crate) own_socket: Mutex<Option<instance::OwnSocket>>,
     /// Remote TCP listener address and token file the daemon actually bound (set once at startup).
     pub(crate) remote_bound: Mutex<(Option<String>, Option<String>)>,
     /// OS keep-awake lock; held for daemon lifetime and released on teardown (`process::exit` skips `Drop`).
@@ -648,6 +654,8 @@ impl Shared {
             deferred_run: Default::default(),
             budget_warned: Default::default(),
             web_server: Mutex::new(None),
+            web_retry_cancelled: Mutex::new(false),
+            own_socket: Mutex::new(None),
             web_highlights: Default::default(),
             remote_bound: Mutex::new((None, None)),
             wake_lock: Mutex::new(power::WakeLock::disabled()),
@@ -1476,11 +1484,13 @@ impl Shared {
     /// Restarts: same teardown as `shutdown`, then `exec`s into the new daemon binary (preserving PID).
     /// The new daemon receives `ERTANGLE_RESTARTED=1` and automatically resumes running sessions on startup.
     pub(crate) fn restart(self: &Arc<Self>) {
+        instance::mark_restarting(&state_dir());
         self.teardown();
         let exe = match current_exe_path() {
             Ok(p) => p,
             Err(e) => {
                 tracing::error!("重啟失敗：找不到執行檔 ({e})");
+                instance::take_restart(&state_dir());
                 std::process::exit(1);
             }
         };
@@ -1490,10 +1500,11 @@ impl Shared {
         apply_daemon_malloc_env(&mut cmd);
         let err = cmd.exec();
         tracing::error!("重啟失敗：exec {} 錯誤 ({err})", exe.display());
+        instance::take_restart(&state_dir());
         std::process::exit(1);
     }
 
-    /// Terminates all agent child processes, flushes logs, and removes the socket.
+    /// Terminates all agent child processes, flushes logs, and removes our socket.
     fn teardown(self: &Arc<Self>) {
         self.stop_web();
         lock(&self.wake_lock).release();
@@ -1505,7 +1516,8 @@ impl Shared {
             let _ = ctl.kill();
         }
         self.flush_log();
-        let _ = fs::remove_file(socket_path());
+        // Removes the socket file if it is still ours.
+        lock(&self.own_socket).take();
     }
 
     pub(crate) fn resolve_session(&self, id_or_label: &str) -> SessionId {

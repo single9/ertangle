@@ -2101,6 +2101,10 @@ msgid "daemon 已關閉連線"
 msgstr ""
 
 #: crates/ertangle-daemon/src/client.rs
+msgid "daemon (pid {pid}) 仍在執行但沒有回應，確認後可用 `kill {pid}` 結束它再重試"
+msgstr ""
+
+#: crates/ertangle-daemon/src/client.rs
 msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon (請確認對方 daemon 以 --listen 或 [listen] 開啟遠端監聽，且位址與 token 正確)"
 msgstr ""
 
@@ -2959,6 +2963,14 @@ msgstr ""
 msgid "預設 (依 config.toml)"
 msgstr ""
 
+#: crates/ertangle-daemon/src/instance.rs
+msgid "鎖定 {path} 失敗"
+msgstr ""
+
+#: crates/ertangle-daemon/src/instance.rs
+msgid "綁定 {sock} 失敗"
+msgstr ""
+
 #: crates/ertangle-daemon/src/limits.rs
 msgid "session {label} {what} (over_budget)；請用 `ertangle budget {label} --tokens <數量>` 或 TUI `:budget <數量>M` 調高後繼續"
 msgstr ""
@@ -2977,6 +2989,42 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/limits.rs
 msgid "成本已達 {usage} ({pct}%)，接近上限"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "遠端監聽"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs crates/ertangle-tui/src/settings.rs
+msgid "Web 版"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "{name}無法監聽 {addr}：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "{name}的位址 {addr} 已被使用，可能仍有舊的 ertangle daemon 在執行 (用 `lsof -nP -iTCP:{port} -sTCP:LISTEN` 查詢)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "綁定 TCP {addr} 失敗"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "ertangle daemon 遠端監聽已啟動：tcp={addr}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "遠端認證 Token 檔案：{path}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "ertangle Web 版已啟動：{url}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "{reason}，背景重試中"
 msgstr ""
 
 #: crates/ertangle-daemon/src/permission.rs
@@ -3202,27 +3250,11 @@ msgid "已有 daemon 在執行，不再自動啟動"
 msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs
-msgid "已有 daemon 在執行 ({sock})；請直接連線，或先 `ertangle shutdown`"
+msgid "已有 daemon 在執行 (pid {pid})，請直接連線，或先 `ertangle shutdown` (沒有回應時用 `kill {pid}`)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs
-msgid "綁定 {sock} 失敗"
-msgstr ""
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "綁定 TCP {addr} 失敗"
-msgstr ""
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "ertangle daemon 遠端監聽已啟動：tcp={addr}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "遠端認證 Token 檔案：{path}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "ertangle Web 版已啟動：{url}"
+msgid "已有 daemon 在執行 ({sock})，請直接連線，或先 `ertangle shutdown`"
 msgstr ""
 
 #: crates/ertangle-daemon/src/sweep.rs
@@ -7648,10 +7680,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "封存的 session"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "Web 版"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

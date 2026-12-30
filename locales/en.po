@@ -2113,6 +2113,10 @@ msgid "daemon 已關閉連線"
 msgstr "The daemon closed the connection"
 
 #: crates/ertangle-daemon/src/client.rs
+msgid "daemon (pid {pid}) 仍在執行但沒有回應，確認後可用 `kill {pid}` 結束它再重試"
+msgstr "The daemon (pid {pid}) is still running but does not answer. After checking it, stop it with `kill {pid}` and retry"
+
+#: crates/ertangle-daemon/src/client.rs
 msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon (請確認對方 daemon 以 --listen 或 [listen] 開啟遠端監聽，且位址與 token 正確)"
 msgstr "Cannot connect to the remote daemon given by ERTANGLE_REMOTE (check that it was started with --listen or [listen], and that the address and token are correct)"
 
@@ -2992,6 +2996,14 @@ msgstr "Unknown agent: {kind}"
 msgid "預設 (依 config.toml)"
 msgstr "Default (from config.toml)"
 
+#: crates/ertangle-daemon/src/instance.rs
+msgid "鎖定 {path} 失敗"
+msgstr "Failed to lock {path}"
+
+#: crates/ertangle-daemon/src/instance.rs
+msgid "綁定 {sock} 失敗"
+msgstr "Failed to bind {sock}"
+
 #: crates/ertangle-daemon/src/limits.rs
 msgid "session {label} {what} (over_budget)；請用 `ertangle budget {label} --tokens <數量>` 或 TUI `:budget <數量>M` 調高後繼續"
 msgstr "session {label}: {what} (over_budget); raise it with `ertangle budget {label} --tokens <amount>` or TUI `:budget <amount>M` to continue"
@@ -3011,6 +3023,42 @@ msgstr "Token usage at {usage} ({pct}%), close to the limit"
 #: crates/ertangle-daemon/src/limits.rs
 msgid "成本已達 {usage} ({pct}%)，接近上限"
 msgstr "Cost at {usage} ({pct}%), close to the limit"
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "遠端監聽"
+msgstr "Remote listener"
+
+#: crates/ertangle-daemon/src/listeners.rs crates/ertangle-tui/src/settings.rs
+msgid "Web 版"
+msgstr "Web companion"
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "{name}無法監聽 {addr}：{e}"
+msgstr "{name} cannot listen on {addr}: {e}"
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "{name}的位址 {addr} 已被使用，可能仍有舊的 ertangle daemon 在執行 (用 `lsof -nP -iTCP:{port} -sTCP:LISTEN` 查詢)"
+msgstr "{name}: address {addr} is already in use. An old ertangle daemon may still be running (find it with `lsof -nP -iTCP:{port} -sTCP:LISTEN`)"
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "綁定 TCP {addr} 失敗"
+msgstr "Failed to bind TCP {addr}"
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "ertangle daemon 遠端監聽已啟動：tcp={addr}"
+msgstr "ertangle daemon remote listener started: tcp={addr}"
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "遠端認證 Token 檔案：{path}"
+msgstr "Remote auth token file: {path}"
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "ertangle Web 版已啟動：{url}"
+msgstr "ertangle Web version started: {url}"
+
+#: crates/ertangle-daemon/src/listeners.rs
+msgid "{reason}，背景重試中"
+msgstr "{reason}, retrying in the background"
 
 #: crates/ertangle-daemon/src/permission.rs
 msgid "刪除系統或家目錄、格式化磁碟"
@@ -3237,28 +3285,12 @@ msgid "已有 daemon 在執行，不再自動啟動"
 msgstr "A daemon is already running; not starting another"
 
 #: crates/ertangle-daemon/src/server.rs
-msgid "已有 daemon 在執行 ({sock})；請直接連線，或先 `ertangle shutdown`"
+msgid "已有 daemon 在執行 (pid {pid})，請直接連線，或先 `ertangle shutdown` (沒有回應時用 `kill {pid}`)"
+msgstr "A daemon is already running (pid {pid}). Connect to it directly, or run `ertangle shutdown` first (`kill {pid}` if it does not answer)"
+
+#: crates/ertangle-daemon/src/server.rs
+msgid "已有 daemon 在執行 ({sock})，請直接連線，或先 `ertangle shutdown`"
 msgstr "A daemon is already running ({sock}); connect to it directly, or run `ertangle shutdown` first"
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "綁定 {sock} 失敗"
-msgstr "Failed to bind {sock}"
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "綁定 TCP {addr} 失敗"
-msgstr "Failed to bind TCP {addr}"
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "ertangle daemon 遠端監聽已啟動：tcp={addr}"
-msgstr "ertangle daemon remote listener started: tcp={addr}"
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "遠端認證 Token 檔案：{path}"
-msgstr "Remote auth token file: {path}"
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "ertangle Web 版已啟動：{url}"
-msgstr "ertangle Web version started: {url}"
 
 #: crates/ertangle-daemon/src/sweep.rs
 msgid "已封存 {n} 個 session"
@@ -7708,10 +7740,6 @@ msgid "封存的 session"
 msgstr "Archived sessions"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "Web 版"
-msgstr "Web companion"
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "遠端連線"
 msgstr "Remote access"
 
@@ -9175,6 +9203,9 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid "已有 daemon 在執行 ({sock})；請直接連線，或先 `ertangle shutdown`"
+#~ msgstr "A daemon is already running ({sock}); connect to it directly, or run `ertangle shutdown` first"
 
 #~ msgid "切換 Overview／Flow，在其他視圖時回到 Overview"
 #~ msgstr "Switch Overview / Flow; from another view, return to Overview"

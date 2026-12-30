@@ -551,6 +551,13 @@ Scratch session 啟動時不會詢問，權限上限與其他遠端 spawn 相同
 
 ---
 
+## 疑難排解
+
+每個狀態目錄 (`~/.local/state/ertangle`) 只會有一個 daemon。
+
+- **狀態列顯示位址已被使用**：`[web]` 或 `[listen]` 的位址開不起來時，daemon 照常運作並在背景重試。若舊版 daemon 仍占用連接埠，用 `lsof -nP -iTCP:7421 -sTCP:LISTEN` 找出它，確認後再結束它。`--web` / `--listen` 指定的位址開不起來則直接啟動失敗。
+- **daemon 仍在執行但沒有回應**：錯誤訊息會附上 pid，確認後用 `kill <pid>` 結束它再重試。
+
 ## 開發與 Commit 前驗證
 
 ```bash

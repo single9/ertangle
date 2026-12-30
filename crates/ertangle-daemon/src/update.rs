@@ -645,7 +645,7 @@ fn run_script(
 
 /// Version of the daemon on this machine, never a remote one.
 fn daemon_version() -> Option<String> {
-    daemon_version_at(&crate::socket_path(), crate::get_client_token())
+    daemon_version_at(&crate::client_socket_path(), crate::get_client_token())
 }
 
 fn daemon_version_at(socket: &Path, token: Option<String>) -> Option<String> {

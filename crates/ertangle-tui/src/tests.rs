@@ -15654,6 +15654,24 @@ fn the_installed_notice_lasts_until_the_daemon_catches_up() {
 }
 
 #[test]
+fn a_listener_warning_of_the_daemon_is_the_notice() {
+    let mut app = test_app();
+    app.reopen_needed = true;
+    app.state
+        .listener_warnings
+        .insert("web".into(), "port taken".into());
+    assert_eq!(
+        crate::notice::current(&app),
+        Some(crate::notice::Notice::Listener("port taken".into()))
+    );
+    app.state.listener_warnings.clear();
+    assert_eq!(
+        crate::notice::current(&app),
+        Some(crate::notice::Notice::ReopenTui)
+    );
+}
+
+#[test]
 fn the_new_version_notice_has_the_lowest_priority() {
     use crate::notice::Notice;
     let parse = ertangle_daemon::update::Version::parse;
