@@ -62,6 +62,8 @@ pub(crate) struct SourceLine {
     pub(crate) opens: Option<String>,
     /// Closing fence below this line, which never has a row of its own.
     pub(crate) closes: Option<String>,
+    /// Fences of empty unnamed blocks below this line, which have no rows at all.
+    pub(crate) empty_after: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,17 +79,20 @@ pub(crate) enum SourceKind {
 impl SourceLine {
     /// `raw` keeps its tabs. A line with other control characters is copied as it is shown.
     pub(crate) fn new(raw: &str, kind: SourceKind) -> Self {
-        let unsafe_text = raw.chars().any(|c| c.is_control() && c != '\t');
-        let text = if unsafe_text {
-            crate::sanitize_display_text(raw).into_owned()
-        } else {
-            raw.to_string()
-        };
         Self {
-            text,
+            text: safe_text(raw),
             kind,
             ..Self::default()
         }
+    }
+}
+
+/// `raw` as it may be copied: with its tabs, unless it has other control characters.
+fn safe_text(raw: &str) -> String {
+    if raw.chars().any(|c| c.is_control() && c != '\t') {
+        crate::sanitize_display_text(raw).into_owned()
+    } else {
+        raw.to_string()
     }
 }
 
@@ -108,6 +113,8 @@ enum Step {
 fn attach_sources(rows: &mut [LineWithLinksAndMeta], steps: Vec<(usize, Step)>) {
     let mut lines: Vec<(usize, Option<SourceLine>)> = Vec::with_capacity(steps.len());
     let mut opens: Option<String> = None;
+    // Empty unnamed blocks, each with the index of the row that follows it.
+    let mut empty: Vec<(usize, [String; 2])> = Vec::new();
     for (start, step) in steps {
         match step {
             Step::Rows(mut line) => {
@@ -115,14 +122,11 @@ fn attach_sources(rows: &mut [LineWithLinksAndMeta], steps: Vec<(usize, Step)>) 
                 lines.push((start, Some(line)));
             }
             Step::Opens(fence) => opens = Some(fence),
-            Step::Closes(fence) => {
-                // Without a row between them the block is empty and there is nothing to select.
-                if opens.take().is_none() {
-                    if let Some((_, Some(line))) = lines.last_mut() {
-                        line.closes = Some(fence);
-                    }
-                }
-            }
+            Step::Closes(fence) => match (opens.take(), lines.last_mut()) {
+                (Some(open), _) => empty.push((start, [open, fence])),
+                (None, Some((_, Some(line)))) => line.closes = Some(fence),
+                (None, _) => {}
+            },
             Step::Done => lines.push((start, None)),
         }
     }
@@ -133,6 +137,25 @@ fn attach_sources(rows: &mut [LineWithLinksAndMeta], steps: Vec<(usize, Step)>) 
             continue;
         };
         for (_, _, meta) in rows.get_mut(start..end).into_iter().flatten() {
+            meta.source = Some(Arc::clone(&line));
+        }
+    }
+    for (next, fences) in empty {
+        add_empty_block(rows, next, fences);
+    }
+}
+
+/// Keep the fences of an empty block with the line of the row above `next`, whatever drew it.
+fn add_empty_block(rows: &mut [LineWithLinksAndMeta], next: usize, fences: [String; 2]) {
+    let above = next.checked_sub(1).and_then(|row| rows.get(row));
+    let Some(old) = above.and_then(|(_, _, meta)| meta.source.clone()) else {
+        return;
+    };
+    let mut line = SourceLine::clone(&old);
+    line.empty_after.extend(fences);
+    let line = Arc::new(line);
+    for (_, _, meta) in rows {
+        if meta.source.as_ref().is_some_and(|s| Arc::ptr_eq(s, &old)) {
             meta.source = Some(Arc::clone(&line));
         }
     }
@@ -171,6 +194,8 @@ pub struct Renderer {
     code: Option<(Arc<Source>, usize)>,
     /// Display column the source starts at (command output is indented).
     start_col: usize,
+    /// Rendering what a command printed.
+    in_output: bool,
     theme: Theme,
 }
 
@@ -181,6 +206,7 @@ impl Renderer {
             fence: None,
             code: None,
             start_col: 0,
+            in_output: false,
             theme: Theme::default(),
         }
     }
@@ -191,6 +217,7 @@ impl Renderer {
             fence: None,
             code: None,
             start_col: 0,
+            in_output: false,
             theme: theme.clone(),
         }
     }
@@ -295,7 +322,8 @@ impl Renderer {
                 continue;
             }
 
-            if self.fence.is_none() {
+            // What a command printed is not a prompt, whatever it starts with.
+            if self.fence.is_none() && !self.in_output {
                 if let Some(((l, links), color)) = prompt_line(line, theme) {
                     prompt_color = Some(color);
                     steps.push((out.len(), from(&prompt_text(original), SourceKind::Text)));
@@ -309,7 +337,7 @@ impl Renderer {
                 // The bar and the tint already mark the block: the closing fence draws nothing.
                 if is_closing_fence(line, open) {
                     self.fence = None;
-                    steps.push((out.len(), Step::Closes(original.to_string())));
+                    steps.push((out.len(), Step::Closes(safe_text(original))));
                 } else {
                     steps.push((out.len(), from(original, SourceKind::Code)));
                     let at = self.code.as_mut().map(|(source, next)| {
@@ -362,7 +390,7 @@ impl Renderer {
                 });
                 // Only a named language gets a header row; the fence itself is never drawn.
                 if lang.is_empty() {
-                    steps.push((out.len(), Step::Opens(original.to_string())));
+                    steps.push((out.len(), Step::Opens(safe_text(original))));
                 } else {
                     steps.push((out.len(), from(original, SourceKind::Fence)));
                     out.push((
@@ -394,9 +422,8 @@ impl Renderer {
                     j += 1;
                 }
                 steps.push((out.len(), Step::Done));
-                let mut table = render_table(&block, sep_line, width, theme);
-                name_table_sources(&mut table, raw.get(i..j).unwrap_or(&[]));
-                out.extend(table.into_iter().map(|(_, row)| row));
+                let source = raw.get(i..j).unwrap_or(&[]);
+                out.extend(render_table(&block, sep_line, source, width, theme));
                 i = j;
                 continue;
             }
@@ -404,7 +431,13 @@ impl Renderer {
             let text = crate::app::strip_thought_prefix(original).unwrap_or(original);
             steps.push((out.len(), from(text, SourceKind::Text)));
             let (l, links) = render_line_with_links(line, width, theme);
-            out.push((l, links, WrapRowMeta::default()));
+            // The mark of a thought is drawn like a gutter, not part of its text.
+            let meta = WrapRowMeta {
+                content_col_start: crate::app::strip_thought_prefix(line)
+                    .map_or(0, |_| UnicodeWidthStr::width(THOUGHT_MARK)),
+                ..WrapRowMeta::default()
+            };
+            out.push((l, links, meta));
             i += 1;
         }
         attach_sources(&mut out, steps);
@@ -454,6 +487,7 @@ fn command_output_lines(
     let indent = gutter.chars().count();
     let mut renderer = Renderer::with_theme(theme);
     renderer.start_col = UnicodeWidthStr::width(gutter);
+    renderer.in_output = true;
     renderer
         .render_shown(
             &block
@@ -526,6 +560,9 @@ fn prompt_row(color: Color) -> WrapRowMeta {
     }
 }
 
+/// Drawn before a thought.
+const THOUGHT_MARK: &str = "· ";
+
 fn render_line_with_links(
     line: &str,
     width: usize,
@@ -536,7 +573,7 @@ fn render_line_with_links(
     }
     if let Some(rest) = crate::app::strip_thought_prefix(line) {
         let thought = crate::ui::meta(theme).add_modifier(Modifier::ITALIC);
-        return prefixed_with_links("· ", rest, theme.muted, thought, theme);
+        return prefixed_with_links(THOUGHT_MARK, rest, theme.muted, thought, theme);
     }
     if let Some(rest) = line.strip_prefix("▸ ") {
         return tool_line_with_links(rest, theme);
@@ -955,24 +992,23 @@ fn truncate_spans(spans: Vec<Span<'static>>, max: usize, theme: &Theme) -> Vec<S
     out
 }
 
-/// Name the source line of every table row. `raw` are the lines of the table.
-fn name_table_sources(table: &mut [(Option<usize>, LineWithLinksAndMeta)], raw: &[&str]) {
-    let lines: Vec<Arc<SourceLine>> = raw
-        .iter()
-        .map(|line| Arc::new(SourceLine::new(line, SourceKind::Text)))
-        .collect();
-    for (line, (_, _, meta)) in table {
-        meta.source = line.and_then(|i| lines.get(i)).cloned();
-    }
-}
-
-/// The rows of a table, each with the index of its line in the table source.
+/// The rows of a table. `raw` are the lines of its source, the separator included, which the rows
+/// name as theirs.
 fn render_table<S: AsRef<str>>(
     rows: &[S],
     sep: &str,
+    raw: &[&str],
     width: usize,
     theme: &Theme,
-) -> Vec<(Option<usize>, LineWithLinksAndMeta)> {
+) -> Vec<LineWithLinksAndMeta> {
+    let sources: Vec<Arc<SourceLine>> = raw
+        .iter()
+        .map(|line| Arc::new(SourceLine::new(line, SourceKind::Text)))
+        .collect();
+    let from = |line: usize, (drawn, links, meta): LineWithLinksAndMeta| {
+        let source = sources.get(line).cloned();
+        (drawn, links, WrapRowMeta { source, ..meta })
+    };
     let header = rows
         .first()
         .map_or_else(Vec::new, |r| split_row(r.as_ref()));
@@ -1053,15 +1089,15 @@ fn render_table<S: AsRef<str>>(
             },
         )
     };
-    let mut out: Vec<(Option<usize>, LineWithLinksAndMeta)> =
-        head_lines.into_iter().map(|l| (Some(0), row(l))).collect();
-    out.push((Some(1), separator(false)));
+    let mut out: Vec<LineWithLinksAndMeta> =
+        head_lines.into_iter().map(|l| from(0, row(l))).collect();
+    out.push(from(1, separator(false)));
     for (i, lines) in body_lines.into_iter().enumerate() {
         if multiline && i > 0 {
-            out.push((None, separator(true)));
+            out.push(separator(true));
         }
         let source = i.saturating_add(2);
-        out.extend(lines.into_iter().map(|l| (Some(source), row(l))));
+        out.extend(lines.into_iter().map(|l| from(source, row(l))));
     }
     out
 }

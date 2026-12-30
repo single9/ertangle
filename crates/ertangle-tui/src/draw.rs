@@ -3051,6 +3051,7 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
             && !in_p
             && buf.get(abs - 1).is_some_and(|l| l.trim().is_empty())
             && !buf.get(abs).is_some_and(|l| l.starts_with("  ✓"))
+            && !starts_empty_block(buf, abs)
         {
             return abs;
         }
@@ -3081,7 +3082,7 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
         if prev.starts_with(output) && next.starts_with(output) {
             continue;
         }
-        if next.starts_with("  ✓") {
+        if next.starts_with("  ✓") || starts_empty_block(buf, abs) {
             continue;
         }
         if crate::markdown::is_table_row(prev) || crate::markdown::is_table_sep(prev) {
@@ -3095,6 +3096,18 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
     }
 
     start
+}
+
+/// Whether an empty unnamed code block starts at line `at`. It draws nothing, so its fences are
+/// kept with the line above, which has to be in the same slice.
+fn starts_empty_block(buf: &std::collections::VecDeque<String>, at: usize) -> bool {
+    let open = buf.get(at).and_then(|line| markdown::open_fence(line));
+    open.is_some_and(|(open, lang)| {
+        lang.is_empty()
+            && buf
+                .get(at.saturating_add(1))
+                .is_some_and(|line| markdown::is_closing_fence(line, open))
+    })
 }
 
 /// Tool calls and folded rows (`▸ ...`) and results (`  ✓ ...` / `  ✗ ...`), coloured.

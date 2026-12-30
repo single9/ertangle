@@ -586,45 +586,26 @@ pub(crate) fn selection_text(app: &App) -> String {
 }
 
 /// Group the selected rows by the line they were drawn from. Rows of one wrapped line are joined
-/// again, and rows that only add spacing are left out.
+/// again, and rows that only add spacing are left out. A table row that wraps into several rows
+/// keeps one line for each of them in its shown text.
 fn selected_lines(
     cache: &crate::app::MdCache,
-    ((l0, c0), (l1, c1)): ((usize, usize), (usize, usize)),
+    sel: ((usize, usize), (usize, usize)),
 ) -> Vec<SelectedLine<'_>> {
-    let source_at = |row: Option<usize>| {
-        row.and_then(|row| cache.row_meta.get(row))
-            .and_then(|meta| meta.source.as_ref())
-    };
+    let ((l0, _), (l1, _)) = sel;
     let mut out: Vec<SelectedLine<'_>> = Vec::new();
-    let rows = cache.lines.iter().enumerate();
-    for (i, line) in rows.take(l1.saturating_add(1)).skip(l0) {
+    for i in l0..cache.lines.len().min(l1.saturating_add(1)) {
         let meta = cache.row_meta.get(i);
         if meta.is_some_and(|m| m.spacer) {
             continue;
         }
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        // Without the bar or gutter before the text and the padding after it.
-        let start = meta.map_or(0, |m| m.content_col_start);
-        let end = meta.and_then(|m| m.content_col_end).unwrap_or(usize::MAX);
-        let from = if i == l0 { c0.max(start) } else { start };
-        let to = if i == l1 {
-            c1.saturating_add(1).min(end)
-        } else {
-            end
+        let Some((shown, full)) = selected_part(cache, i, sel) else {
+            continue;
         };
-        let shown = slice_display(&text, from, to);
-
         let source = meta.and_then(|m| m.source.as_ref());
-        let same = |other: Option<&Arc<SourceLine>>| matches!((source, other), (Some(a), Some(b)) if Arc::ptr_eq(a, b));
-        let blank = |from, to| slice_display(&text, from, to).trim().is_empty();
-        let full = blank(start, from)
-            && blank(to, end)
-            && !(i == l0 && same(source_at(i.checked_sub(1))))
-            && !(i == l1 && same(source_at(i.checked_add(1))));
-
         let continued = meta.is_some_and(|m| m.soft_wrap);
         match out.last_mut() {
-            Some(last) if continued || same(last.source) => {
+            Some(last) if continued || same_line(last.source, source) => {
                 last.full &= full;
                 match last.shown.last_mut().filter(|_| continued) {
                     Some(row) => row.push_str(&shown),
@@ -641,22 +622,78 @@ fn selected_lines(
     out
 }
 
+fn same_line(a: Option<&Arc<SourceLine>>, b: Option<&Arc<SourceLine>>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+}
+
+/// The selected text of row `i`, and whether the selection leaves nothing of its line out there.
+fn selected_part(
+    cache: &crate::app::MdCache,
+    i: usize,
+    ((l0, c0), (l1, c1)): ((usize, usize), (usize, usize)),
+) -> Option<(String, bool)> {
+    let line = cache.lines.get(i)?;
+    let meta = cache.row_meta.get(i);
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    // Without the bar or gutter before the text and the padding after it.
+    let start = meta.map_or(0, |m| m.content_col_start);
+    let end = meta.and_then(|m| m.content_col_end).unwrap_or(usize::MAX);
+    let from = if i == l0 { c0.max(start) } else { start };
+    let to = if i == l1 {
+        c1.saturating_add(1).min(end)
+    } else {
+        end
+    };
+    let (from, to) = whole_graphemes(&text, from, to);
+
+    let source = meta.and_then(|m| m.source.as_ref());
+    let shares = |row: Option<usize>| {
+        let other = row.and_then(|row| cache.row_meta.get(row));
+        same_line(source, other.and_then(|m| m.source.as_ref()))
+    };
+    let blank = |from, to| slice_display(&text, from, to).trim().is_empty();
+    let full = blank(start, from)
+        && blank(to, end)
+        && !(i == l0 && shares(i.checked_sub(1)))
+        && !(i == l1 && shares(i.checked_add(1)));
+    Some((slice_display(&text, from, to), full))
+}
+
+/// Widen `from..to` so that it does not cut a wide character in half.
+fn whole_graphemes(text: &str, from: usize, to: usize) -> (usize, usize) {
+    let (mut first, mut last) = (from, to);
+    let mut col = 0usize;
+    for (_, _, width) in crate::columns::graphemes(text) {
+        let next = col.saturating_add(width);
+        if col < from && from < next {
+            first = col;
+        }
+        if col < to && to < next {
+            last = next;
+        }
+        col = next;
+    }
+    (first, last)
+}
+
 fn join_selected(lines: &[SelectedLine<'_>]) -> String {
     let count = lines.len();
     // Code selected on its own is copied without the fences around it.
     let only_code = lines.iter().enumerate().all(|(i, line)| {
+        let last = i.saturating_add(1) == count;
         line.source.is_some_and(|s| {
             s.kind == SourceKind::Code
                 && (i == 0 || s.opens.is_none())
-                && (i.saturating_add(1) == count || s.closes.is_none())
+                && (last || (s.closes.is_none() && s.empty_after.is_empty()))
         })
     });
     let mut out: Vec<String> = Vec::new();
     // A closing fence is only copied after the one that opens its block.
     let mut open = false;
     for (i, line) in lines.iter().enumerate() {
-        let source = line.source.filter(|_| !only_code);
-        let opens = source.and_then(|s| s.opens.as_ref());
+        let followed = i.saturating_add(1) < count;
+        let fenced = line.source.filter(|_| !only_code);
+        let opens = fenced.and_then(|s| s.opens.as_ref());
         if let Some(fence) = opens.filter(|_| line.full || i > 0) {
             out.push(fence.clone());
             open = true;
@@ -668,11 +705,14 @@ fn join_selected(lines: &[SelectedLine<'_>]) -> String {
             }
             None => out.extend(line.shown.iter().map(|row| row.trim_end().to_string())),
         }
-        let closes = source.and_then(|s| s.closes.as_ref());
-        if let Some(fence) = closes.filter(|_| line.full || i.saturating_add(1) < count) {
+        let closes = fenced.and_then(|s| s.closes.as_ref());
+        if let Some(fence) = closes.filter(|_| line.full || followed) {
             if std::mem::take(&mut open) {
                 out.push(fence.clone());
             }
+        }
+        if let Some(source) = fenced.filter(|_| followed) {
+            out.extend(source.empty_after.iter().cloned());
         }
     }
     while out.last().is_some_and(|l| l.trim().is_empty()) {

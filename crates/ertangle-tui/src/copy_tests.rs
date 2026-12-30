@@ -260,3 +260,98 @@ fn fenced_command_output_streamed_is_the_same_as_at_once() {
     let whole = format!("/x\n{}\nreply 0\n", output.join("\n"));
     assert!(text.starts_with(&whole), "{text}");
 }
+
+/// Copy between two display columns of the first row.
+fn columns(app: &mut App, from: usize, to: usize) -> String {
+    app.selection = Some(((0, from), (0, to)));
+    selection_text(app)
+}
+
+#[test]
+fn either_half_of_a_wide_character_selects_it() {
+    let mut app = drawn(&["**你好**"], 120);
+    for (from, to) in [(0, 2), (0, 3), (1, 2), (1, 3)] {
+        assert_eq!(columns(&mut app, from, to), "**你好**", "{from}..{to}");
+    }
+    assert_eq!(columns(&mut app, 0, 1), "你");
+    assert_eq!(columns(&mut app, 3, 3), "好");
+
+    let mut app = drawn(&["，**x**。"], 120);
+    assert_eq!(columns(&mut app, 1, 3), "，**x**。");
+    assert_eq!(columns(&mut app, 2, 4), "x。");
+}
+
+fn with_thoughts(lines: &[&str], width: u16) -> App {
+    let mut app = drawn(lines, width);
+    app.show_thoughts = true;
+    app.md_cache = None;
+    let _ = render_size(&mut app, width, 60);
+    app
+}
+
+#[test]
+fn the_mark_of_a_thought_is_not_part_of_its_text() {
+    let line = format!(
+        "⋯ **think** {}[end](https://example.com/x)",
+        "more ".repeat(30)
+    );
+    let mut app = with_thoughts(&[&line], 100);
+    assert!(rows(&app).len() > 1);
+    assert_eq!(copy(&mut app, "think", "end"), line["⋯ ".len()..]);
+    let part = copy(&mut app, "hink", "more");
+    assert!(part.starts_with("hink more"), "{part}");
+    app.selection = Some(((0, 0), (0, 6)));
+    assert_eq!(selection_text(&app), "think");
+
+    // The link is still where it is drawn.
+    let (row, col) = at(&app, "end");
+    let links = app
+        .md_cache
+        .as_ref()
+        .map_or(&[][..], |c| c.links.as_slice());
+    assert!(
+        links
+            .iter()
+            .any(|l| l.line == row && l.col_start == col && l.col_end == col + 3),
+        "{links:?}"
+    );
+
+    let mut app = with_thoughts(&["⎿ ⋯ **deep**"], 100);
+    assert_eq!(copy_all(&mut app), "**deep**");
+    app.selection = Some(((0, 0), (0, 6)));
+    assert_eq!(selection_text(&app), "dee");
+}
+
+#[test]
+fn an_empty_block_between_selected_lines_keeps_its_fences() {
+    let table = [
+        "before", "```", "```", "| a |", "|---|", "```", "```", "after",
+    ];
+    let mut app = drawn(&table, 120);
+    assert_eq!(copy_all(&mut app), table.join("\n"));
+    assert_eq!(
+        copy(&mut app, "fore", "after"),
+        "fore\n```\n```\n| a |\n|---|\n```\n```\nafter"
+    );
+    assert_eq!(copy(&mut app, "before", "before"), "before");
+    assert_eq!(copy(&mut app, "after", "after"), "after");
+
+    let code = ["```", "one", "```", "```", "```", "two"];
+    let mut app = drawn(&code, 120);
+    assert_eq!(copy_all(&mut app), code.join("\n"));
+}
+
+#[test]
+fn fences_are_copied_without_control_characters() {
+    let mut app = drawn(&["```\x1b[31m\r", "one", "```\r", "end"], 120);
+    assert_eq!(copy_all(&mut app), "```\none\n```\nend");
+}
+
+#[test]
+fn command_output_that_looks_like_a_prompt_is_copied_as_printed() {
+    let mut app = drawn(&["⎿ ❯ make", "⎿ » [x] y"], 120);
+    assert_eq!(copy_all(&mut app), "❯ make\n» [x] y");
+    assert_eq!(copy(&mut app, "make", "make"), "make");
+    app.selection = Some(((0, 0), (0, 3)));
+    assert_eq!(selection_text(&app), "❯");
+}

@@ -165,6 +165,8 @@ pub(crate) fn copy_both_ways(
 ) -> io::Result<ClipBackend> {
     let mut send = || terminal.write_all(sequence).and_then(|()| terminal.flush());
     let sent = (sequence.len() <= OSC52_NOTICE_MAX).then(&mut send);
+    // With a native copy the sequence only makes the terminal show its notice, so failing to
+    // write it loses nothing.
     if let Some(backend) = native() {
         return Ok(backend);
     }
@@ -331,17 +333,19 @@ pub(crate) fn copy_main_pane(app: &mut App, message: Option<usize>) {
 
 #[cfg(test)]
 mod tests {
-    struct Terminal {
-        written: Vec<u8>,
+    use std::cell::Cell;
+
+    struct Terminal<'a> {
+        written: &'a Cell<usize>,
         broken: bool,
     }
 
-    impl std::io::Write for Terminal {
+    impl std::io::Write for Terminal<'_> {
         fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
             if self.broken {
                 return Err(std::io::ErrorKind::BrokenPipe.into());
             }
-            self.written.extend_from_slice(data);
+            self.written.set(self.written.get() + data.len());
             Ok(data.len())
         }
 
@@ -350,40 +354,45 @@ mod tests {
         }
     }
 
-    /// Outcome of a copy and what reached the terminal, before the native tool ran and in all.
+    /// Outcome of a copy, and the bytes the terminal had when the native tool ran and in the end.
     fn both_ways(
         len: usize,
         broken: bool,
         native: Option<ClipBackend>,
-    ) -> (Option<ClipBackend>, usize) {
+    ) -> (Option<ClipBackend>, usize, usize) {
         let sequence = vec![b'x'; len];
+        let written = Cell::new(0);
         let mut terminal = Terminal {
-            written: Vec::new(),
+            written: &written,
             broken,
         };
-        let backend = copy_both_ways(&sequence, &mut terminal, || native).ok();
-        (backend, terminal.written.len())
+        let mut before = 0;
+        let backend = copy_both_ways(&sequence, &mut terminal, || {
+            before = written.get();
+            native
+        });
+        (backend.ok(), before, written.get())
     }
 
     #[test]
     fn copy_both_ways_notifies_the_terminal_and_uses_the_native_tool() {
         let tool = Some(ClipBackend::Xclip);
         let osc = Some(ClipBackend::Osc52);
-        assert_eq!(both_ways(10, false, tool), (tool, 10));
-        assert_eq!(both_ways(10, false, None), (osc, 10));
-        assert_eq!(both_ways(10, true, tool), (tool, 0));
-        assert_eq!(both_ways(10, true, None), (None, 0));
+        assert_eq!(both_ways(10, false, tool), (tool, 10, 10));
+        assert_eq!(both_ways(10, false, None), (osc, 10, 10));
+        assert_eq!(both_ways(10, true, tool), (tool, 0, 0));
+        assert_eq!(both_ways(10, true, None), (None, 0, 0));
     }
 
     #[test]
     fn copy_both_ways_sends_a_long_sequence_only_without_a_native_tool() {
         let tool = Some(ClipBackend::Xclip);
         let max = OSC52_NOTICE_MAX;
-        assert_eq!(both_ways(max, false, tool), (tool, max));
-        assert_eq!(both_ways(max + 1, false, tool), (tool, 0));
+        assert_eq!(both_ways(max, false, tool), (tool, max, max));
+        assert_eq!(both_ways(max + 1, false, tool), (tool, 0, 0));
         assert_eq!(
             both_ways(max + 1, false, None),
-            (Some(ClipBackend::Osc52), max + 1)
+            (Some(ClipBackend::Osc52), 0, max + 1)
         );
     }
 
