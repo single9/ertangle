@@ -476,6 +476,9 @@ pub(crate) struct App {
     pub(crate) handoff_from: Option<SessionId>,
     /// `@` file suggestions: previous query and selected index.
     pub(crate) at_sel: (String, usize),
+    /// Row the user moved to in the `/` command list, with the name typed then. `None` while the
+    /// first row is selected by default.
+    pub(crate) slash_sel: Option<(String, usize)>,
     /// Effort variants for the chosen model (Antigravity: effort is a model id suffix).
     pub(crate) spawn_variants: Vec<String>,
     /// Current path in the Space menu.
@@ -817,6 +820,7 @@ impl App {
             settings: None,
             handoff_from: None,
             at_sel: (String::new(), 0),
+            slash_sel: None,
             spawn_variants: Vec::new(),
             menu_path: Vec::new(),
             picker: None,

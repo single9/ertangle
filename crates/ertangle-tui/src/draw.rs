@@ -344,10 +344,9 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
     if hints.is_empty() {
         return;
     }
-    let shown = hints
-        .len()
-        .min(input_area.y.saturating_sub(2) as usize)
-        .min(12);
+    let selected = crate::commands::slash_list(app).map(|list| list.selected);
+    let max_rows = usize::from(input_area.y.saturating_sub(2)).min(12);
+    let (offset, shown) = suggestion_window(selected.unwrap_or(0), hints.len(), max_rows);
     let name_w = hints.iter().map(|(n, _)| n.len()).max().unwrap_or(4);
     let text_w = hints
         .iter()
@@ -355,7 +354,13 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
         .max()
         .unwrap_or(20);
     let title = if app.on_slash_side() {
-        crate::commands::slash_line_title(app)
+        let title = crate::commands::slash_line_title(app);
+        match selected {
+            Some(sel) if hints.len() > shown => {
+                format!("{title}({}/{}) ", sel + 1, hints.len())
+            }
+            _ => title,
+        }
     } else {
         tr!(" ertangle 命令 ")
     };
@@ -371,19 +376,24 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
     };
     let h = shown as u16 + 2;
     let area = Rect::new(f.area().x, input_area.y.saturating_sub(h), w, h);
+    let row_w = usize::from(w.saturating_sub(2));
     let lines: Vec<Line> = hints
         .iter()
+        .enumerate()
+        .skip(offset)
         .take(shown)
-        .map(|(n, d)| {
-            Line::from(vec![
-                Span::styled(
-                    format!(" {n:<name_w$}  "),
-                    Style::default()
-                        .fg(app.theme.warn)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(d.clone(), Style::default().fg(app.theme.label)),
-            ])
+        .map(|(i, (n, d))| {
+            let name = Span::styled(
+                format!("{n:<name_w$}  "),
+                Style::default()
+                    .fg(app.theme.warn)
+                    .add_modifier(Modifier::BOLD),
+            );
+            let desc = Span::styled(d.clone(), Style::default().fg(app.theme.label));
+            match selected {
+                Some(sel) => crate::ui::select_row(vec![name, desc], i == sel, row_w, &app.theme),
+                None => Line::from(vec![Span::raw(" "), name, desc]),
+            }
         })
         .collect();
     clear_overlay(f, area, &app.theme);
@@ -393,21 +403,13 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
     );
 }
 
-/// Compute the visible window `(sel, offset, shown)` for the `@` file-suggestion overlay.
-fn suggestion_window(app: &App, total: usize, max_rows: usize) -> (usize, usize, usize) {
-    let current_tok = crate::attach::current_at_token(&app.input, app.input_cursor)
-        .map(|(_, t)| t)
-        .unwrap_or_default();
-    let sel = if app.at_sel.0 == current_tok {
-        app.at_sel.1.min(total.saturating_sub(1))
-    } else {
-        0
-    };
+/// The visible window `(offset, shown)` of a suggestion list with `sel` selected.
+fn suggestion_window(sel: usize, total: usize, max_rows: usize) -> (usize, usize) {
     let shown = total.min(max_rows);
     let offset = sel
         .saturating_sub(shown / 2)
         .min(total.saturating_sub(shown));
-    (sel, offset, shown)
+    (offset, shown)
 }
 
 /// `@` file-suggestion overlay: anchored above-left of the input box, supporting directory browsing and fuzzy search scrolling.
@@ -417,7 +419,15 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
     };
     let total = cands.len();
     let max_rows = (input_area.y.saturating_sub(2) as usize).clamp(1, 12);
-    let (sel, offset, shown) = suggestion_window(app, total, max_rows);
+    let current_tok = crate::attach::current_at_token(&app.input, app.input_cursor)
+        .map(|(_, t)| t)
+        .unwrap_or_default();
+    let sel = if app.at_sel.0 == current_tok {
+        app.at_sel.1.min(total.saturating_sub(1))
+    } else {
+        0
+    };
+    let (offset, shown) = suggestion_window(sel, total, max_rows);
     let visible: Vec<(usize, &String)> =
         cands.iter().enumerate().skip(offset).take(shown).collect();
     let text_w = visible

@@ -3581,7 +3581,7 @@ fn slash_lists_only_the_agents_commands() {
     press(&mut app, &mut w, '/');
     assert_eq!((app.mode, app.input.as_str()), (Mode::Prompt, "/"));
     let kind = app.state.sessions["ses_test"].kind.id().to_string();
-    assert!(app.status.contains(&kind), "{}", app.status);
+    assert!(app.status.is_empty(), "{}", app.status);
     app.input = "/co".into();
     let h = crate::commands::line_hints(&app);
     let names: Vec<&str> = h.iter().map(|(n, _)| n.as_str()).collect();
@@ -3589,30 +3589,12 @@ fn slash_lists_only_the_agents_commands() {
     assert!(h.iter().all(|(_, d)| d.contains(&kind)), "{h:?}");
     app.input = "/".into();
     assert_eq!(crate::commands::line_hints(&app).len(), 3);
-    // Tab: unique completion, common prefix with candidates, and ertangle names are not offered.
-    app.input = "/compa".into();
-    crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "/compact ");
-    app.input = "/co".into();
-    crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "/co");
-    assert!(
-        app.status.contains("compact") && app.status.contains("context"),
-        "{}",
-        app.status
-    );
-    app.input = "/cop".into();
-    crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "/cop", "ertangle's copy is not an agent command");
     // The prompt and the hint box title name the side and the agent.
     app.input = "/co".into();
     let text = render(&mut app);
     assert!(text.contains(" › /co"), "slash prompt: {text}");
     let squashed = text.replace(' ', "");
-    assert!(
-        squashed.contains(&format!("╭{kind}指令(Tab自動完成)╮")),
-        "{text}"
-    );
+    assert!(squashed.contains(&format!("╭{kind}指令─")), "{text}");
     assert!(!squashed.contains("ertangle命令"), "{text}");
 }
 
@@ -16641,4 +16623,154 @@ fn question_hints_follow_the_kind_of_question() {
     let first = qpick_q("qst_a", false, false, Some("g"));
     crate::menu::start_question_picker(&mut app, &first);
     assert!(has(&app, "Ctrl+S 跳過此題"));
+}
+
+/// A `/` prompt with `text` typed, in a session that reported `cmds`.
+fn slash_app(cmds: &[&str], text: &str) -> App {
+    let mut app = sample_app(&[]);
+    app.state.apply(&ertangle_core::Record {
+        seq: 1,
+        ts: 1,
+        event: ertangle_core::Event::SessionCommands {
+            session: "ses_test".into(),
+            commands: cmds.iter().map(|c| c.to_string()).collect(),
+        },
+    });
+    app.selected = 0;
+    app.start_prompt();
+    app.input = text.into();
+    app.input_cursor = text.chars().count();
+    app
+}
+
+fn slash_names(app: &App) -> Vec<String> {
+    crate::commands::slash_list(app).map_or_else(Vec::new, |list| list.names)
+}
+
+const CMDS: &[&str] = &["clear", "compact", "cost", "foo:bar"];
+
+#[test]
+fn slash_matches_ignore_case_and_list_prefixes_first() {
+    let app = slash_app(&["foo:compact", "Compact", "model"], "/com");
+    assert_eq!(slash_names(&app), ["Compact", "foo:compact"]);
+    assert_eq!(slash_names(&slash_app(CMDS, "/pact")), ["compact"]);
+    assert_eq!(slash_names(&slash_app(CMDS, "/bar")), ["foo:bar"]);
+    // The exact name comes first, so it is the row selected by default.
+    let app = slash_app(&["model-x", "model"], "/model");
+    assert_eq!(slash_names(&app), ["model", "model-x"]);
+}
+
+#[test]
+fn a_half_typed_command_is_completed_and_never_sent() {
+    let mut app = slash_app(CMDS, "/cl");
+    let (mut w, peer) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.input, "/clear ");
+    assert!(sent_prompt_texts(&peer).is_empty());
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(sent_prompt_texts(&peer), ["/clear"]);
+}
+
+#[test]
+fn enter_sends_an_exact_command_unless_the_selection_moved() {
+    let (mut w, peer) = pair_writer();
+    let mut app = slash_app(CMDS, "/cost");
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(sent_prompt_texts(&peer), ["/cost"]);
+
+    let mut app = slash_app(&["model", "model-x"], "/model");
+    key(&mut app, &mut w, KeyCode::Down);
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.input, "/model-x ");
+    assert!(sent_prompt_texts(&peer).is_empty());
+
+    // Moving away and back is a choice too.
+    let mut app = slash_app(&["model", "model-x"], "/model");
+    key(&mut app, &mut w, KeyCode::Down);
+    key(&mut app, &mut w, KeyCode::Up);
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.input, "/model ");
+    assert!(sent_prompt_texts(&peer).is_empty());
+}
+
+#[test]
+fn enter_without_a_match_and_with_two_slashes_sends_as_typed() {
+    let (mut w, peer) = pair_writer();
+    for text in ["/nope", "//cl"] {
+        let mut app = slash_app(CMDS, text);
+        assert!(slash_names(&app).is_empty(), "{text}");
+        key(&mut app, &mut w, KeyCode::Enter);
+    }
+    assert_eq!(sent_prompt_texts(&peer), ["/nope", "/cl"]);
+}
+
+#[test]
+fn slash_arrows_wrap_and_the_selection_resets_with_the_name() {
+    let mut app = slash_app(CMDS, "/c");
+    let (mut w, _peer) = pair_writer();
+    let selected = |app: &App| crate::commands::slash_list(app).unwrap().selected;
+    assert_eq!(selected(&app), 0);
+    key(&mut app, &mut w, KeyCode::Up);
+    assert_eq!(selected(&app), slash_names(&app).len() - 1);
+    key(&mut app, &mut w, KeyCode::Down);
+    assert_eq!(selected(&app), 0);
+    let ctrl = |app: &mut App, w: &mut HostRouter, c| {
+        handle_key(
+            app,
+            w,
+            KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL),
+        )
+        .unwrap();
+    };
+    ctrl(&mut app, &mut w, 'n');
+    assert_eq!(selected(&app), 1);
+    ctrl(&mut app, &mut w, 'p');
+    ctrl(&mut app, &mut w, 'n');
+    press(&mut app, &mut w, 'o');
+    assert_eq!(selected(&app), 0);
+    key(&mut app, &mut w, KeyCode::Backspace);
+    assert_eq!(selected(&app), 0);
+    key(&mut app, &mut w, KeyCode::Down);
+    key(&mut app, &mut w, KeyCode::Tab);
+    assert_eq!(app.input, "/compact ");
+}
+
+#[test]
+fn a_recalled_slash_entry_does_not_trap_the_arrows() {
+    let mut app = slash_app(CMDS, "");
+    app.prompt_history.push_unsent("older");
+    app.prompt_history.push_unsent("/c");
+    let (mut w, _peer) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Up);
+    assert_eq!(app.input, "/c");
+    assert!(slash_names(&app).is_empty());
+    assert!(crate::commands::line_hints(&app).is_empty());
+    key(&mut app, &mut w, KeyCode::Up);
+    assert_eq!(app.input, "older");
+    key(&mut app, &mut w, KeyCode::Down);
+    assert_eq!(app.input, "/c");
+    // Editing it opens the list again.
+    press(&mut app, &mut w, 'o');
+    assert_eq!(slash_names(&app), ["compact", "cost"]);
+}
+
+#[test]
+fn slash_hints_say_what_enter_does() {
+    let hints = |text| crate::hints::current(&slash_app(CMDS, text)).join(" · ");
+    assert_eq!(hints("/cl"), "Enter/Tab 選用 · ↑↓ 選 · Esc 離開");
+    assert_eq!(hints("/clear"), "Enter 送出 · Tab 選用 · ↑↓ 選 · Esc 離開");
+    assert!(hints("/nope").starts_with("Enter 送出"));
+}
+
+#[test]
+fn the_slash_list_scrolls_with_a_position_in_the_title() {
+    let cmds: Vec<String> = (0..30).map(|i| format!("cmd{i:02}")).collect();
+    let cmds: Vec<&str> = cmds.iter().map(String::as_str).collect();
+    let mut app = slash_app(&cmds, "/");
+    let (mut w, _peer) = pair_writer();
+    let (_, text) = render_size(&mut app, 80, 24);
+    assert!(text.contains("(1/30)") && !text.contains("cmd29"), "{text}");
+    key(&mut app, &mut w, KeyCode::Up);
+    let (_, text) = render_size(&mut app, 80, 24);
+    assert!(text.contains("(30/30)") && text.contains("cmd29"), "{text}");
 }

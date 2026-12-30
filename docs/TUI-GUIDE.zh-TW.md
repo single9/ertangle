@@ -158,7 +158,7 @@
 | --- | --- |
 | `Space` | 開啟 **Which-key 選單** (`s` Session、`g` Git、`v` 視圖、`m` 訊息、`d` 系統：`Space d Q` 關閉 Daemon 並離開、`Space d R` 重啟、`Space d U` 更新 ertangle，`?` 說明) |
 | `:` | 在最底列開啟 ertangle **命令列** (支援 `Tab` 自動完成) |
-| `/` | 開啟輸入框並填入 `/`，執行所選 Session 的 Agent 自己的**斜線指令** (支援 `Tab` 自動完成)，原有草稿會保留 |
+| `/` | 開啟輸入框並填入 `/`，執行所選 Session 的 Agent 自己的**斜線指令** (以 `↑`／`↓` 選取)，原有草稿會保留 |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
 | `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞，支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度，在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用已知的遠端工作目錄) |
 | `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由)。在已達用量上限的 Session (`⊘`) 上會開啟選單，可調高上限並繼續、交接或結束 |
@@ -326,7 +326,7 @@ Shell 指令 (`!<cmd>`) 不會移動。`@file` 仍會指向原專案的檔案。
 - `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`，省略目標時會開啟自動偵測選擇器)
 - `:shutdown` — 關閉 Daemon 與所有執行中的 Agent (需以 `:shutdown!` 確認)
 
-**Agent 指令**：按 `/` 開啟輸入框並填入 `/`，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣，提示與 `Tab` 自動完成相同。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)。`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)。Claude 指令印出的內容會顯示在 `⎿` 之後。
+**Agent 指令**：按 `/` 開啟輸入框並填入 `/`，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣。清單不分大小寫，先列出開頭相符的名稱，再列出名稱中包含輸入文字的指令。`↑`／`↓` 或 `Ctrl-P`／`Ctrl-N` 移動，`Tab` 把選取的指令填入輸入框。輸入的名稱正好是某個指令且沒有移動選取時，`Enter` 直接送出。否則 `Enter` 只填入指令，再按一次才送出。用 `↑` 取回的歷史紀錄在修改前不會開啟清單。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)。`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)。Claude 指令印出的內容會顯示在 `⎿` 之後。
 
 | 輸入 | 結果 |
 | --- | --- |

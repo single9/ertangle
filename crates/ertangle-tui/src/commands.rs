@@ -1223,18 +1223,16 @@ pub(crate) fn execute_slash(app: &mut App, writer: &mut HostRouter, raw: &str) -
 pub(crate) fn slash_line_status(app: &App) -> String {
     match selected_agent_commands(app) {
         None => tr!("沒有選取的 session，/ 指令會送給選取的 session"),
-        Some((agent, _)) => tr!(
-            "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :",
-            agent = agent
-        ),
+        // The list names the agent, and a status would hide its keys.
+        Some(_) => String::new(),
     }
 }
 
 /// Title of the hint box for agent commands, naming the agent.
 pub(crate) fn slash_line_title(app: &App) -> String {
     match selected_agent_commands(app) {
-        Some((agent, _)) => tr!(" {agent} 指令 (Tab 自動完成) ", agent = agent),
-        None => tr!(" agent 指令 (Tab 自動完成) "),
+        Some((agent, _)) => tr!(" {agent} 指令 ", agent = agent),
+        None => tr!(" agent 指令 "),
     }
 }
 
@@ -1389,10 +1387,78 @@ fn agent_hints(app: &App) -> Vec<(String, String)> {
         )];
     }
     let desc = tr!("{agent} 指令", agent = agent);
-    cmds.iter()
-        .filter(|c| c.starts_with(input))
+    // A recalled entry is walked through with the arrows, so no list opens over it.
+    if app.prompt_history.is_recalled(&app.input) {
+        return Vec::new();
+    }
+    matching_commands(cmds, input)
+        .into_iter()
         .map(|c| (c.clone(), desc.clone()))
         .collect()
+}
+
+/// Commands matching `typed`, ignoring case: the exact name, then names that start with it, then
+/// names that contain it.
+fn matching_commands<'a>(cmds: &'a [String], typed: &str) -> Vec<&'a String> {
+    let needle = typed.to_lowercase();
+    let mut matches: Vec<(u8, &String)> = cmds
+        .iter()
+        .filter_map(|c| {
+            let name = c.to_lowercase();
+            let rank = if c == typed {
+                0
+            } else if name.starts_with(&needle) {
+                1
+            } else if name.contains(&needle) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, c))
+        })
+        .collect();
+    // Stable, so the agent's order holds within a rank.
+    matches.sort_by_key(|(rank, _)| *rank);
+    matches.into_iter().map(|(_, c)| c).collect()
+}
+
+/// The name typed after a single `/`; `//name` and typed arguments have no list.
+pub(crate) fn slash_name(app: &App) -> Option<&str> {
+    let name = app.input.trim_start().strip_prefix('/')?;
+    (app.on_slash_side() && !name.starts_with('/') && !name.contains(char::is_whitespace))
+        .then_some(name)
+}
+
+/// The open list of agent commands the keyboard picks from.
+pub(crate) struct SlashList {
+    pub(crate) names: Vec<String>,
+    pub(crate) selected: usize,
+    /// Whether `Enter` sends the text: it is a reported command and no other row was chosen.
+    pub(crate) sends: bool,
+}
+
+/// `None` when there is nothing to pick.
+pub(crate) fn slash_list(app: &App) -> Option<SlashList> {
+    let typed = slash_name(app)?;
+    let (_, cmds) = selected_agent_commands(app)?;
+    if app.prompt_history.is_recalled(&app.input) {
+        return None;
+    }
+    let names: Vec<String> = matching_commands(cmds, typed)
+        .into_iter()
+        .cloned()
+        .collect();
+    let last = names.len().checked_sub(1)?;
+    let moved = app
+        .slash_sel
+        .as_ref()
+        .filter(|(name, _)| name == typed)
+        .map(|(_, row)| (*row).min(last));
+    Some(SlashList {
+        sends: moved.is_none() && cmds.iter().any(|c| c == typed),
+        selected: moved.unwrap_or(0),
+        names,
+    })
 }
 
 /// Check whether the agent executable exists in PATH (pre-spawn check to avoid leaving a half-created team).

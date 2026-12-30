@@ -158,7 +158,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | --- | --- |
 | `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `d` system: `Space d Q` shuts the daemon down and leaves, `Space d R` restarts it, `Space d U` updates ertangle, `?` help) |
 | `:` | Open the **command line** at the bottom for ertangle commands (supports `Tab` completion) |
-| `/` | Open the input box with `/` typed, for the selected session's own **agent commands** (supports `Tab` completion). A draft is kept |
+| `/` | Open the input box with `/` typed, for the selected session's own **agent commands** (pick one with `↑`/`↓`). A draft is kept |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
 | `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using a known remote cwd) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing). On a session stopped at a usage limit (`⊘`), opens a menu to raise the limit and continue, hand off, or end it |
@@ -326,7 +326,7 @@ Press `:` to open the command line at the bottom of the screen, with `Tab` compl
 - `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)
 - `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)
 
-**Agent commands**: `/` opens the input box with `/` typed and lists only the slash commands the selected session's agent reported. The hint box is titled with the agent (for example `claude command`). Typing `/name` at the start of the prompt input (`i`) works the same way, with the same hints and `Tab` completion. `/name` goes to the selected session unchanged, also when ertangle has a command of the same name (`/model` reaches the agent, `:model` stays ertangle's); `//name` still works. The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter.
+**Agent commands**: `/` opens the input box with `/` typed and lists only the slash commands the selected session's agent reported. The hint box is titled with the agent (for example `claude command`). Typing `/name` at the start of the prompt input (`i`) works the same way. The list ignores case and shows names that start with what you typed first, then names that contain it. `↑`/`↓` or `Ctrl-P`/`Ctrl-N` move, and `Tab` puts the selected command in the box. `Enter` sends when the typed name is exactly a command and you did not move the selection. Otherwise it only fills in the command, and the next `Enter` sends it. A history entry recalled with `↑` opens no list until you edit it. `/name` goes to the selected session unchanged, also when ertangle has a command of the same name (`/model` reaches the agent, `:model` stays ertangle's); `//name` still works. The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter.
 
 | You type | Result |
 | --- | --- |

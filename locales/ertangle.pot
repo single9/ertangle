@@ -4768,15 +4768,11 @@ msgid "沒有選取的 session，/ 指令會送給選取的 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :"
+msgid " {agent} 指令 "
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid " {agent} 指令 (Tab 自動完成) "
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
-msgid " agent 指令 (Tab 自動完成) "
+msgid " agent 指令 "
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
@@ -6091,11 +6087,11 @@ msgstr ""
 msgid "全部"
 msgstr ""
 
-#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
 msgid "Enter 送出"
 msgstr ""
 
-#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
 msgid "Esc 離開"
 msgstr ""
 
@@ -6236,6 +6232,18 @@ msgid "Alt-Enter 再排 (已排 {n} 則)"
 msgstr ""
 
 #: crates/ertangle-tui/src/hints.rs
+msgid "Tab 選用"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter/Tab 選用"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/host_panel.rs
+msgid "↑↓ 選"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
 msgid "@ 附檔"
 msgstr ""
 
@@ -6301,10 +6309,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/hints.rs
 msgid "/ 搜尋"
-msgstr ""
-
-#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/host_panel.rs
-msgid "↑↓ 選"
 msgstr ""
 
 #: crates/ertangle-tui/src/hints.rs

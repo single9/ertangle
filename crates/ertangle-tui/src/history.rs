@@ -114,6 +114,13 @@ impl History {
         (recalled == current).then(|| std::mem::take(&mut self.draft))
     }
 
+    /// Whether `current` is an entry being recalled, not edited since.
+    pub(crate) fn is_recalled(&self, current: &str) -> bool {
+        self.pos
+            .and_then(|i| self.entries.get(i))
+            .is_some_and(|entry| entry == current)
+    }
+
     pub(crate) fn reset(&mut self) {
         self.pos = None;
     }

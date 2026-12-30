@@ -4820,16 +4820,12 @@ msgid "沒有選取的 session，/ 指令會送給選取的 session"
 msgstr "No session selected; / commands go to the selected session"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :"
-msgstr "{agent} commands (Tab to complete), sent to the selected session; use : for ertangle commands"
+msgid " {agent} 指令 "
+msgstr " {agent} commands "
 
 #: crates/ertangle-tui/src/commands.rs
-msgid " {agent} 指令 (Tab 自動完成) "
-msgstr " {agent} commands (Tab to complete) "
-
-#: crates/ertangle-tui/src/commands.rs
-msgid " agent 指令 (Tab 自動完成) "
-msgstr " Agent commands (Tab to complete) "
+msgid " agent 指令 "
+msgstr " agent commands "
 
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
 msgid "開啟資料夾路徑僅支援本機主機"
@@ -6291,6 +6287,18 @@ msgid "Alt-Enter 再排 (已排 {n} 則)"
 msgstr "Alt-Enter queue ({n} queued)"
 
 #: crates/ertangle-tui/src/hints.rs
+msgid "Tab 選用"
+msgstr "Tab pick"
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter/Tab 選用"
+msgstr "Enter/Tab pick"
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/host_panel.rs
+msgid "↑↓ 選"
+msgstr "↑↓ select"
+
+#: crates/ertangle-tui/src/hints.rs
 msgid "@ 附檔"
 msgstr "@ attach"
 
@@ -6357,10 +6365,6 @@ msgstr "Tab/1-9 category"
 #: crates/ertangle-tui/src/hints.rs
 msgid "/ 搜尋"
 msgstr "/ search"
-
-#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/host_panel.rs
-msgid "↑↓ 選"
-msgstr "↑↓ select"
 
 #: crates/ertangle-tui/src/hints.rs
 msgid "Enter 開清單/切換"
@@ -9413,6 +9417,15 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :"
+#~ msgstr "{agent} commands (Tab to complete), sent to the selected session; use : for ertangle commands"
+
+#~ msgid " {agent} 指令 (Tab 自動完成) "
+#~ msgstr " {agent} commands (Tab to complete) "
+
+#~ msgid " agent 指令 (Tab 自動完成) "
+#~ msgstr " Agent commands (Tab to complete) "
 
 #~ msgid " (Tab 切換)"
 #~ msgstr " (Tab toggles)"

@@ -119,6 +119,15 @@ fn prompt_hints(app: &App) -> Vec<String> {
         0 => tr!("Alt-Enter 排隊"),
         n => tr!("Alt-Enter 再排 (已排 {n} 則)", n = n),
     };
+    if let Some(list) = crate::commands::slash_list(app) {
+        let mut hints = if list.sends {
+            vec![tr!("Enter 送出"), tr!("Tab 選用")]
+        } else {
+            vec![tr!("Enter/Tab 選用")]
+        };
+        hints.extend([tr!("↑↓ 選"), tr!("Esc 離開")]);
+        return hints;
+    }
     with_files(
         app,
         vec![

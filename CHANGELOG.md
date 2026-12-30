@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui)* Pick an agent `/` command with the keyboard. The list scrolls, matches anywhere in the name and ignores case, and `Enter` on a half-typed name completes it instead of sending it
 - *(tui)* Move a prompt typed in the wrong session to another one with `Ctrl-T`, `:move` or `Space m v`. A prompt that was already sent is taken back when possible: removed from the queue, or its turn interrupted (T235)
 - *(tui)* Show the project and session that will receive the text at the start of the input box title (T235)
 - *(tui)* Keep an unsent prompt or message with its session. Selecting another session shows that session's own draft, `Esc` leaves the input box without losing the text, and `✎` marks the sessions with a draft (T237)
