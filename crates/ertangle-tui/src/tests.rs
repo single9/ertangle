@@ -615,7 +615,7 @@ fn input_cursor_is_placed_inside_the_box() {
     term.draw(|f| draw(f, &mut app)).unwrap();
     let pos = term.get_cursor_position().unwrap();
     // The input text is on the third-to-last row, between the separator above it and the line
-    // over the status, after the `  ┃ ` bar: origin (4, 37), and the cursor lands after the 2
+    // over the status, after the `  > ` prompt: origin (4, 37), and the cursor lands after the 2
     // CJK chars.
     assert_eq!((pos.x, pos.y), (8, 37));
 }
@@ -3649,7 +3649,7 @@ fn slash_lists_only_the_agents_commands() {
     // The prompt and the hint box title name the side and the agent.
     app.input = "/co".into();
     let text = render(&mut app);
-    assert!(text.contains("  ┃ /co"), "slash prompt: {text}");
+    assert!(text.contains("  > /co"), "slash prompt: {text}");
     let squashed = text.replace(' ', "");
     assert!(squashed.contains(&format!("╭{kind}指令╮")), "{text}");
     assert!(!squashed.contains("ertangle命令"), "{text}");
@@ -14150,8 +14150,8 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     assert_eq!(sep.matches('┴').count(), 1, "{sep}");
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
     let text = row_text(&term, area.y + 1);
-    assert!(text.starts_with("  ┃ "), "{text}");
-    assert!(squash(text.clone()).starts_with("┃按"), "{text}");
+    assert!(text.starts_with("  > "), "{text}");
+    assert!(squash(text.clone()).starts_with(">按"), "{text}");
     assert!(!text.contains('│'), "no box edges: {text}");
 
     // A nudge colours the separator and the prompt with the warning colour.
@@ -14174,7 +14174,7 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     app.input_cursor = 4;
     let (term, _) = render_size(&mut app, 100, 24);
     assert!(row_text(&term, area.y).contains('→'));
-    assert!(row_text(&term, area.y + 1).starts_with("  ┃ help"));
+    assert!(row_text(&term, area.y + 1).starts_with("  > help"));
 
     // The command line is elsewhere, so the box is quiet while it is open.
     app.open_command_line("zzz".into());
@@ -14496,7 +14496,7 @@ fn a_blank_row_separates_the_input_from_the_status() {
     // Bottom up: status, a blank row, the input row, the separator above the input.
     assert!(!row_text(&term, 23).trim().is_empty());
     assert_eq!(row_text(&term, 22).trim(), "");
-    assert!(row_text(&term, 21).contains('┃'), "{}", row_text(&term, 21));
+    assert!(row_text(&term, 21).contains('>'), "{}", row_text(&term, 21));
     let buf = term.backend().buffer();
     assert_eq!(buf[(50, 20)].symbol(), "─");
     assert_ne!(

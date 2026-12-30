@@ -4589,12 +4589,16 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         ..text_area
     };
     let prompt_color = state_color.unwrap_or(theme.muted);
-    let bar = Line::styled(
-        format!("  {}", markdown::BAR),
-        Style::default().fg(prompt_color),
+    // ASCII, so it comes from the same font as the text and sits on its baseline.
+    f.render_widget(
+        Paragraph::new(Line::styled(
+            "  > ",
+            Style::default()
+                .fg(prompt_color)
+                .add_modifier(Modifier::BOLD),
+        )),
+        prompt_area,
     );
-    let bars = vec![bar; usize::from(prompt_area.height)];
-    f.render_widget(Paragraph::new(bars), prompt_area);
     f.render_widget(Paragraph::new(visible).style(style), text_area);
 
     // Place the terminal cursor at the text so IME preedit anchors here.

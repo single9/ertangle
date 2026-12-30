@@ -1640,7 +1640,7 @@ pub fn wrap_line_with_links(
 
 /// The bar in front of every row of a prompt. A box-drawing line fills the whole cell, so it
 /// lines up with text of any font, and the bars of adjacent rows join.
-pub(crate) const BAR: &str = "┃ ";
+const BAR: &str = "┃ ";
 const BAR_WIDTH: usize = 2;
 
 /// Wrap a line to `width` columns including a bar in front of every row.
