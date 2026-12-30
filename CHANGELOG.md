@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 - *(tui)* `Tab` no longer cycles through the views; it returns to Overview from any of them. Open Flow with `F`, Diff with `g`, Worktrees with `Space g w` and Tasks with `Space v k`. The header shows the way back while one is open
 - *(tui)* Give the main screen more room to breathe. Prose is at most 100 columns wide and wraps at words, blank rows set prompts, replies and turns apart on terminals with at least 30 rows, the lines between panels are fainter with space on both sides, the session list is as wide as its names need, and the current project is bold text instead of a filled chip. A wrapped paragraph selected with the mouse is copied as one line
 - *(tui)* Type `:` commands, `f` searches, `Ctrl-K` jumps and pairing codes on the bottom line, with the candidates right above it. The input box is only for talking to an agent now and keeps its height and draft meanwhile. `/` opens it with `/` typed instead of a separate command line, and an existing draft is kept
+- *(tui)* Show the keys of the view or overlay on the bottom line only, dropping whole hints when the screen is narrow, and leave the input box as it was while an overlay is open. The line above the prompt names only who receives it. Help, settings, quota and hosts share one tab style with number keys, scrollbars are thin everywhere, Flow, Diff, Tasks and Worktrees have a blank row under their title, and the ended fold counts failed sessions
 
 ### 🐛 Bug Fixes
 

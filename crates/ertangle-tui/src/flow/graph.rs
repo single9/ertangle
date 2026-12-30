@@ -159,9 +159,21 @@ pub(crate) fn draw_flow_graph(
     model: &FlowModel,
     cursor: usize,
     focused: bool,
+    gap: u16,
     theme: &crate::theme::Theme,
 ) -> bool {
-    draw_flow_graph_titled(f, area, model, cursor, " Flow ", focused, theme)
+    draw_flow_graph_titled(
+        f,
+        area,
+        model,
+        cursor,
+        &super::FlowHead {
+            title: " Flow ",
+            focused,
+            gap,
+        },
+        theme,
+    )
 }
 
 pub(crate) fn draw_flow_graph_titled(
@@ -169,13 +181,12 @@ pub(crate) fn draw_flow_graph_titled(
     area: Rect,
     model: &FlowModel,
     cursor: usize,
-    title: &str,
-    focused: bool,
+    head: &super::FlowHead,
     theme: &crate::theme::Theme,
 ) -> bool {
-    let block = crate::draw::panel_block(theme, false).title(Line::styled(
-        title.to_string(),
-        crate::draw::panel_title_style(theme, focused),
+    let block = crate::draw::view_block(theme, head.gap).title(Line::styled(
+        head.title.to_string(),
+        crate::draw::panel_title_style(theme, head.focused),
     ));
     let inner = block.inner(area);
     if inner.height < 2 || inner.width == 0 {
@@ -197,7 +208,7 @@ pub(crate) fn draw_flow_graph_titled(
     }
     if model.ended_folded > 0 {
         let hint = truncate(
-            &tr::tr!("… {n} 個已結束 (E 顯示)", n = model.ended_folded),
+            &tr::tr!("… {n} 個已結束", n = model.ended_folded),
             graph_area.width as usize,
         );
         let y = graph_area.y + graph_area.height.saturating_sub(1);
@@ -658,7 +669,7 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut drawn = false;
         term.draw(|f| {
-            drawn = draw_flow_graph(f, f.area(), m, 0, true, &crate::theme::Theme::default())
+            drawn = draw_flow_graph(f, f.area(), m, 0, true, 0, &crate::theme::Theme::default())
         })
         .unwrap();
         let text = term

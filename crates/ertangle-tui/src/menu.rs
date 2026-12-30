@@ -318,7 +318,7 @@ pub(crate) fn handle_menu_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 return Ok(());
             };
             let Some(item) = items.iter().find(|i| i.key == c).copied() else {
-                app.status = tr!("選單沒有 `{c}`(Backspace 返回、Esc 關閉)", c = c);
+                app.status = tr!("選單沒有 `{c}` (Backspace 返回、Esc 關閉)", c = c);
                 return Ok(());
             };
             match item.act {
@@ -727,23 +727,62 @@ impl Picker {
         }
     }
 
-    /// Keybinding hint shown at the bottom-right of the picker (currently used only by the folder browser).
-    pub(crate) fn hint(&self) -> Option<String> {
+    /// Keys of the picker for the status line, most important first.
+    pub(crate) fn hints(&self) -> Vec<String> {
+        let esc = || tr!("Esc 取消");
         match &self.stage {
-            PickStage::Directory { .. } => Some(tr!("Enter 開啟 · Tab 進入 · Esc 取消")),
-            PickStage::Project => Some(tr!(
-                "Enter 開啟 · Ctrl-D/Del 移除 · Ctrl-B 瀏覽資料夾 · Esc 取消"
-            )),
-            PickStage::ConfirmStartupProject { .. } => Some(tr!("Enter 選擇 · Esc 全部專案")),
-            PickStage::SwitchModel { .. } => Some(tr!("Enter 切換 · Esc 取消")),
-            PickStage::MovePrompt(_) => Some(tr!("Enter 移過去 · Esc 取消")),
+            PickStage::Directory { .. } => vec![tr!("Enter 開啟"), esc(), tr!("Tab 進入")],
+            PickStage::Project => vec![
+                tr!("Enter 開啟"),
+                esc(),
+                tr!("Ctrl-B 瀏覽資料夾"),
+                tr!("Ctrl-D/Del 移除"),
+            ],
+            PickStage::ConfirmStartupProject { .. } => {
+                vec![tr!("Enter 選擇"), tr!("Esc 全部專案")]
+            }
+            PickStage::SwitchModel { .. } => vec![tr!("Enter 切換"), esc()],
+            PickStage::MovePrompt(_) => vec![tr!("Enter 移過去"), esc()],
             PickStage::SkillTarget { action, .. } => {
-                Some(tr!("Enter {action} · Esc 取消", action = action))
+                vec![tr!("Enter {action}", action = action), esc()]
             }
             PickStage::ConfirmResumePrompt { .. }
             | PickStage::LimitReached { .. }
-            | PickStage::NoSessionPrompt { .. } => Some(tr!("Enter 選擇 · Esc 取消")),
-            _ => None,
+            | PickStage::NoSessionPrompt { .. } => vec![tr!("Enter 選擇"), esc()],
+            PickStage::Resume => vec![tr!("Enter 確認"), esc(), tr!("Tab 切換專案範圍")],
+            PickStage::Question {
+                multi_select,
+                questions,
+                index,
+                custom_mode,
+                ..
+            } => {
+                let mut hints = if *custom_mode {
+                    vec![tr!("Enter 送出"), tr!("Esc 返回選項")]
+                } else if *multi_select {
+                    vec![
+                        tr!("Enter 送出"),
+                        tr!("1-9/Space 勾選"),
+                        tr!("Esc 稍後回答"),
+                        tr!("↑↓ 移動"),
+                    ]
+                } else {
+                    vec![
+                        tr!("Enter 選擇"),
+                        tr!("1-9 直接選擇"),
+                        tr!("Esc 稍後回答"),
+                        tr!("↑↓ 移動"),
+                    ]
+                };
+                let free_text = questions.get(*index).is_some_and(|q| q.options.is_empty());
+                if questions.len() > 1 && !*custom_mode {
+                    hints.push(tr!("Ctrl+S 跳過此題"));
+                } else if questions.len() > 1 && free_text {
+                    hints.push(tr!("留空 Enter 跳過此題"));
+                }
+                hints
+            }
+            _ => vec![tr!("Enter 確認"), esc()],
         }
     }
 
@@ -2093,7 +2132,7 @@ pub(crate) fn start_resume_picker(app: &mut App) {
     app.picker = Some(Picker {
         stage: PickStage::Resume,
         resume_scope,
-        title: tr!("接續 session (Tab 切換專案範圍 · Enter 確認 · Esc 取消)"),
+        title: tr!("接續 session"),
         items,
         base_items: Vec::new(),
         search_root: PathBuf::new(),
@@ -3179,7 +3218,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                             };
                             items.push((label, r.id().to_string()));
                         }
-                        p.title = tr!("交接後的角色 (Enter 確認 · Esc 取消)");
+                        p.title = tr!("交接後的角色");
                         p.items = items;
                         p.filter.clear();
                         p.filter_cursor = 0;

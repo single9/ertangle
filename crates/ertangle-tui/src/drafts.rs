@@ -883,7 +883,7 @@ mod tests {
         assert_ne!(app.current_diff_location(), location);
         select(&mut app, "ses_b");
         let (_, screen) = render_size(&mut app, 140, 30);
-        assert!(screen.contains("· worker ·"), "{screen}");
+        assert!(screen.contains("· worker "), "{screen}");
         key(&mut app, &mut w, KeyCode::Enter);
         let sent = sent_requests(&peer);
         assert!(

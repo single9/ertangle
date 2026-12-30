@@ -285,7 +285,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
         format!(" Tasks ({total}) ")
     } else {
         tr!(
-            " Tasks ({n}/{total} · 本專案，P 顯示全部) ",
+            " Tasks ({n}/{total} · 本專案) ",
             n = ids.len(),
             total = total
         )
@@ -405,8 +405,9 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 
     // Scroll so the cursor is visible; when on the first row of a group, also keep the group header visible.
-    // The title takes the first row.
-    let viewport = list_area.height.saturating_sub(1) as usize;
+    // The title and its gap take the first rows.
+    let head = crate::draw::transcript_head(app);
+    let viewport = usize::from(list_area.height.saturating_sub(head));
     let cursor_row = rows
         .iter()
         .position(|r| *r == Some(app.task_cursor))
@@ -434,7 +435,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
 /// The task list panel: no box, its title focused like the other center views.
 fn tasks_block(app: &App, title: String) -> Block<'static> {
-    crate::draw::panel_block(&app.theme, false).title(Line::styled(
+    crate::draw::view_block(&app.theme, crate::draw::view_gap(app)).title(Line::styled(
         title,
         crate::draw::panel_title_style(&app.theme, app.sidebar_focus.is_none()),
     ))
@@ -542,8 +543,9 @@ pub(crate) fn click_task(app: &mut App, column: u16, row: u16) -> bool {
     if area.width == 0 || !area.contains(ratatui::layout::Position::new(column, row)) {
         return false;
     }
-    let rel = row.saturating_sub(area.y + 1) as usize;
-    if row > area.y {
+    let top = area.y.saturating_add(crate::draw::transcript_head(app));
+    let rel = usize::from(row.saturating_sub(top));
+    if row >= top {
         if let Some(Some(idx)) = app.task_rows.get(rel) {
             app.task_cursor = *idx;
         }

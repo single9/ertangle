@@ -57,6 +57,14 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
+    /// Whether what is typed goes into the input box. Overlays and menus leave the box as it was.
+    pub(crate) fn types_in_box(self) -> bool {
+        matches!(
+            self,
+            Mode::Prompt | Mode::Spawn | Mode::Message | Mode::Review
+        )
+    }
+
     /// Whether the typed text operates ertangle itself. It goes on the bottom line, so that the
     /// input box holds only what is said to an agent.
     pub(crate) fn is_command_line(self) -> bool {
@@ -1396,12 +1404,21 @@ impl App {
 
     /// Number of ended (non-live) sessions in scope, across all hosts when connected to several.
     pub(crate) fn ended_count(&self) -> usize {
+        self.count_ended(|_| true)
+    }
+
+    /// Number of failed sessions among those the "ended" fold covers.
+    pub(crate) fn ended_failed_count(&self) -> usize {
+        self.count_ended(|s| s.status == ertangle_core::SessionStatus::Failed)
+    }
+
+    fn count_ended(&self, wanted: impl Fn(&ertangle_core::Session) -> bool) -> usize {
         if !self.has_multiple_hosts() {
             return self
                 .state
                 .sessions
                 .values()
-                .filter(|s| !s.status.is_live())
+                .filter(|s| !s.status.is_live() && wanted(s))
                 .filter(|s| !self.scope_here || s.project_root() == self.home_project)
                 .count();
         }
@@ -1414,6 +1431,7 @@ impl App {
                     .values()
                     .filter(|s| {
                         !s.status.is_live()
+                            && wanted(s)
                             && scope.as_ref().is_none_or(|target_proj| {
                                 self.resolve_logical_project(name, s.project_root()) == *target_proj
                             })
@@ -3314,7 +3332,7 @@ pub(crate) fn visible_transcript<'a>(
             } else {
                 let last_str = r.last.trim_start_matches("▸ ");
                 out.push(Cow::Owned(tr!(
-                    "▸ 工具 ×{calls} (✓{ok})· 最後：{last}",
+                    "▸ 工具 ×{calls} (✓{ok}) · 最後：{last}",
                     calls = r.calls,
                     ok = r.ok,
                     last = last_str
@@ -3439,7 +3457,7 @@ pub(crate) fn visible_transcript<'a>(
                     .unwrap_or("")
                     .trim_start_matches("▸ ");
                 out.push(Cow::Owned(tr!(
-                    "▸ 工具 ×{calls} (✓{ok})· 最後：{last}",
+                    "▸ 工具 ×{calls} (✓{ok}) · 最後：{last}",
                     calls = completed_calls,
                     ok = r.ok,
                     last = last_str

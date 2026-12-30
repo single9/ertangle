@@ -101,9 +101,6 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.tasks_area = Rect::default();
     app.task_rows.clear();
 
-    let header_chunk = chunks.first().copied().unwrap_or(f.area());
-    draw_header(f, header_chunk, app, &strip);
-
     app.airy = f.area().height >= crate::ui::AIRY_MIN_HEIGHT;
     let (max_l, side_r) = if w >= 140 {
         (37, 46)
@@ -115,6 +112,14 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         (23, 24)
     };
     let side_l = sidebar_width(app, max_l);
+    let header_chunk = chunks.first().copied().unwrap_or(f.area());
+    // Where the center column starts its text, past the line dividing it from the session list.
+    let center_x = if layout == LayoutMode::Tabs {
+        0
+    } else {
+        side_l
+    };
+    draw_header(f, header_chunk, app, &strip, center_x);
     let main = chunks.get(1).copied().unwrap_or(f.area());
     let mut bus_area = None;
     let center = match layout {
@@ -200,10 +205,13 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
             let model = crate::flow::build_flow_model(app, ertangle_core::now_millis());
             let cursor = app.flow_cursor.min(model.nodes.len().saturating_sub(1));
             let focused = app.sidebar_focus.is_none();
+            let gap = view_gap(app);
             if app.flow_list
-                || !crate::flow::draw_flow_graph(f, center, &model, cursor, focused, &app.theme)
+                || !crate::flow::draw_flow_graph(
+                    f, center, &model, cursor, focused, gap, &app.theme,
+                )
             {
-                crate::flow::draw_flow(f, center, &model, cursor, focused, &app.theme);
+                crate::flow::draw_flow(f, center, &model, cursor, focused, gap, &app.theme);
             }
         }
     }
@@ -276,6 +284,14 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         }
     }
     crate::hyperlink::flush(f.buffer_mut());
+}
+
+/// The screen without its status line, where the key hints of an overlay are shown.
+pub(crate) fn overlay_bounds(screen: Rect) -> Rect {
+    Rect {
+        height: screen.height.saturating_sub(1),
+        ..screen
+    }
 }
 
 /// Helix-style which-key overlay: anchored above-right of the input box, listing next available keys.
@@ -409,13 +425,9 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
         .max()
         .unwrap_or(10);
     let title = if total > shown {
-        tr!(
-            " 檔案瀏覽 ({pos}/{total} · Enter/Tab 進入/採用) ",
-            pos = sel + 1,
-            total = total
-        )
+        tr!(" 檔案瀏覽 ({pos}/{total}) ", pos = sel + 1, total = total)
     } else {
-        tr!(" 檔案瀏覽 (Enter/Tab 進入/採用) ")
+        tr!(" 檔案瀏覽 ")
     };
     let title_w = UnicodeWidthStr::width(title.as_str()) + 2;
     let w = (text_w + 6)
@@ -445,7 +457,7 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
 /// Tab labels shown as `1 Label`, `2 Label`, ... with a `━` underline under the active tab.
 /// Returns the numbered tab row and the underline indicator row. Overflowing tabs scroll
 /// horizontally with `‹` / `›` while keeping `selected` visible.
-fn underline_tab_rows(
+pub(crate) fn underline_tab_rows(
     labels: &[String],
     selected: usize,
     inner: Rect,
@@ -582,7 +594,6 @@ fn underline_tab_rows(
     (Line::from(spans), Line::from(underline))
 }
 
-/// Help panel: category tabs, live search, and scrollable filtered content.
 /// Render a subtle monochrome scrollbar along the right border of an overlay body area.
 pub(crate) fn render_overlay_scrollbar(
     f: &mut TuiFrame,
@@ -593,17 +604,28 @@ pub(crate) fn render_overlay_scrollbar(
     pos: usize,
     theme: &crate::theme::Theme,
 ) {
-    if max_scroll == 0 || body_h == 0 || overlay_area.width == 0 {
-        return;
-    }
-    let sb_area = Rect {
+    let column = Rect {
         x: overlay_area.x + overlay_area.width.saturating_sub(1),
         y: body_y,
-        width: 1,
+        width: overlay_area.width.min(1),
         height: body_h,
     };
-    let mut sb_state =
-        ScrollbarState::new(max_scroll.saturating_add(1)).position(pos.min(max_scroll));
+    render_scrollbar(f, column, max_scroll, pos, theme);
+}
+
+/// The only scrollbar of the TUI: a thin track with a heavier thumb, one column wide, in the
+/// right column of `area`. Nothing is drawn when there is nothing to scroll.
+pub(crate) fn render_scrollbar(
+    f: &mut TuiFrame,
+    area: Rect,
+    max_scroll: usize,
+    pos: usize,
+    theme: &crate::theme::Theme,
+) {
+    if max_scroll == 0 || area.width == 0 || area.height == 0 {
+        return;
+    }
+    let mut state = ScrollbarState::new(max_scroll.saturating_add(1)).position(pos.min(max_scroll));
     f.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
@@ -612,14 +634,14 @@ pub(crate) fn render_overlay_scrollbar(
             .track_style(Style::default().fg(theme.border))
             .thumb_symbol("┃")
             .thumb_style(Style::default().fg(theme.label)),
-        sb_area,
-        &mut sb_state,
+        area,
+        &mut state,
     );
 }
 
 pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     let theme = &app.theme.clone();
-    let full = f.area();
+    let full = overlay_bounds(f.area());
     let w = full.width.saturating_sub(6).clamp(40, 110);
     let h = full.height.saturating_sub(4).max(8);
     let area = Rect::new(
@@ -727,13 +749,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
         }
     }
 
-    let block = crate::ui::overlay_block(theme, tr!(" 說明 ")).title_bottom(
-        Line::styled(
-            tr!(" Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "),
-            Style::default().fg(theme.muted),
-        )
-        .centered(),
-    );
+    let block = crate::ui::overlay_block(theme, tr!(" 說明 "));
     clear_overlay(f, area, &app.theme);
     f.render_widget(block, area);
 
@@ -804,7 +820,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
         .filter(|(_, item)| item.tab() == active_tab)
         .collect();
 
-    let full = f.area();
+    let full = overlay_bounds(f.area());
     let w = full.width.saturating_sub(6).clamp(40, 100);
     let box_w = w.min(full.width);
     let inner_w = box_w.saturating_sub(2) as usize;
@@ -935,16 +951,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
             tr!(" 設定 [專案：{name}/.ertangle/config.toml] ", name = name)
         }
     };
-    let hint = match s.scope {
-        crate::settings::Scope::Global => {
-            tr!(" ↑↓ 選 · Tab/1-9 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 ")
-        }
-        crate::settings::Scope::Project(_) => {
-            tr!(" ↑↓ 選 · Tab/1-9 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 ")
-        }
-    };
-    let block = crate::ui::overlay_block(theme, title)
-        .title_bottom(Line::styled(hint, Style::default().fg(theme.muted)).centered());
+    let block = crate::ui::overlay_block(theme, title);
     let inner = block.inner(area);
     clear_overlay(f, area, &app.theme);
     f.render_widget(block, area);
@@ -1032,16 +1039,17 @@ fn draw_settings_sub(
     let Some(item) = s.item() else {
         return Rect::default();
     };
+    let screen = overlay_bounds(f.area());
     let all = s.sub_visible();
     let w = panel.width.saturating_sub(8).clamp(30, 80);
     // Filter row (1) + divider (1) + items + borders (2).
     let h = (all.len() as u16 + 4)
         .clamp(6, panel.height.max(6))
-        .min(f.area().height);
+        .min(screen.height);
     let area = Rect::new(
         panel.x + panel.width.saturating_sub(w) / 2,
         panel.y + 1,
-        w.min(f.area().width),
+        w.min(screen.width),
         h,
     );
     let inner_w = area.width.saturating_sub(2) as usize;
@@ -1126,14 +1134,9 @@ fn draw_settings_sub(
     let loading = item == crate::settings::Item::Model && s.loading_models_pub();
     let title = if let Some(title) = s.picker_title() {
         title
-    } else if item.is_list() {
-        tr!(
-            " {item} · Enter 新增 · Del 刪除 · Esc 返回 ",
-            item = item.label(s)
-        )
     } else {
         tr!(
-            " {item}{loading} · Enter 選定 · Esc 返回 ",
+            " {item}{loading} ",
             item = item.label(s),
             loading = if loading {
                 tr!("(載入中…)")
@@ -1164,19 +1167,17 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     let Some(modal) = app.qr_modal.as_ref() else {
         return;
     };
-    let full = f.area();
+    let full = overlay_bounds(f.area());
     let url_label = tr!("連線網址：");
     let (hint_text, hint_color) = if let Some(pairing) = &modal.pairing {
-        let close = tr!("r 更新 · c 複製 · Esc / q 關閉");
         match pairing.remaining() {
             Some(left) => {
                 let secs = left.as_secs();
                 (
                     tr!(
-                        "剩 {m}:{s} 有效，限用一次 · {close}",
+                        "剩 {m}:{s} 有效，限用一次",
                         m = secs / 60,
-                        s = format!("{:02}", secs % 60),
-                        close = close
+                        s = format!("{:02}", secs % 60)
                     ),
                     if modal.copied {
                         app.theme.success
@@ -1185,21 +1186,12 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
                     },
                 )
             }
-            None => (
-                tr!("配對連結已過期，按 r 產生新的 · {close}", close = close),
-                app.theme.warn,
-            ),
+            None => (tr!("配對連結已過期"), app.theme.warn),
         }
     } else if modal.copied {
-        (
-            tr!("已複製網址到剪貼簿 · 按 c 再次複製 · Esc / Enter / q 關閉"),
-            app.theme.success,
-        )
+        (tr!("已複製網址到剪貼簿"), app.theme.success)
     } else {
-        (
-            tr!("按 c 複製網址 · Esc / Enter / Space / q 關閉"),
-            app.theme.muted,
-        )
+        (String::new(), app.theme.muted)
     };
     let qr_w = modal
         .qr_lines
@@ -1277,8 +1269,9 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
                 | crate::menu::PickStage::NoSessionPrompt { .. }
                 | crate::menu::PickStage::ConfirmStartupProject { .. }
         );
+    let screen = overlay_bounds(f.area());
     let max_w = if is_wide { 96 } else { 72 };
-    let w = max_w.min(f.area().width.saturating_sub(2));
+    let w = max_w.min(screen.width.saturating_sub(2));
     let extra_h: u16 = if is_resume { 5 } else { 4 };
     // Place model query issues (e.g. agy not logged in) below the input box and wrap them so they stay visible regardless of list length.
     let warn_lines: Vec<String> = p
@@ -1290,10 +1283,10 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     let warn_h = warn_lines.len() as u16;
     let h = (vis.len() as u16 + extra_h + warn_h)
         .clamp(6, 18 + warn_h)
-        .min(f.area().height);
+        .min(screen.height);
     let area = Rect::new(
-        f.area().x + (f.area().width.saturating_sub(w)) / 2,
-        f.area().y + (f.area().height.saturating_sub(h)) / 3,
+        screen.x + (screen.width.saturating_sub(w)) / 2,
+        screen.y + (screen.height.saturating_sub(h)) / 3,
         w,
         h,
     );
@@ -1415,28 +1408,19 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     } else {
         format!(" {} ", p.title)
     };
-    let mut block = crate::ui::overlay_block(&app.theme, title);
-    if let Some(hint) = p.hint() {
-        block = block.title_bottom(
-            Line::styled(format!(" {hint} "), Style::default().fg(app.theme.muted)).right_aligned(),
-        );
-    }
+    let block = crate::ui::overlay_block(&app.theme, title);
     f.render_widget(Paragraph::new(lines).block(block), area);
     if overflow {
         let list_y = area.y + 1 + header_lines;
-        let mut sb_state = ScrollbarState::new(total.saturating_sub(room)).position(start);
-        let sb_area = Rect {
-            x: area.x + area.width.saturating_sub(1),
-            y: list_y,
-            width: 1,
-            height: (room as u16).min(area.height.saturating_sub(1 + header_lines + 1)),
-        };
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .begin_symbol(None)
-                .end_symbol(None),
-            sb_area,
-            &mut sb_state,
+        let height = (room as u16).min(area.height.saturating_sub(1 + header_lines + 1));
+        render_overlay_scrollbar(
+            f,
+            area,
+            list_y,
+            height,
+            total.saturating_sub(room),
+            start,
+            &app.theme,
         );
     }
     // Record the overlay geometry so mouse clicks can hit-test picker rows.
@@ -1711,33 +1695,9 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
             }
         }
     }
-    let hint = if *custom_mode {
-        tr!("輸入自訂答案 · Enter 送出 · Esc 返回選項")
-    } else if *multi_select {
-        tr!("↑↓ 移動 · 1-9 或 Space 勾選 · Enter 送出 · Esc 稍後回答")
-    } else {
-        tr!("↑↓ 移動 · 1-9 直接選擇 · Enter 選擇 · Esc 稍後回答")
-    };
-    let hint = if questions.len() > 1 && !*custom_mode {
-        format!("{hint} · {}", tr!("Ctrl+S 跳過此題"))
-    } else if questions.len() > 1 && q.options.is_empty() {
-        format!("{hint} · {}", tr!("留空 Enter 跳過此題"))
-    } else {
-        hint
-    };
-    let hint_lines: Vec<Line> = wrap_display(&hint, inner_w)
-        .into_iter()
-        .map(|l| Line::from(Span::styled(l, dim)))
-        .collect();
     // Anchored directly above the input box, growing upward up to half the screen height so it never covers the whole transcript.
     let avail = input_area.y.saturating_sub(f.area().y);
-    let layout = question_layout(
-        f.area().height,
-        avail,
-        q_lines.len(),
-        lines.len(),
-        hint_lines.len(),
-    );
+    let layout = question_layout(f.area().height, avail, q_lines.len(), lines.len(), 0);
     let h = layout.height;
     if h < 3 {
         return;
@@ -1792,11 +1752,6 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let scroll = (cursor_line + 1).saturating_sub(room);
     let body_rect = Rect::new(inner.x, y, inner.width, to_u16(room));
     f.render_widget(Paragraph::new(lines).scroll((to_u16(scroll), 0)), body_rect);
-    y = y.saturating_add(body_rect.height);
-    f.render_widget(
-        Paragraph::new(hint_lines),
-        Rect::new(inner.x, y, inner.width, to_u16(layout.hint_rows)),
-    );
     // Put the terminal cursor at the edit point so the IME preedit anchors there.
     if let Some((start, (r, col))) = custom_cursor_at {
         let row_y = (start + r).saturating_sub(scroll);
@@ -2206,6 +2161,7 @@ pub(crate) fn draw_header(
     area: Rect,
     app: &mut App,
     strip: &[crate::strip::Entry],
+    center_x: u16,
 ) {
     app.header_host_areas.clear();
     app.view_tab_areas.clear();
@@ -2220,7 +2176,7 @@ pub(crate) fn draw_header(
         ..area
     };
     draw_scope_row(f, scope_row, app, strip);
-    draw_view_row(f, view_row, app);
+    draw_view_row(f, view_row, app, center_x);
 }
 
 /// The scope as text, for when there is no strip to show it.
@@ -2427,7 +2383,7 @@ fn header_hit_rect(area: Rect, start: usize, w: usize) -> Option<Rect> {
 
 /// Second header row: the way back to the Overview while another view is open, then the extras.
 /// The label shortens to its arrow before the extras are cut off.
-fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App) {
+fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App, indent: u16) {
     if area.height == 0 {
         return;
     }
@@ -2437,6 +2393,12 @@ fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App) {
         const BACK: &str = " ‹ Overview ";
         let extras_w: usize = extras.iter().map(|(s, _)| s.width()).sum();
         let fits = BACK.width().saturating_add(extras_w) <= usize::from(area.width);
+        // Over the center column, clear of the session list below.
+        let room = usize::from(area.width).saturating_sub(BACK.width().saturating_add(extras_w));
+        let pad = usize::from(indent).min(room);
+        if pad > 0 {
+            row.push((Span::raw(" ".repeat(pad)), HeaderHit::None));
+        }
         row.push((
             Span::styled(
                 if fits { BACK } else { " ‹ " },
@@ -2836,6 +2798,10 @@ fn sidebar_width(app: &App, max: u16) -> u16 {
         })
         .max()
         .unwrap_or(0);
+    // The fold of ended sessions, with its count of failed ones, is never cut.
+    let ended = app.ended_count();
+    let fold = (ended > 0).then(|| ended_fold_line(app, ended).width());
+    let longest = longest.max(fold.unwrap_or(0).saturating_sub(SIDEBAR_MARKER));
     // `▾ ■ name (3)`
     let headers = app.sidebar_rows().into_iter().filter_map(|row| match row {
         crate::app::SidebarRow::LogicalProject(name) => Some(name.width().saturating_add(8)),
@@ -2853,15 +2819,24 @@ fn sidebar_width(app: &App, max: u16) -> u16 {
 
 /// The fold row of ended sessions. It names its own key, so the hint is where it applies.
 fn ended_fold_line(app: &App, ended: usize) -> Line<'static> {
-    Line::styled(
+    let meta = crate::ui::meta(&app.theme);
+    let mut spans = vec![Span::styled(
         format!(
-            "{} {}{}  E",
+            "{} {}",
             crate::ui::fold_arrow(app.show_ended),
-            tr!("已結束 ({n})", n = ended),
-            ended_fold_mark(app)
+            tr!("已結束 ({n})", n = ended)
         ),
-        crate::ui::meta(&app.theme),
-    )
+        meta,
+    )];
+    let failed = app.ended_failed_count();
+    if failed > 0 {
+        spans.push(Span::styled(
+            format!(" ✗{failed}"),
+            Style::default().fg(app.theme.error),
+        ));
+    }
+    spans.push(Span::styled(format!("{}  E", ended_fold_mark(app)), meta));
+    Line::from(spans)
 }
 
 /// Header line of one cross-host logical project group in Scope mode: `▾ ■ ertangle (3) ⏸1`.
@@ -3119,6 +3094,16 @@ fn tool_line(l: &str, theme: &crate::theme::Theme) -> Option<Line<'static>> {
         return None;
     };
     Some(Line::from(Span::styled(l.to_string(), style)))
+}
+
+/// Blank rows under the title of a center view.
+pub(crate) fn view_gap(app: &App) -> u16 {
+    u16::from(app.airy)
+}
+
+/// The panel of a center view: its title, then `gap` blank rows.
+pub(crate) fn view_block(theme: &crate::theme::Theme, gap: u16) -> Block<'static> {
+    panel_block(theme, false).padding(ratatui::widgets::Padding::new(1, 0, gap, 0))
 }
 
 /// Rows of the transcript above its text: the title, and a blank row on a tall screen.
@@ -3770,20 +3755,13 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 
     if total > content_viewport {
-        let mut sb_state = ScrollbarState::new(max_off).position(off);
         let sb_area = Rect {
             x: area.x + area.width.saturating_sub(1),
             y: text_area.y,
             width: 1,
             height: text_area.height,
         };
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .begin_symbol(None)
-                .end_symbol(None),
-            sb_area,
-            &mut sb_state,
-        );
+        render_scrollbar(f, sb_area, max_off, off, &theme);
     }
 }
 
@@ -4008,7 +3986,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
     }
     // The right padding column is the scrollbar's.
     let block = panel_block(&theme, false)
-        .padding(ratatui::widgets::Padding::horizontal(1))
+        .padding(ratatui::widgets::Padding::new(1, 1, view_gap(app), 0))
         .title(Line::styled(
             title,
             panel_title_style(&theme, app.sidebar_focus.is_none()),
@@ -4021,26 +3999,20 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
         .highlight_symbol(Line::styled("▌ ", Style::default().fg(theme.accent)));
     f.render_stateful_widget(list, area, &mut list_state);
 
-    // The title takes the first row.
-    let viewport = area.height.saturating_sub(1) as usize;
+    // The title and its gap take the first rows.
+    let head = transcript_head(app);
+    let viewport = usize::from(area.height.saturating_sub(head));
     let total = app.diff_lines.len();
     if total > viewport {
         let max_off = total - viewport;
         let pos = app.diff_cursor.saturating_sub(viewport / 2).min(max_off);
-        let mut sb_state = ScrollbarState::new(max_off).position(pos);
         let sb_area = Rect {
             x: area.x + area.width.saturating_sub(1),
-            y: area.y + 1,
+            y: area.y + head,
             width: 1,
-            height: area.height.saturating_sub(1),
+            height: area.height.saturating_sub(head),
         };
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .begin_symbol(None)
-                .end_symbol(None),
-            sb_area,
-            &mut sb_state,
-        );
+        render_scrollbar(f, sb_area, max_off, pos, &theme);
     }
 }
 
@@ -4068,7 +4040,7 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
             ]));
         }
     }
-    let block = panel_block(&theme, false).title(Line::styled(
+    let block = view_block(&theme, view_gap(app)).title(Line::styled(
         " Worktrees ",
         panel_title_style(&theme, app.sidebar_focus.is_none()),
     ));
@@ -4304,8 +4276,8 @@ fn draw_right_flow_and_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     }
 }
 
-/// Title of the spawn input box, fitted to `max_width` display columns. Key hints are dropped
-/// first, then the cwd; whatever still overflows is clipped by the border widget.
+/// Title of the spawn input box, fitted to `max_width` display columns. The cwd is dropped
+/// first; whatever still overflows is clipped.
 pub(crate) fn spawn_title(app: &App, max_width: usize) -> String {
     use unicode_width::UnicodeWidthStr;
     let multi = app.has_multiple_hosts();
@@ -4356,29 +4328,18 @@ pub(crate) fn spawn_title(app: &App, max_width: usize) -> String {
         }
         None => vec![tr!("spawn：<agent[:model]> <prompt>")],
     };
-    let mut hints = Vec::new();
-    if multi {
-        hints.push(tr!("Ctrl-O 主機"));
-    }
-    hints.push(tr!(
-        "Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort"
-    ));
-
-    let join = |cwd: Option<&String>, hints: &[String]| {
+    let join = |cwd: Option<&String>| {
         let parts: Vec<&str> = head
             .iter()
             .chain(cwd)
             .chain(&body)
-            .chain(hints)
             .map(String::as_str)
             .collect();
         format!(" {} ", parts.join(" · "))
     };
-    let fits = |title: &String| title.width() <= max_width;
-    Some(join(cwd.as_ref(), &hints))
-        .filter(fits)
-        .or_else(|| Some(join(cwd.as_ref(), &[])).filter(fits))
-        .unwrap_or_else(|| join(None, &[]))
+    Some(join(cwd.as_ref()))
+        .filter(|title| title.width() <= max_width)
+        .unwrap_or_else(|| join(None))
 }
 
 /// Last path component, or the whole string when there is none (e.g. `/`).
@@ -4406,9 +4367,7 @@ const DRAFT_PREVIEW_WIDTH: usize = 40;
 /// Colour of the lines around the input and of its prompt: nudges and input modes colour them,
 /// plain Normal mode is quiet (`None`).
 fn input_state_color(app: &App) -> Option<Color> {
-    if app.mode.is_command_line() {
-        None
-    } else if app.mode != Mode::Normal {
+    if app.mode.types_in_box() {
         Some(app.theme.accent)
     } else if app.input_nudging() {
         Some(app.theme.warn)
@@ -4428,38 +4387,15 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     } else {
         String::new()
     };
-    let title = match app.mode {
-        Mode::Normal if nudging => tr!(" 請先按 {keys} 才能輸入 ", keys = keys),
-        Mode::Normal => tr!(" 輸入 (i 輸入 · ? 說明) "),
-        Mode::Help => tr!(" 說明 "),
-        Mode::Settings => tr!(" 設定 "),
-        Mode::Qr => tr!(" QR Code "),
-        Mode::Quota => tr!(" 額度 "),
-        Mode::Ps => tr!(" 處理程序 "),
-        Mode::Hosts => tr!(" 主機 "),
-        Mode::Prompt => match app
-            .selected_id()
-            .and_then(|id| app.state.queues.get(&id).map(Vec::len))
-            .unwrap_or(0)
-        {
-            0 => format!(
-                " {to}{}",
-                tr!("prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊 · Ctrl-T 換 session) ")
-            ),
-            n => format!(
-                " {to}{}",
-                tr!(
-                    "prompt (排隊 {n} 則 · Alt-Enter 再排 · Ctrl-T 換 session) ",
-                    n = n
-                )
-            ),
-        },
+    // Only these modes type in the box; an overlay leaves it as it was.
+    let typing = app.mode.types_in_box();
+    let look = if typing { &app.mode } else { &Mode::Normal };
+    let title = match look {
         Mode::Spawn => spawn_title(app, crate::inputbox::text_width(area.width)),
-        Mode::Menu => tr!(" 選單 "),
-        Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),
-        Mode::Message => format!(" {to}message "),
-        Mode::Review => format!(" {to}{}", tr!("review 註解 ")),
-        Mode::Command | Mode::Jump | Mode::Search | Mode::PairCode => String::new(),
+        Mode::Prompt if to.is_empty() => "prompt".to_string(),
+        Mode::Message if to.is_empty() => "message".to_string(),
+        Mode::Review if to.is_empty() => tr!("review 註解"),
+        _ => to.clone(),
     };
     let state_color = input_state_color(app);
     let style = match state_color {
@@ -4507,7 +4443,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
         let is_cold =
             selected.is_some_and(|s| app.is_cache_cold_hint(s, ertangle_core::now_millis()));
-        let (placeholder, color) = match app.mode {
+        let (placeholder, color) = match *look {
             _ if on_command_line => (
                 draft.map_or_else(String::new, |text| {
                     tr!(
@@ -4541,7 +4477,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 theme.muted,
             ),
             Mode::Normal => (tr!("按 {keys} 開始輸入", keys = keys), theme.muted),
-            _ if is_cold && app.mode == Mode::Prompt => (
+            Mode::Prompt if is_cold => (
                 format!(
                     "{to}{}",
                     tr!("閒置已久，下一則訊息會較耗額度，建議開新 Session")
@@ -4551,7 +4487,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             _ => (hint, theme.muted),
         };
         visible = vec![Line::styled(placeholder, Style::default().fg(color))];
-    } else if app.mode != Mode::Normal {
+    } else if typing {
         separator_hint = Some(hint);
     }
 
@@ -4575,7 +4511,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     // Place the terminal cursor at the text so IME preedit anchors here.
     // `Normal` mode has no cursor; pair with hint text so the user knows to press i or Enter first.
-    if app.mode != Mode::Normal && !on_command_line && text_area.width > 0 && text_area.height > 0 {
+    if typing && text_area.width > 0 && text_area.height > 0 {
         let x = text_area
             .x
             .saturating_add(cursor_col as u16)
@@ -4585,7 +4521,8 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 }
 
-/// The line above the input: plain border colour, or the state colour with the mode hint.
+/// The line above the input: plain border colour, or the state colour, with a quiet note of who
+/// gets the text.
 fn draw_input_separator(
     f: &mut TuiFrame,
     area: Rect,
@@ -4603,12 +4540,7 @@ fn draw_input_separator(
     if let Some(hint) = hint.filter(|_| width > 6) {
         let hint = truncate_width(&hint, width.saturating_sub(4));
         push_span(&mut spans, &mut used, "─ ", Style::default().fg(color));
-        push_span(
-            &mut spans,
-            &mut used,
-            hint,
-            Style::default().fg(color).add_modifier(Modifier::BOLD),
-        );
+        push_span(&mut spans, &mut used, hint, crate::ui::meta(&app.theme));
         push_span(&mut spans, &mut used, " ", Style::default());
     }
     let rest = "─".repeat(width.saturating_sub(used));
@@ -4701,21 +4633,6 @@ fn draw_command_line(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
 pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
     let theme = app.theme.clone();
-    // Keys of the view work only in `Normal`; other modes say theirs in the input or the overlay.
-    // How to type is said by the empty input right above.
-    let hints = match app.view {
-        _ if app.mode != Mode::Normal => String::new(),
-        CenterView::Transcript => tr!("  Space 選單  : 命令  ? 說明  q 離開"),
-        CenterView::Diff => tr!("  (/) 檔案  {/} hunk  c 註解  X 退回  M 合併  ? 說明"),
-        CenterView::Worktrees => tr!("  ? 說明  M 合併  G 清理  q 離開"),
-        CenterView::Tasks => {
-            tr!("  j/k 選任務  Enter 跳到負責人  x 刪除  :task-status <狀態>  ? 說明")
-        }
-        CenterView::Flow => {
-            tr!("  j/k 選 session  Enter 開逐字稿  l 圖／清單  Esc/F 返回  E 顯示已結束")
-        }
-        CenterView::Grid => tr!("  1-4/點擊 選格 (每頁 4 個)  Enter/V 回單一逐字稿  ? 說明"),
-    };
     let notice = crate::notice::current(app).map(|n| {
         Span::styled(
             format!(" {} ", n.text()),
@@ -4731,13 +4648,18 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
     if !status.is_empty() {
         spans.push(Span::raw(format!(" {status} ")));
     }
-    // One column of padding, two between the status and the keys.
-    let hints = if spans.is_empty() {
-        format!(" {}", hints.trim_start())
-    } else {
-        hints
-    };
-    spans.push(Span::styled(hints, crate::ui::meta(&theme)));
+    // One column of padding, two between the status and the keys, one after them. A notice and
+    // the status keep their room; the keys take what is left.
+    let lead = if spans.is_empty() { 1 } else { 2 };
+    let used: usize = spans.iter().map(Span::width).sum();
+    let room = usize::from(area.width).saturating_sub(used + lead + 1);
+    let keys = crate::hints::fit(&crate::hints::current(app), room);
+    if !keys.is_empty() {
+        spans.push(Span::styled(
+            format!("{}{keys}", " ".repeat(lead)),
+            crate::ui::meta(&theme),
+        ));
+    }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 

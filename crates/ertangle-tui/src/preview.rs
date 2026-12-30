@@ -1049,7 +1049,7 @@ fn draw_overlay(f: &mut TuiFrame, app: &mut App) -> Wants {
     if let Some(cfg) = osc8.as_mut().filter(|_| preview.owner_remote) {
         cfg.file_host = None;
     }
-    let Some([header, body, footer]) = draw_frame(f, preview, &app.theme) else {
+    let Some([header, body]) = draw_frame(f, preview, &app.theme) else {
         return wants;
     };
     preview.body_area = body;
@@ -1076,7 +1076,6 @@ fn draw_overlay(f: &mut TuiFrame, app: &mut App) -> Wants {
     } else {
         wants = draw_text_body(f, preview, body, &app.theme, osc8.as_ref());
     }
-    draw_footer(f, preview, footer, &app.theme);
     wants
 }
 
@@ -1085,13 +1084,13 @@ fn rendered_width(body: Rect) -> u16 {
     body.width.saturating_sub(3).max(10)
 }
 
-/// Draw the box and title, and split the inside into header, body and footer.
+/// Draw the box and title, and split the inside into header and body.
 fn draw_frame(
     f: &mut TuiFrame,
     preview: &mut FilePreview,
     theme: &crate::theme::Theme,
-) -> Option<[Rect; 3]> {
-    let full = f.area();
+) -> Option<[Rect; 2]> {
+    let full = crate::draw::overlay_bounds(f.area());
     if full.width < 10 || full.height < 6 {
         return None;
     }
@@ -1139,14 +1138,7 @@ fn draw_frame(
     if inner.height < 3 || inner.width < 4 {
         return None;
     }
-    Some(
-        Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
-        ])
-        .areas(inner),
-    )
+    Some(Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(inner))
 }
 
 fn draw_header(f: &mut TuiFrame, preview: &FilePreview, area: Rect, theme: &crate::theme::Theme) {
@@ -1225,17 +1217,15 @@ fn draw_binary_body(
     f.render_widget(Paragraph::new(info), body);
 }
 
-fn draw_scrollbar(f: &mut TuiFrame, preview: &FilePreview, body: Rect) {
+fn draw_scrollbar(
+    f: &mut TuiFrame,
+    preview: &FilePreview,
+    body: Rect,
+    theme: &crate::theme::Theme,
+) {
     let total = preview.total_display_lines();
-    let visible = usize::from(body.height);
-    if total > visible {
-        let mut state = ScrollbarState::new(total.saturating_sub(visible)).position(preview.scroll);
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight),
-            body,
-            &mut state,
-        );
-    }
+    let max_scroll = total.saturating_sub(usize::from(body.height));
+    crate::draw::render_scrollbar(f, body, max_scroll, preview.scroll, theme);
 }
 
 fn draw_markdown_body(
@@ -1277,7 +1267,7 @@ fn draw_markdown_body(
         );
         crate::hyperlink::record(f.buffer_mut(), area, first, &found);
     }
-    draw_scrollbar(f, preview, body);
+    draw_scrollbar(f, preview, body, theme);
     Wants::near(meta, preview.scroll, visible)
 }
 
@@ -1348,23 +1338,8 @@ fn draw_text_body(
         let found = crate::hyperlink::row_links(&lines, &[], &[], 0..lines.len(), None, cfg);
         crate::hyperlink::record(f.buffer_mut(), area, 0, &found);
     }
-    draw_scrollbar(f, preview, body);
+    draw_scrollbar(f, preview, body, theme);
     wants
-}
-
-fn draw_footer(f: &mut TuiFrame, preview: &FilePreview, area: Rect, theme: &crate::theme::Theme) {
-    let text = if preview.is_image {
-        tr!("y 複製路徑 · o 外部開啟 · Esc/q 關閉")
-    } else if preview.is_markdown && !preview.is_binary {
-        tr!("j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · r 切換渲染/原始 · y 複製路徑 · o 外部開啟 · Esc/q 關閉")
-    } else {
-        tr!("j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · y 複製路徑 · o 外部開啟 · Esc/q 關閉")
-    };
-    let footer = Line::from(Span::styled(
-        format!(" {text} "),
-        Style::default().fg(theme.muted),
-    ));
-    f.render_widget(Paragraph::new(footer), area);
 }
 
 /// Handle keyboard events while the file preview overlay is open.
@@ -1845,8 +1820,9 @@ mod tests {
         let screen: String = frame.buffer.content.iter().map(|c| c.symbol()).collect();
         let screen = screen.replace(' ', "");
         assert!(screen.contains("2×3"), "{screen}");
-        assert!(screen.contains("y複製路徑"), "{screen}");
-        assert!(!screen.contains("j/k"), "{screen}");
+        let keys = crate::hints::current(&app).join(" · ");
+        assert!(keys.contains("y 複製路徑"), "{keys}");
+        assert!(!keys.contains("j/k"), "{keys}");
 
         // 2. SVG stays text
         let svg_path = dir.join("icon.svg");

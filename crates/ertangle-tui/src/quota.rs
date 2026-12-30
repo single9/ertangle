@@ -43,6 +43,13 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
             app.quota_tab = (app.quota_tab + tabs - 1) % tabs;
         }
+        // The numbers shown on the tabs.
+        KeyCode::Char(c @ '1'..='9') => {
+            let tab = c as usize - '1' as usize;
+            if tab < tabs {
+                app.quota_tab = tab;
+            }
+        }
         KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char(' ') => {
             app.mode = Mode::Normal;
         }
@@ -195,6 +202,11 @@ pub(crate) fn agent_lines(
     out
 }
 
+/// Widest the panel gets.
+const WIDTH: u16 = 78;
+/// Columns of the panel taken by its border and horizontal padding.
+const BORDER_AND_PADDING: u16 = 6;
+
 pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
     let now = ertangle_core::now_millis();
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -205,27 +217,20 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
         )));
     } else {
         let active = app.quota_tab.min(app.quota_agents.len());
-        let mut tab_spans: Vec<Span<'static>> = Vec::new();
-        for idx in 0..=app.quota_agents.len() {
-            if idx > 0 {
-                tab_spans.push(Span::raw(" "));
-            }
-            let title = if idx == 0 {
-                tr!("全部")
-            } else {
-                app.quota_agents.get(idx - 1).cloned().unwrap_or_default()
-            };
-            let style = if idx == active {
-                Style::default()
-                    .fg(app.theme.badge_fg(app.theme.accent))
-                    .bg(app.theme.accent)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(app.theme.label)
-            };
-            tab_spans.push(Span::styled(format!(" {title} "), style));
-        }
-        lines.push(Line::from(tab_spans));
+        let labels: Vec<String> = std::iter::once(tr!("全部"))
+            .chain(app.quota_agents.iter().cloned())
+            .collect();
+        let width = WIDTH.min(f.area().width).saturating_sub(BORDER_AND_PADDING);
+        let (tabs, underline) = crate::draw::underline_tab_rows(
+            &labels,
+            active,
+            Rect::new(0, 0, width, 2),
+            0,
+            &app.theme,
+            None,
+        );
+        lines.push(tabs);
+        lines.push(underline);
         lines.push(Line::from(""));
 
         let visible: Vec<&String> = if active == 0 {
@@ -249,14 +254,9 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
     lines.push(Line::from(""));
     lines.push(total_cost_line(app));
     lines.extend(session_line(app));
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        tr!("Tab / ← → 切換 agent · Esc / q 關閉"),
-        Style::default().fg(app.theme.muted),
-    )));
 
-    let full = f.area();
-    let w = 78.min(full.width);
+    let full = crate::draw::overlay_bounds(f.area());
+    let w = WIDTH.min(full.width);
     let h = (lines.len() as u16 + 4).min(full.height);
     let area = Rect::new(
         full.x + full.width.saturating_sub(w) / 2,

@@ -26,9 +26,21 @@ pub(crate) fn draw_flow(
     model: &FlowModel,
     cursor: usize,
     focused: bool,
+    gap: u16,
     theme: &crate::theme::Theme,
 ) {
-    draw_flow_titled(f, area, model, cursor, " Flow ", focused, theme);
+    draw_flow_titled(
+        f,
+        area,
+        model,
+        cursor,
+        &super::FlowHead {
+            title: " Flow ",
+            focused,
+            gap,
+        },
+        theme,
+    );
 }
 
 pub(crate) fn draw_flow_titled(
@@ -36,13 +48,12 @@ pub(crate) fn draw_flow_titled(
     area: Rect,
     model: &FlowModel,
     cursor: usize,
-    title: &str,
-    focused: bool,
+    head: &super::FlowHead,
     theme: &crate::theme::Theme,
 ) {
-    let block = crate::draw::panel_block(theme, false).title(Line::styled(
-        title.to_string(),
-        crate::draw::panel_title_style(theme, focused),
+    let block = crate::draw::view_block(theme, head.gap).title(Line::styled(
+        head.title.to_string(),
+        crate::draw::panel_title_style(theme, head.focused),
     ));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -188,7 +199,7 @@ fn node_lines(
         .collect();
     if fold && rows > 1 {
         lines.push(Line::styled(
-            truncate(&tr!("… {n} 個已結束 (E 顯示)", n = model.ended_folded), w),
+            truncate(&tr!("… {n} 個已結束", n = model.ended_folded), w),
             Style::default().fg(theme.muted),
         ));
     }

@@ -286,12 +286,12 @@ pub(crate) fn session_title(app: &App, s: &Session) -> String {
     format!("{} · {}", project_name(s.project_root(), &roots), s.label)
 }
 
-/// `→ project · label · ` of the session that gets what is typed, or nothing without one.
+/// `→ project · label` of the session that gets what is typed, or nothing without one.
 /// For `@peer text` and `#channel text` it names the peer or channel instead.
 pub(crate) fn receiver_cue(app: &App) -> String {
     if app.mode == Mode::Prompt {
         if let Some(target) = crate::commands::bus_target_of_input(app) {
-            return format!("→ {} · ", truncate_width(target, CUE_WIDTH));
+            return format!("→ {}", truncate_width(target, CUE_WIDTH));
         }
     }
     let receiver = match (&app.mode, &app.review_target) {
@@ -303,7 +303,7 @@ pub(crate) fn receiver_cue(app: &App) -> String {
             let mut states = app.host_states().into_iter();
             states.find_map(|(_, st)| st.sessions.get(&id))
         })
-        .map(|s| format!("→ {} · ", truncate_width(&session_title(app, s), CUE_WIDTH)))
+        .map(|s| format!("→ {}", truncate_width(&session_title(app, s), CUE_WIDTH)))
         .unwrap_or_default()
 }
 
@@ -810,9 +810,9 @@ mod tests {
         let mut app = app_with(&[]);
         app.start_prompt();
         for (input, cue) in [
-            ("@nobody do it", "→ @nobody · "),
-            ("#ci red", "→ #ci · "),
-            ("do it", "→ else · other · "),
+            ("@nobody do it", "→ @nobody"),
+            ("#ci red", "→ #ci"),
+            ("do it", "→ else · other"),
         ] {
             select(&mut app, "ses_other");
             app.input = input.into();

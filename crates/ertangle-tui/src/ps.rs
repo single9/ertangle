@@ -133,9 +133,9 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         None => return,
     };
 
-    let full = f.area();
+    let full = crate::draw::overlay_bounds(f.area());
     let w = full.width.saturating_sub(6).clamp(50, 110);
-    let mut total_rows = 6;
+    let mut total_rows = 4;
     if !s.active_tools.is_empty() {
         total_rows += s.active_tools.len() as u16 + 2;
     }
@@ -230,12 +230,6 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
             ));
         }
     }
-
-    lines.push(Line::raw(""));
-    lines.push(Line::from(Span::styled(
-        tr!(" ↑↓/j/k 移動 · x 單獨終止 (連按強制) · X 清理全部 · Esc/q 關閉"),
-        Style::default().fg(app.theme.label),
-    )));
 
     crate::draw::clear_overlay(f, area, &app.theme);
     f.render_widget(

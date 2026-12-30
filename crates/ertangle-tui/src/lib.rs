@@ -23,6 +23,7 @@ mod draw;
 mod flow;
 mod help;
 mod highlighting;
+mod hints;
 mod history;
 mod host_panel;
 mod host_table;

@@ -4228,7 +4228,7 @@ fn ctrl_o_cycles_spawn_host_and_cwd() {
 }
 
 #[test]
-fn spawn_title_drops_hints_then_cwd_to_fit_width() {
+fn spawn_title_drops_the_cwd_to_fit_width() {
     use unicode_width::UnicodeWidthStr;
     let mut app = two_host_app();
     app.spawn_host = Some("local".into());
@@ -4237,9 +4237,11 @@ fn spawn_title_drops_hints_then_cwd_to_fit_width() {
 
     let wide = crate::draw::spawn_title(&app, 200);
     assert!(
-        wide.contains("some_project") && wide.contains("Ctrl-O"),
+        wide.contains("some_project") && !wide.contains("Ctrl-"),
         "{wide}"
     );
+    app.mode = Mode::Spawn;
+    assert!(crate::hints::current(&app).contains(&"Ctrl-O 主機".to_string()));
     let narrow = crate::draw::spawn_title(&app, 58);
     assert!(narrow.width() <= 58, "{narrow}");
     assert!(
@@ -7189,7 +7191,15 @@ fn flow_model() -> crate::flow::FlowModel {
 fn render_flow(model: &crate::flow::FlowModel, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| {
-        crate::flow::draw_flow(f, f.area(), model, 1, true, &crate::theme::Theme::default())
+        crate::flow::draw_flow(
+            f,
+            f.area(),
+            model,
+            1,
+            true,
+            0,
+            &crate::theme::Theme::default(),
+        )
     })
     .unwrap();
     buffer_text(&term)
@@ -7987,21 +7997,13 @@ fn folder_browser_hides_home_row_in_home_and_shows_hint_bottom_right() {
     let (mut w, _rx) = pair_writer();
     let tmp = ertangle_test_support::temp_dir("dir_hint");
 
-    // Bottom-right Enter hint: on the last border row, right-aligned.
+    // The keys of the browser are on the status line.
     open_browser_at(&mut app, &mut w, &tmp);
-    let (term, text) = render_size(&mut app, 100, 30);
-    let hint = squash("Enter 開啟 · Tab 進入 · Esc 取消");
-    assert!(squash(&text).contains(&hint));
-    let buf = term.backend().buffer();
-    let bottom_row = (0..buf.area.height)
-        .map(|y| row_text(&term, y))
-        .find(|r| squash(r).contains(&hint))
-        .unwrap();
-    assert!(!bottom_row.trim_end().is_empty());
-    let hint_col = bottom_row.find("Enter").unwrap();
+    let (term, _) = render_size(&mut app, 100, 30);
+    let status = squash(&row_text(&term, 29));
     assert!(
-        hint_col > bottom_row.len() / 2,
-        "提示應在選擇器右半部：{bottom_row:?}"
+        status.contains(&squash("Enter 開啟 · Esc 取消 · Tab 進入")),
+        "{status}"
     );
     assert!(!app.picker.as_ref().unwrap().title.contains("Enter"));
     key(&mut app, &mut w, KeyCode::Esc);
@@ -10315,7 +10317,7 @@ fn t112_project_picker_shows_range_and_scrollbar_when_overflowing() {
     let sb_x = area.x + area.width - 1;
     let buf = term.backend().buffer();
     let thumb = (app.picker_list_y..app.picker_list_y + app.picker_list_rows as u16)
-        .any(|y| buf[(sb_x, y)].symbol() == "█");
+        .any(|y| buf[(sb_x, y)].symbol() == "┃");
     assert!(thumb, "scrollbar thumb on the right border");
 
     // A short list shows the total count without a range.
@@ -11005,7 +11007,7 @@ fn qr_modal_renders_copy_hints_and_web_copy_does_not_open_modal() {
     let (_, uncopied) = render_size(&mut app, 100, 30);
     let uncopied_compact: String = uncopied.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        uncopied_compact.contains("按c複製網址")
+        uncopied_compact.contains("c複製網址")
             && uncopied_compact.contains("http://127.0.0.1:8787/?token=abc"),
         "expected uncopied hint and full URL: {uncopied}"
     );
@@ -11609,7 +11611,7 @@ fn t147_project_picker_removes_idle_project_and_refuses_live() {
     let hint = app
         .picker
         .as_ref()
-        .and_then(|p| p.hint())
+        .map(|p| p.hints().join(" · "))
         .unwrap_or_default();
     assert!(hint.contains("Ctrl-D"), "footer shows delete hint: {hint}");
 
@@ -14033,12 +14035,12 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     let (term, _) = render_size(&mut app, 100, 24);
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.accent);
     assert_eq!(cell(&term, 1, area.y + 1).fg, app.theme.accent);
-    assert!(row_text(&term, area.y + 1).contains("message"));
+    assert!(row_text(&term, area.y + 1).contains('→'));
     // ...and moves onto the separator once there is text.
     app.input = "help".into();
     app.input_cursor = 4;
     let (term, _) = render_size(&mut app, 100, 24);
-    assert!(row_text(&term, area.y).contains("message"));
+    assert!(row_text(&term, area.y).contains('→'));
     assert!(row_text(&term, area.y + 1).starts_with(" › help"));
 
     // The command line is elsewhere, so the box is quiet while it is open.
@@ -14335,7 +14337,7 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
     app.view = CenterView::Diff;
     let (term, _) = render_size(&mut app, 100, 30);
     let buf = term.backend().buffer();
-    for y in 3..app.input_area.y {
+    for y in 4..app.input_area.y {
         assert_ne!(buf[(99, y)].symbol(), "x", "row {y}");
         assert_eq!(buf[(98, y)].symbol(), "x", "row {y}");
     }
@@ -14346,7 +14348,7 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
     assert!(squash(&text).contains("任務說明──"), "{text}");
     let (mut w, _peer) = pair_writer();
     let target = app.task_rows.iter().position(|r| *r == Some(1)).unwrap() as u16;
-    let y = app.tasks_area.y + 1 + target;
+    let y = app.tasks_area.y + 2 + target;
     assert!(row_text(&term, y).contains("second-task"));
     let x = app.tasks_area.x + 4;
     handle_mouse(&mut app, &mut w, click_at(x, y)).unwrap();
@@ -15828,7 +15830,7 @@ fn status_row_lists_view_keys_only_while_they_work() {
     // Typing: the letters go into the input, so the keys would be a lie.
     app.mode = Mode::Prompt;
     let (term, _) = render_size(&mut app, 100, 24);
-    assert_eq!(row_text(&term, 23).trim(), "");
+    assert!(squash(&row_text(&term, 23)).starts_with("Enter送出·Esc離開"));
 }
 
 /// Transcript rows below the title, trailing spaces removed.
@@ -16123,4 +16125,163 @@ fn the_command_line_scrolls_to_keep_the_cursor_in_view() {
     assert_eq!(shown("一二三四五", 5, 0), "一二");
     assert_eq!(shown("", 5, 0), "");
     assert_eq!(shown("abc", 0, 3), "");
+}
+
+fn status_line_at(app: &mut App, w: u16, h: u16) -> String {
+    let (term, _) = render_size(app, w, h);
+    row_text(&term, h - 1)
+}
+
+#[test]
+fn ended_fold_counts_the_failed_sessions_it_covers() {
+    let mut app = app_with_ended();
+    let (_, clean) = render_size(&mut app, 120, 30);
+    assert!(squash(&clean).contains("已結束(2)E"), "{clean}");
+
+    app.state.sessions.get_mut("ses_done1").unwrap().status = SessionStatus::Failed;
+    assert_eq!(app.ended_failed_count(), 1);
+    let (term, text) = render_size(&mut app, 120, 30);
+    let fold = (0..30)
+        .map(|y| row_text(&term, y))
+        .find(|r| r.contains('▸'));
+    assert!(squash(&text).contains("已結束(2)✗1E"), "{fold:?}");
+    let y = (0..30).find(|&y| row_text(&term, y).contains('✗')).unwrap();
+    let x = row_text(&term, y).chars().position(|c| c == '✗').unwrap() as u16;
+    assert_eq!(term.backend().buffer()[(x, y)].fg, app.theme.error);
+}
+
+#[test]
+fn an_overlay_leaves_the_input_box_as_it_was() {
+    let mut app = sample_app(&[]);
+    app.status.clear();
+    let box_rows = |app: &mut App| {
+        let (term, _) = render_size(app, 100, 30);
+        let area = app.input_area;
+        (0..area.height.min(2))
+            .map(|dy| {
+                let y = area.y + dy;
+                let cell = &term.backend().buffer()[(1, y)];
+                (row_text(&term, y), cell.fg)
+            })
+            .collect::<Vec<_>>()
+    };
+    app.input = "half typed".into();
+    let before = box_rows(&mut app);
+    for mode in [
+        Mode::Menu,
+        Mode::Help,
+        Mode::Settings,
+        Mode::Quota,
+        Mode::Hosts,
+    ] {
+        app.mode = mode;
+        // The overlays cover the middle of the screen, never the input box of this size.
+        let after = box_rows(&mut app);
+        assert_eq!(after[1], before[1], "{mode:?}");
+    }
+    app.mode = Mode::Prompt;
+    assert_eq!(box_rows(&mut app)[1].1, app.theme.accent);
+}
+
+#[test]
+fn the_line_above_the_prompt_names_only_the_receiver() {
+    let mut app = sample_app(&[]);
+    app.start_prompt();
+    app.input = "hi".into();
+    app.input_cursor = 2;
+    let (term, _) = render_size(&mut app, 120, 30);
+    let line = row_text(&term, app.input_area.y);
+    assert!(line.contains("─ → ") && line.contains("worker"), "{line}");
+    assert!(
+        !line.contains("Enter") && !line.contains("prompt"),
+        "{line}"
+    );
+    let keys = status_line_at(&mut app, 120, 30);
+    assert!(squash(&keys).starts_with("Enter送出·Esc離開"), "{keys}");
+}
+
+#[test]
+fn hints_are_on_the_status_line_and_never_cut() {
+    let (mut app, _dir) = t147_app();
+    crate::host_panel::open(&mut app);
+    for devices in [false, true] {
+        app.hosts_panel.as_mut().unwrap().devices = devices;
+        let hints = crate::hints::current(&app);
+        app.status.clear();
+        for w in [80, 130, 200] {
+            let row = status_line_at(&mut app, w, 24);
+            let shown: Vec<&str> = row.trim().split(" · ").collect();
+            assert!(!shown.is_empty());
+            for (got, want) in shown.iter().zip(&hints) {
+                assert_eq!(squash(got), squash(want), "width {w}: {row}");
+            }
+        }
+        let (_, text) = render_size(&mut app, 80, 24);
+        let body: String = text.chars().take(80 * 23).collect();
+        assert!(!squash(&body).contains("Esc/q關閉"), "{text}");
+    }
+    // Help and settings keep the status line free too.
+    app.hosts_panel = None;
+    app.mode = Mode::Help;
+    let row = status_line_at(&mut app, 80, 12);
+    assert!(squash(&row).starts_with("Esc關閉·Tab/1-9分類"), "{row}");
+}
+
+#[test]
+fn hosts_and_quota_tabs_use_the_shared_underline_and_number_keys() {
+    let (mut app, _dir) = t147_app();
+    let (mut w, _rx) = pair_writer();
+    crate::host_panel::open(&mut app);
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert!(text.contains('━'), "{text}");
+    key(&mut app, &mut w, KeyCode::Char('2'));
+    assert!(app.hosts_panel.as_ref().unwrap().devices);
+    key(&mut app, &mut w, KeyCode::Char('1'));
+    assert!(!app.hosts_panel.as_ref().unwrap().devices);
+
+    app.hosts_panel = None;
+    app.quota_agents = vec!["claude".into(), "codex".into()];
+    app.mode = Mode::Quota;
+    key(&mut app, &mut w, KeyCode::Char('3'));
+    assert_eq!(app.quota_tab, 2);
+    key(&mut app, &mut w, KeyCode::Char('9'));
+    assert_eq!(app.quota_tab, 2);
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert!(text.contains('━'), "{text}");
+}
+
+#[test]
+fn center_views_have_a_blank_row_under_the_title_on_tall_screens() {
+    let mut app = sample_app(&[]);
+    for (view, title) in [
+        (CenterView::Flow, "Flow"),
+        (CenterView::Diff, "Diff"),
+        (CenterView::Tasks, "Tasks"),
+        (CenterView::Worktrees, "Worktrees"),
+    ] {
+        app.view = view;
+        let (term, _) = render_size(&mut app, 100, 30);
+        let center = app.sessions_area.right() + 1;
+        let text_of = |y: u16| {
+            row_text(&term, y)
+                .chars()
+                .skip(usize::from(center))
+                .collect::<String>()
+        };
+        assert!(text_of(2).contains(title), "{view:?}");
+        assert_eq!(text_of(3).trim(), "", "{view:?}");
+        // The way back is over the title, not against the session list.
+        let back = row_text(&term, 1);
+        let back_x = back.chars().position(|c| c == '‹').unwrap();
+        let title_x = row_text(&term, 2).find(title).unwrap();
+        let title_x = row_text(&term, 2)[..title_x].chars().count();
+        assert_eq!(back_x, title_x, "{view:?}: {back}");
+    }
+}
+
+#[test]
+fn help_says_what_p_does() {
+    let lines = crate::help::filtered_help_lines(0, "");
+    let (_, _, desc) = lines.iter().find(|(_, k, _)| k == "p").unwrap();
+    assert!(desc.contains("專案選擇器"), "{desc}");
 }

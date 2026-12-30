@@ -4052,7 +4052,7 @@ msgid "⋯ Shell 輸出 ({n} 行 · 按 U 展開) · {preview}"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
-msgid "▸ 工具 ×{calls} (✓{ok})· 最後：{last}"
+msgid "▸ 工具 ×{calls} (✓{ok}) · 最後：{last}"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
@@ -5316,11 +5316,11 @@ msgid " ertangle 命令 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 檔案瀏覽 ({pos}/{total} · Enter/Tab 進入/採用) "
+msgid " 檔案瀏覽 ({pos}/{total}) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 檔案瀏覽 (Enter/Tab 進入/採用) "
+msgid " 檔案瀏覽 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5331,12 +5331,8 @@ msgstr ""
 msgid " 沒有符合的說明"
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
-msgid " 說明 "
-msgstr ""
-
 #: crates/ertangle-tui/src/draw.rs
-msgid " Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "
+msgid " 說明 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5353,14 +5349,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 設定 [專案：{name}/.ertangle/config.toml] "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " ↑↓ 選 · Tab/1-9 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " ↑↓ 選 · Tab/1-9 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5388,11 +5376,7 @@ msgid " (沒有符合的項目)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " {item} · Enter 新增 · Del 刪除 · Esc 返回 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " {item}{loading} · Enter 選定 · Esc 返回 "
+msgid " {item}{loading} "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/settings/picker.rs
@@ -5404,23 +5388,15 @@ msgid "連線網址："
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "r 更新 · c 複製 · Esc / q 關閉"
+msgid "剩 {m}:{s} 有效，限用一次"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "剩 {m}:{s} 有效，限用一次 · {close}"
+msgid "配對連結已過期"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "配對連結已過期，按 r 產生新的 · {close}"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "已複製網址到剪貼簿 · 按 c 再次複製 · Esc / Enter / q 關閉"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "按 c 複製網址 · Esc / Enter / Space / q 關閉"
+msgid "已複製網址到剪貼簿"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5453,26 +5429,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "✎ 自訂答案…"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "輸入自訂答案 · Enter 送出 · Esc 返回選項"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "↑↓ 移動 · 1-9 或 Space 勾選 · Enter 送出 · Esc 稍後回答"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "↑↓ 移動 · 1-9 直接選擇 · Enter 選擇 · Esc 稍後回答"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "Ctrl+S 跳過此題"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "留空 Enter 跳過此題"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5624,59 +5580,7 @@ msgid "spawn：<agent[:model]> <prompt>"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "Ctrl-O 主機"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 請先按 {keys} 才能輸入 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 輸入 (i 輸入 · ? 說明) "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 設定 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " QR Code "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 額度 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 處理程序 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/host_panel.rs
-msgid " 主機 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊 · Ctrl-T 換 session) "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "prompt (排隊 {n} 則 · Alt-Enter 再排 · Ctrl-T 換 session) "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 選單 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 選擇 (Enter 確認 · Esc 取消) "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "review 註解 "
+msgid "review 註解"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5731,36 +5635,12 @@ msgstr ""
 msgid "Tab 自動完成 · Esc 取消"
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs
-msgid "  Space 選單  : 命令  ? 說明  q 離開"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "  (/) 檔案  {/} hunk  c 註解  X 退回  M 合併  ? 說明"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "  ? 說明  M 合併  G 清理  q 離開"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "  j/k 選任務  Enter 跳到負責人  x 刪除  :task-status <狀態>  ? 說明"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "  j/k 選 session  Enter 開逐字稿  l 圖／清單  Esc/F 返回  E 顯示已結束"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "  1-4/點擊 選格 (每頁 4 個)  Enter/V 回單一逐字稿  ? 說明"
-msgstr ""
-
 #: crates/ertangle-tui/src/flow/draw.rs
 msgid "已達上限"
 msgstr ""
 
 #: crates/ertangle-tui/src/flow/draw.rs crates/ertangle-tui/src/flow/graph.rs
-msgid "… {n} 個已結束 (E 顯示)"
+msgid "… {n} 個已結束"
 msgstr ""
 
 #: crates/ertangle-tui/src/flow/draw.rs
@@ -5808,7 +5688,7 @@ msgid "選取下一個／上一個 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "在 Projects 與 Sessions 之間切換焦點"
+msgid "開啟專案選擇器 (同 Space P)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -5828,7 +5708,7 @@ msgid "顯示 Web 版網址與 QR Code"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "開啟專案選擇器 (:project open，支援搜尋路徑與 Ctrl-B 瀏覽)；Space p 直接瀏覽資料夾"
+msgid "開啟專案選擇器 (:project open，支援搜尋路徑與 Ctrl-B 瀏覽)，Space p 直接瀏覽資料夾"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -5844,7 +5724,7 @@ msgid "@檔名"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "附加檔案或圖片；會在專案內模糊搜尋，↑↓ 選、Tab 採用"
+msgid "附加檔案或圖片，會在專案內模糊搜尋，↑↓ 選、Tab 採用"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -5884,7 +5764,7 @@ msgid "(spawn 時)切換權限 ask／auto／bypass"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(spawn 時)切換 effort；預設不指定"
+msgid "(spawn 時)切換 effort，預設不指定"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/menu.rs
@@ -5920,7 +5800,7 @@ msgid "接續已結束的 session：同一個 agent 接回原對話"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "移除已結束的 session；Space s X 全部清除"
+msgid "移除已結束的 session，Space s X 全部清除"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -5968,7 +5848,7 @@ msgid "顯示／隱藏 Flow 與 Bus (寬螢幕停靠在右側)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "原始文字／Markdown；顯示／隱藏思考"
+msgid "原始文字／Markdown，顯示／隱藏思考"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -5988,7 +5868,7 @@ msgid "只看本專案／顯示全部專案 (session、Bus、任務)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換到上一個／下一個專案 (專案列；點擊亦可)"
+msgid "切換到上一個／下一個專案 (專案列，點擊亦可)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6004,7 +5884,7 @@ msgid "展開／摺疊側欄底部「已結束」群組"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(輸入 prompt 時)換行；輸入框隨行數長高，貼上保留換行"
+msgid "(輸入 prompt 時)換行，輸入框隨行數長高，貼上保留換行"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6012,7 +5892,7 @@ msgid "(輸入 prompt 時)排隊，session 閒下來自動送出"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(輸入 prompt 時)把草稿移到另一個 session；沒有草稿時移動最後一則 prompt"
+msgid "(輸入 prompt 時)把草稿移到另一個 session，沒有草稿時移動最後一則 prompt"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6020,11 +5900,11 @@ msgid "(輸入 prompt 時)離開並保留草稿 (session 旁顯示 ✎)，i 繼�
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "捲動 transcript；End 回到最新"
+msgid "捲動 transcript，End 回到最新"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "搜尋逐字稿或 diff (邊打邊找)；Enter／↓ 下一個、↑ 上一個、Esc 離開"
+msgid "搜尋逐字稿或 diff (邊打邊找)，Enter／↓ 下一個、↑ 上一個、Esc 離開"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6040,7 +5920,7 @@ msgid "拖曳 / Y / F2"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "選取複製；複製內容 (Transcript 預設最新訊息，可用 :copy N 指定)；切換滑鼠擷取"
+msgid "選取複製，複製內容 (Transcript 預設最新訊息，可用 :copy N 指定)，切換滑鼠擷取"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6060,7 +5940,7 @@ msgid "(Diff 視圖)摺疊／展開目前游標所在的檔案"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(Diff 視圖)退回游標所在的 hunk 或整個檔案；再按一次 X 或 :discard! 確認"
+msgid "(Diff 視圖)退回游標所在的 hunk 或整個檔案，再按一次 X 或 :discard! 確認"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6068,7 +5948,7 @@ msgid "對游標所在行寫審查註解，送回該 agent"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "合併選取 session 的 worktree；:merge --dry-run 先看；:merge --resolve 委派解衝突"
+msgid "合併選取 session 的 worktree，:merge --dry-run 先看，:merge --resolve 委派解衝突"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6080,15 +5960,15 @@ msgid "命令 (: 開頭)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "啟動 agent，如 :spawn --role coord claude:opus 做某事；不帶參數開選擇器"
+msgid "啟動 agent，如 :spawn --role coord claude:opus 做某事，不帶參數開選擇器"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "啟動多 Agent 團隊範本，如 :playbook tdd-pair 完成登入功能；不帶參數開選擇器 (Space s b)"
+msgid "啟動多 Agent 團隊範本，如 :playbook tdd-pair 完成登入功能，不帶參數開選擇器 (Space s b)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "匯出目前 session 樹為 Markdown 至 .ertangle/exports/ 並複製到剪貼簿；可指定路徑"
+msgid "匯出目前 session 樹為 Markdown 至 .ertangle/exports/ 並複製到剪貼簿，可指定路徑"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6096,11 +5976,11 @@ msgid "交接給另一個 agent，如 :handoff codex 補充說明"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "接續已結束的 session (選擇器中 Tab 切換範圍)；可接 prompt"
+msgid "接續已結束的 session (選擇器中 Tab 切換範圍)，可接 prompt"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換專案範圍 (here|all)；:project open [路徑] 開啟或搜尋專案；:project browse 瀏覽資料夾 (Enter 開啟、Tab 進入)"
+msgid "切換專案範圍 (here|all)，:project open [路徑] 開啟或搜尋專案，:project browse 瀏覽資料夾 (Enter 開啟、Tab 進入)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6108,7 +5988,7 @@ msgid "切換多主機側欄模式 (scope|hosts)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "不帶參數列出目前與可用主題；:theme <名稱> 切換並寫入全域設定 (支援 Tab 完成)"
+msgid "不帶參數列出目前與可用主題，:theme <名稱> 切換並寫入全域設定 (支援 Tab 完成)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6116,7 +5996,7 @@ msgid "移除選取的 session／清除所有已結束的 session (含 worktree)
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "複製內容；Transcript 可指定第 N 則訊息 (預設最新)"
+msgid "複製內容，Transcript 可指定第 N 則訊息 (預設最新)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6140,15 +6020,15 @@ msgid "各 agent 帳號額度與重置時間"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "設定用量上限：:budget [session] <金額，或 token 數如 30M>；不帶參數開啟已達上限 session 的選單"
+msgid "設定用量上限：:budget [session] <金額，或 token 數如 30M>，不帶參數開啟已達上限 session 的選單"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換版面；:raw、:thoughts、:bus、:grid 切換顯示"
+msgid "切換版面，:raw、:thoughts、:bus、:grid 切換顯示"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "on|off 開關通知 (回合結束、等待核准、失敗、額度用完)；test 試發；方式在 config.toml [tui] notify"
+msgid "on|off 開關通知 (回合結束、等待核准、失敗、額度用完)，test 試發，方式在 config.toml [tui] notify"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6160,7 +6040,7 @@ msgid "新增任務／廣播訊息"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "流程儀表板：session 節點、未讀與訊息流向；j/k 選取，Enter 開逐字稿，Esc 返回"
+msgid "流程儀表板：session 節點、未讀與訊息流向，j/k 選取，Enter 開逐字稿，Esc 返回"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6172,15 +6052,15 @@ msgid "畫面上的標記"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "該 session 的 context 用量；≥80% 黃、≥92% 紅"
+msgid "該 session 的 context 用量，≥80% 黃、≥92% 紅"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "該 session 的成本與上限；達警告門檻黃、超過上限紅"
+msgid "該 session 的成本與上限，達警告門檻黃、超過上限紅"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "帳號額度最吃緊的視窗；≥70% 黃、≥90% 紅"
+msgid "帳號額度最吃緊的視窗，≥70% 黃、≥90% 紅"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6200,15 +6080,319 @@ msgid "狀態列：新版本已安裝，重啟 daemon 後套用"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "已達用量上限而停止；Enter 可調高上限並繼續"
+msgid "已達用量上限而停止，Enter 可調高上限並繼續"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(Tasks 視圖) 需等待的前置任務；黃色 = 尚未完成、灰色 = 已完成"
+msgid "(Tasks 視圖) 需等待的前置任務，黃色 = 尚未完成、灰色 = 已完成"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs crates/ertangle-tui/src/strip.rs
 msgid "全部"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
+msgid "Enter 送出"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "Esc 離開"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter 送回 agent"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/menu.rs
+msgid "Esc 取消"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "Esc 關閉"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Backspace 返回"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "Esc/q 關閉"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Tab/←→ 切換 agent"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
+msgid "↑↓ 移動"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "x 終止 (連按強制)"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "X 清理全部"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Space 選單"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "? 說明"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid ": 命令"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "q 離開"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "(/) 檔案"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "{/} hunk"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "c 註解"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "M 合併"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "X 退回"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "G 清理"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "j/k 選任務"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter 跳到負責人"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "x 刪除"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid ":task-status <狀態>"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "P 顯示全部"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "j/k 選 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter 開逐字稿"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Esc/F 返回"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "l 圖／清單"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "E 顯示已結束"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter/V 回單一逐字稿"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "1-4/點擊 選格 (每頁 4 個)"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter/Tab 進入/採用"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Alt-Enter 排隊"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Alt-Enter 再排 (已排 {n} 則)"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "@ 附檔"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Ctrl-T 換 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Ctrl-O 主機"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Ctrl-T worktree"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Ctrl-R role"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Shift-Tab 權限"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Ctrl-F effort"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "j/k 捲動"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "r 切換渲染/原始"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "y 複製路徑"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "o 外部開啟"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "PgUp/PgDn 翻頁"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "g/G 頂/底"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter 套用搜尋"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Esc 清除搜尋"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Tab/1-9 分類"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "/ 搜尋"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "↑↓ 選"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter 開清單/切換"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "Tab/1-9 切頁"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "←→ 輪替"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "s 切專案設定"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter/←→ 修改"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Del 清除覆寫"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "s 切全域"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "c 複製網址"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "r 更新"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Enter 開始配對"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Tab/↑↓ 切換欄位"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Tab 主機"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "v 撤銷/解除"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/hints.rs
+msgid "x 忘記"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "R 重新整理"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "c 連線"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "a 配對"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Tab Web 裝置"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "d 中斷"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "r 重試"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "v 停用/啟用"
+msgstr ""
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "n 改名"
 msgstr ""
 
 #: crates/ertangle-tui/src/host_panel.rs
@@ -6308,19 +6492,11 @@ msgid "Web 裝置"
 msgstr ""
 
 #: crates/ertangle-tui/src/host_panel.rs
-msgid " Tab/↑↓ 切換欄位 · Enter 開始配對 · Esc 取消"
-msgstr ""
-
-#: crates/ertangle-tui/src/host_panel.rs
-msgid " ↑↓/j/k 移動 · v 撤銷/解除 · x 忘記 · R 重新整理 · Tab 主機 · Esc/q 關閉"
-msgstr ""
-
-#: crates/ertangle-tui/src/host_panel.rs
-msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 配對 · v 停用/啟用 · n 改名 · x 忘記 · Tab Web 裝置 · Esc/q 關閉"
-msgstr ""
-
-#: crates/ertangle-tui/src/host_panel.rs
 msgid "忘記「{host}」？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
+msgstr ""
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid " 主機 "
 msgstr ""
 
 #: crates/ertangle-tui/src/host_table.rs
@@ -6608,7 +6784,7 @@ msgid "專案列沒有編號 {c} 的專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "選單沒有 `{c}`(Backspace 返回、Esc 關閉)"
+msgid "選單沒有 `{c}` (Backspace 返回、Esc 關閉)"
 msgstr ""
 
 #. Place "Use this folder" at the top so users don't have to scroll to the bottom; follow with home and parent dirs.
@@ -6652,32 +6828,72 @@ msgstr ""
 msgid "輸入以過濾"
 msgstr ""
 
-#: crates/ertangle-tui/src/menu.rs
-msgid "Enter 開啟 · Tab 進入 · Esc 取消"
+#: crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
+msgid "Enter 開啟"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "Enter 開啟 · Ctrl-D/Del 移除 · Ctrl-B 瀏覽資料夾 · Esc 取消"
+msgid "Tab 進入"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "Enter 選擇 · Esc 全部專案"
+msgid "Ctrl-B 瀏覽資料夾"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "Enter 切換 · Esc 取消"
+msgid "Ctrl-D/Del 移除"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
+msgid "Enter 選擇"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "Enter 移過去 · Esc 取消"
+msgid "Esc 全部專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "Enter {action} · Esc 取消"
+msgid "Enter 切換"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "Enter 選擇 · Esc 取消"
+msgid "Enter 移過去"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "Enter {action}"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
+msgid "Enter 確認"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "Tab 切換專案範圍"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "Esc 返回選項"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "1-9/Space 勾選"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
+msgid "Esc 稍後回答"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "1-9 直接選擇"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "Ctrl+S 跳過此題"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "留空 Enter 跳過此題"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -6741,7 +6957,7 @@ msgid "沒有可接續的 session (已結束且具備對話 id)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "接續 session (Tab 切換專案範圍 · Enter 確認 · Esc 取消)"
+msgid "接續 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -6881,7 +7097,7 @@ msgid "{role} (警告：仍有 {count} 個執行中子 session)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "交接後的角色 (Enter 確認 · Esc 取消)"
+msgid "交接後的角色"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -7126,18 +7342,6 @@ msgid "按 y 複製路徑，或按 o 嘗試以外部程式開啟"
 msgstr ""
 
 #: crates/ertangle-tui/src/preview.rs
-msgid "y 複製路徑 · o 外部開啟 · Esc/q 關閉"
-msgstr ""
-
-#: crates/ertangle-tui/src/preview.rs
-msgid "j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · r 切換渲染/原始 · y 複製路徑 · o 外部開啟 · Esc/q 關閉"
-msgstr ""
-
-#: crates/ertangle-tui/src/preview.rs
-msgid "j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · y 複製路徑 · o 外部開啟 · Esc/q 關閉"
-msgstr ""
-
-#: crates/ertangle-tui/src/preview.rs
 msgid "已複製檔案路徑 ({backend})：{path}"
 msgstr ""
 
@@ -7198,10 +7402,6 @@ msgid "命令列摘要"
 msgstr ""
 
 #: crates/ertangle-tui/src/ps.rs
-msgid " ↑↓/j/k 移動 · x 單獨終止 (連按強制) · X 清理全部 · Esc/q 關閉"
-msgstr ""
-
-#: crates/ertangle-tui/src/ps.rs
 msgid " 處理程序與 Subagent 監控 ({label}) "
 msgstr ""
 
@@ -7235,10 +7435,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/quota.rs
 msgid "找不到已安裝的 agent"
-msgstr ""
-
-#: crates/ertangle-tui/src/quota.rs
-msgid "Tab / ← → 切換 agent · Esc / q 關閉"
 msgstr ""
 
 #: crates/ertangle-tui/src/quota.rs
@@ -7454,20 +7650,48 @@ msgstr ""
 msgid "自訂：{value}"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings/picker.rs
-msgid " {item} · Enter 選顏色 · Del 還原 · Esc 返回 "
+#: crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings/picker.rs
+msgid " {item} "
 msgstr ""
 
 #: crates/ertangle-tui/src/settings/picker.rs
-msgid " {item} · Enter 選模型 · ←→ 調整順序 · Del 刪除 · Esc 返回 "
+msgid " {agent} 的模型{loading} "
 msgstr ""
 
 #: crates/ertangle-tui/src/settings/picker.rs
-msgid " {item} · Enter 選定 · Esc 上一步 "
+msgid "Enter 選顏色"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings/picker.rs
+msgid "Esc 返回"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings/picker.rs
-msgid " {agent} 的模型{loading} · Enter 選定 · Esc 上一步 "
+msgid "Del 還原"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "Enter 選模型"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "←→ 調整順序"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings/picker.rs
+msgid "Del 刪除"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings/picker.rs
+msgid "Enter 選定"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "Esc 上一步"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "Enter 新增"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings/picker.rs
@@ -8932,7 +9156,7 @@ msgid " ({left} 後重置)"
 msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs
-msgid " Tasks ({n}/{total} · 本專案，P 顯示全部) "
+msgid " Tasks ({n}/{total} · 本專案) "
 msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs

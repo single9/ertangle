@@ -367,6 +367,9 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') => close(app),
         KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => switch_tab(app),
+        // The numbers shown on the tabs.
+        KeyCode::Char('1') if devices => switch_tab(app),
+        KeyCode::Char('2') if !devices => switch_tab(app),
         KeyCode::Up | KeyCode::Char('k') => panel.move_cursor(false),
         KeyCode::Down | KeyCode::Char('j') => panel.move_cursor(true),
         KeyCode::Char('v') => toggle_selected(app),
@@ -541,23 +544,17 @@ fn form_lines(form: &PairForm, theme: &crate::theme::Theme) -> Vec<Line<'static>
     ]
 }
 
-fn tab_bar(app: &App, devices: bool) -> Line<'static> {
-    let tab = |label: String, active: bool| {
-        let style = if active {
-            Style::default()
-                .fg(app.theme.accent)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-        } else {
-            Style::default().fg(app.theme.label)
-        };
-        Span::styled(label, style)
-    };
-    Line::from(vec![
-        Span::raw("  "),
-        tab(tr!("主機"), !devices),
-        Span::raw("   "),
-        tab(tr!("Web 裝置"), devices),
-    ])
+/// The two tab rows, in the style every overlay with tabs uses.
+fn tab_rows(app: &App, devices: bool, width: u16) -> [Line<'static>; 2] {
+    let (tabs, underline) = crate::draw::underline_tab_rows(
+        &[tr!("主機"), tr!("Web 裝置")],
+        usize::from(devices),
+        Rect::new(0, 0, width, 2),
+        0,
+        &app.theme,
+        None,
+    );
+    [tabs, underline]
 }
 
 /// Render the centered `:hosts` panel.
@@ -565,7 +562,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     let Some(panel) = &app.hosts_panel else {
         return;
     };
-    let full = f.area();
+    let full = crate::draw::overlay_bounds(f.area());
     let w = full.width.saturating_sub(6).clamp(50, 100).min(full.width);
     let inner_w = usize::from(w.saturating_sub(2));
     let (body, offsets) = if panel.devices {
@@ -573,23 +570,14 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     } else {
         host_lines(app, panel, inner_w)
     };
-    // The tab bar sits above the body.
-    let mut lines = vec![tab_bar(app, panel.devices)];
+    // The tabs sit above the body.
+    let mut lines = tab_rows(app, panel.devices, w.saturating_sub(2)).to_vec();
     lines.extend(body);
-    let host_offsets: Vec<usize> = offsets.iter().map(|o| o.saturating_add(1)).collect();
+    let host_offsets: Vec<usize> = offsets.iter().map(|o| o.saturating_add(2)).collect();
     let form_start = lines.len();
-    let hint = match &panel.form {
-        Some(form) => {
-            lines.extend(form_lines(form, &app.theme));
-            tr!(" Tab/↑↓ 切換欄位 · Enter 開始配對 · Esc 取消")
-        }
-        None if panel.devices => {
-            tr!(" ↑↓/j/k 移動 · v 撤銷/解除 · x 忘記 · R 重新整理 · Tab 主機 · Esc/q 關閉")
-        }
-        None => {
-            tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 配對 · v 停用/啟用 · n 改名 · x 忘記 · Tab Web 裝置 · Esc/q 關閉")
-        }
-    };
+    if let Some(form) = &panel.form {
+        lines.extend(form_lines(form, &app.theme));
+    }
     if let Some(host) = &panel.confirm_forget {
         lines.push(Line::raw(""));
         lines.push(Line::styled(
@@ -605,8 +593,6 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    lines.push(Line::raw(""));
-    lines.push(Line::styled(hint, Style::default().fg(app.theme.label)));
 
     let rows = u16::try_from(lines.len())
         .unwrap_or(u16::MAX)
@@ -629,13 +615,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     });
     crate::draw::clear_overlay(f, area, &app.theme);
     f.render_widget(
-        Paragraph::new(lines)
-            .style(
-                Style::default()
-                    .fg(app.theme.badge_fg(app.theme.surface))
-                    .bg(app.theme.surface),
-            )
-            .block(crate::ui::overlay_block(&app.theme, tr!(" 主機 "))),
+        Paragraph::new(lines).block(crate::ui::overlay_block(&app.theme, tr!(" 主機 "))),
         area,
     );
     if let Some(panel) = app.hosts_panel.as_mut() {
