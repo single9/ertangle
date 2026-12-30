@@ -5127,6 +5127,26 @@ mod tests {
     }
 
     #[test]
+    fn clearing_the_project_prompt_time_override_applies_at_once() {
+        let dir = ertangle_test_support::temp_dir("settings-prompt-times-clear");
+        let mut s = settings_with(None);
+        s.scope = Scope::Project(dir.clone());
+        s.project_root = dir.clone();
+        s.global_path = dir.join("global.toml");
+        s.cursor = ITEMS
+            .iter()
+            .position(|i| *i == Item::TuiPromptTimes)
+            .unwrap();
+        let mut app = App::new();
+        app.settings = Some(s);
+
+        apply_value(&mut app, None, "off".into());
+        assert!(!app.prompt_times);
+        clear_project_override(&mut app);
+        assert!(app.prompt_times);
+    }
+
+    #[test]
     fn interface_and_host_rows_write_their_keys() {
         let dir = ertangle_test_support::temp_dir("settings-interface");
         let (mut app, path) = app_with_settings(&dir, Item::Language);

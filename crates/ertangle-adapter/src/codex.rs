@@ -1474,6 +1474,68 @@ mod tests {
         assert_eq!(user_message_text(&json!({"type":"userMessage"})), "");
     }
 
+    /// A `Conn` writing to `cat`, which only has to swallow what is sent.
+    fn conn() -> (Arc<Conn>, mpsc::Receiver<AgentEvent>, std::process::Child) {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let conn = Arc::new(Conn {
+            session_id: "ses".into(),
+            stdin: Mutex::new(stdin),
+            next_id: AtomicI64::new(1),
+            pending: Mutex::new(HashMap::new()),
+            perms: Mutex::new(HashMap::new()),
+            file_changes: Mutex::new(HashMap::new()),
+            questions: Mutex::new(HashMap::new()),
+            thread: Mutex::new("thread".into()),
+            turn: Mutex::new(String::new()),
+            stream: Mutex::new(StreamBuf::default()),
+            last_error: Mutex::new(None),
+            pending_inputs: Mutex::new(PendingInputs::default()),
+            next_opens_turn: std::sync::atomic::AtomicBool::new(false),
+            overrides: Mutex::new((None, None)),
+            tx,
+        });
+        (conn, rx, child)
+    }
+
+    fn taken(rx: &mpsc::Receiver<AgentEvent>) -> Vec<(String, bool)> {
+        rx.try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::PromptTaken { text, new_turn } => Some((text, new_turn)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_resent_prompt_opens_the_next_turn() {
+        let (conn, rx, _child) = conn();
+        {
+            let mut inputs = conn.pending_inputs.lock().unwrap();
+            inputs.push("again", &[]);
+            assert!(inputs.on_send_now());
+        }
+        let completed = json!({"method":"turn/completed",
+            "params":{"threadId":"thread","turn":{"id":"t1"}}});
+        conn.on_line(&completed.to_string());
+        let echo = |text: &str| {
+            let line = json!({"method":"item/completed","params":{"threadId":"thread",
+                "item":{"type":"userMessage","content":[{"type":"text","text":text}]}}});
+            conn.on_line(&line.to_string());
+        };
+        echo("again");
+        echo("steer");
+        assert_eq!(
+            taken(&rx),
+            [("again".to_string(), true), ("steer".to_string(), false)]
+        );
+    }
+
     #[test]
     fn formless_elicitation_gets_allow_deny_options() {
         let params = json!({ "message": "Allow ertangle_send?", "requestedSchema": { "type": "object", "properties": {} } });

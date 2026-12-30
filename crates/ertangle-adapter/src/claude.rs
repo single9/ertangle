@@ -1118,6 +1118,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
 
     #[test]
     fn command_output_comes_from_synthetic_and_tagged_messages() {
@@ -1578,6 +1579,72 @@ mod tests {
         assert_eq!(q.on_taken("b"), ["b"]);
         assert!(q.on_result(false, false));
         assert!(!q.next_opens_turn);
+    }
+
+    /// A `Conn` writing to `cat`, which only has to swallow what is sent.
+    fn conn() -> (Conn, mpsc::Receiver<AgentEvent>, std::process::Child) {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let conn = Conn {
+            stdin: Mutex::new(stdin),
+            stream: Mutex::new(StreamBuf::default()),
+            saw_delta: AtomicBool::new(false),
+            interrupted: AtomicBool::new(false),
+            turn_queue: Mutex::new(TurnQueueState::default()),
+            command_turn: AtomicBool::new(false),
+            in_turn: AtomicBool::new(false),
+            input_total: AtomicU64::new(0),
+            output_total: AtomicU64::new(0),
+            cache_write_total: AtomicU64::new(0),
+            cache_read_total: AtomicU64::new(0),
+            tx,
+        };
+        (conn, rx, child)
+    }
+
+    fn taken(rx: &mpsc::Receiver<AgentEvent>) -> Vec<(String, bool)> {
+        rx.try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::PromptTaken { text, new_turn } => Some((text, new_turn)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_first_of_joined_prompts_opens_the_next_turn() {
+        let (conn, rx, mut child) = conn();
+        {
+            let mut q = conn.turn_queue.lock().unwrap();
+            q.on_send("a");
+            q.on_send("b");
+            q.on_send("c");
+        }
+        let replay = |text: &str| {
+            let line = json!({"type":"user","isReplay":true,
+                "message":{"role":"user","content":text}});
+            conn.on_line(&line.to_string());
+        };
+        replay("a");
+        assert_eq!(taken(&rx), [("a".to_string(), false)]);
+        assert!(conn.turn_queue.lock().unwrap().on_send_now());
+        conn.interrupted.store(true, Ordering::SeqCst);
+        conn.on_line(
+            &json!({"type":"result","subtype":"error_during_execution","is_error":true})
+                .to_string(),
+        );
+        replay("b\nc");
+        assert_eq!(
+            taken(&rx),
+            [("b".to_string(), true), ("c".to_string(), false)]
+        );
+        drop(conn);
+        child.wait().unwrap();
     }
 
     #[test]

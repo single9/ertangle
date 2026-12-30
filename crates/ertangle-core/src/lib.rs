@@ -2956,7 +2956,7 @@ impl State {
                         text,
                         from.as_deref(),
                         Some(sent_ms),
-                        Some(rec.ts).filter(|_| !shell),
+                        (!shell).then_some(rec.ts),
                     );
                 }
             }

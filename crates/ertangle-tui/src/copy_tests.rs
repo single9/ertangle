@@ -431,6 +431,53 @@ mod prompt_times {
     }
 
     #[test]
+    fn a_folded_prompt_keeps_its_time() {
+        let sent = now();
+        let text: Vec<String> = (0..20).map(|n| format!("line {n}")).collect();
+        let mut app = turn(&text.join("\n"), sent, Some(5_000), 120);
+        let shown = screen(&mut app, 120);
+        assert!(!shown.contains("line 19"), "not folded: {shown}");
+        let first = row(&shown, "line 0");
+        let expected = format!("{} · 5s", formatted(sent, "%H:%M"));
+        assert!(first.contains(&expected), "{first}");
+    }
+
+    #[test]
+    fn rows_added_to_the_cache_show_the_same_times_as_a_full_build() {
+        let sent = now();
+        let mut app = turn("first", sent, Some(5_000), 120);
+        let _ = screen(&mut app, 120);
+        prompt(&mut app, sent + 10_000, "second");
+        status(&mut app, sent + 10_000, SessionStatus::Busy);
+        status(&mut app, sent + 17_000, SessionStatus::Idle);
+        // Not held back by the debounce.
+        let long_ago = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1));
+        app.last_rebuild = long_ago.unwrap();
+        let added = draw(&mut app, 120);
+        println!("{:?}", app.state.transcripts["ses_test"]);
+        println!("{:?}", rows(&app));
+        println!("{}", screen(&mut app, 120));
+        assert!(row(&added, "second").contains("· 7s"), "{added}");
+        assert_eq!(added, screen(&mut app, 120));
+    }
+
+    #[test]
+    fn switching_project_applies_its_prompt_time_setting() {
+        let dir = ertangle_test_support::temp_dir("tui-prompt-times");
+        let project = dir.join("repo");
+        std::fs::create_dir_all(project.join(".ertangle")).unwrap();
+        std::fs::write(
+            project.join(".ertangle/config.toml"),
+            "[tui]\nprompt_times = false\n",
+        )
+        .unwrap();
+        let mut app = App::new();
+        app.global_config_path = dir.join("config.toml");
+        app.set_active_project(&project).unwrap();
+        assert!(!app.prompt_times);
+    }
+
+    #[test]
     fn a_running_turn_shows_the_time_and_a_finished_one_the_duration() {
         let sent = now();
         let clock = formatted(sent, "%H:%M");

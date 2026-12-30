@@ -2164,6 +2164,36 @@ fn restart_restores_state_and_continues_seq() {
 }
 
 #[test]
+fn a_turn_cut_by_a_restart_has_no_duration() {
+    let log = ertangle_test_support::temp_dir("ertangle-turn-lost").join("events.jsonl");
+    let first = Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+    first.emit(Event::SessionStarted {
+        session: restart_session("ses-busy", SessionStatus::Idle),
+    });
+    first.emit(Event::UserPrompt {
+        session: "ses-busy".into(),
+        text: "long job".into(),
+        from: None,
+        pending: false,
+        sent_ms: None,
+        shell: false,
+    });
+    first.emit(Event::SessionStatus {
+        session: "ses-busy".into(),
+        status: SessionStatus::Busy,
+    });
+    first.flush_log();
+    drop(first);
+
+    let second =
+        Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+    let inner = lock(&second.inner);
+    let entry = inner.state.prompt_logs["ses-busy"].entries.back().unwrap();
+    assert_eq!(entry.took_ms, None);
+    assert!(inner.state.prompt_logs["ses-busy"].open.is_none());
+}
+
+#[test]
 fn a_record_written_after_a_partial_line_is_not_glued_to_it() {
     isolate_global_config();
     for tail in ["{\"seq\":9,\"ts\":1,\"ev", "{\"seq\":9\0\0\0\0", "\0\0\0\0"] {
@@ -7688,7 +7718,7 @@ fn exec_runs_in_session_cwd_and_records_transcript() {
     let recs: Vec<ertangle_core::Record> = lock(&shared.inner).backlog.iter().cloned().collect();
     assert!(recs.iter().any(|r| matches!(
         &r.event,
-        Event::UserPrompt { session, text, from: None, pending: false, sent_ms: None, shell: false, }
+        Event::UserPrompt { session, text, from: None, pending: false, sent_ms: None, shell: true, }
             if session == "ses_exec" && text == "! pwd; cat marker.txt"
     )));
     assert!(recs.iter().any(|r| matches!(
@@ -16316,10 +16346,28 @@ fn prompt_sent_while_busy_is_pending_until_the_agent_echoes_it() {
         },
     );
     assert_eq!(delivered_count(), 1);
+    // A prompt that opens a turn of its own says so in the log.
+    crate::handlers::session::send_prompt(&shared, "ses_busy", "next turn", &[], None).unwrap();
+    shared.ingest(
+        &"ses_busy".to_string(),
+        AgentEvent::PromptTaken {
+            text: "next turn".into(),
+            new_turn: true,
+        },
+    );
+    let opened: Vec<bool> = lock(&shared.inner)
+        .backlog
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::PromptDelivered { new_turn, .. } => Some(new_turn),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [false, true]);
     let inner = lock(&shared.inner);
     assert!(inner.state.pending_prompts.is_empty());
     let lines: Vec<&String> = inner.state.transcripts["ses_busy"].iter().collect();
-    assert_eq!(lines, ["❯ steer this"]);
+    assert_eq!(lines, ["❯ steer this", "❯ next turn"]);
 }
 
 #[test]
