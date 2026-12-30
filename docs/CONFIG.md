@@ -241,8 +241,8 @@ Available semantic tokens:
 | `diff_del` | Deleted diff lines (`-`) |
 | `diff_hunk` | Diff hunk headers (`@@ ... @@`) |
 | `code` | Inline code spans and fenced code block contents |
-| `user_prompt` | Mark of your prompts (`❯`) in transcripts; falls back to `success` when unset |
-| `peer_prompt` | Mark of prompts from other agents (`» [name]`) in transcripts; falls back to `warn` when unset |
+| `user_prompt` | Bar of your prompts (`┃`) in transcripts; falls back to `success` when unset |
+| `peer_prompt` | Bar and name of prompts from other agents (`┃ [name]`) in transcripts; falls back to `warn` when unset |
 | `project_palette` | Distinct project colors (sidebar badges and guide bars); comma-separated in `[tui.theme_colors]` |
 
 For a reusable custom theme, create `~/.config/ertangle/themes/<name>.toml` (the file stem is the theme name used by `:theme` and Settings). An optional `base = "<preset>"` inherits a built-in preset; token keys can be top-level or under `[colors]` (`[colors]` wins on conflicts). Unknown tokens, invalid colors, or missing files fall back safely to defaults.

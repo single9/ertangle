@@ -4087,14 +4087,6 @@ msgstr ""
 msgid "長訊息：摺疊 (按 U 展開)"
 msgstr ""
 
-#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/input.rs
-msgid "逐字稿：跟隨最新"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "逐字稿：第 {next} 行 (End 回到最新)"
-msgstr ""
-
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
 msgid "只顯示本專案的 session、Bus 訊息與任務 ({project})，P 顯示全部"
 msgstr ""
@@ -4204,7 +4196,7 @@ msgid "先按 Esc 離開輸入，再按：{keys}"
 msgstr ""
 
 #: crates/ertangle-tui/src/approval.rs
-msgid " ⏸ {label} 等待核准：{what} "
+msgid " ◆ {label} 等待核准：{what} "
 msgstr ""
 
 #: crates/ertangle-tui/src/approval.rs
@@ -5440,7 +5432,7 @@ msgid "提問"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸ {label} 提問 {header}：{question}{more} {keys}"
+msgid "◆ {label} 提問 {header}：{question}{more} {keys}"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5448,7 +5440,7 @@ msgid "[w] 查看並回答"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸ {label} 等待核准："
+msgid "◆ {label} 等待核准："
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5480,10 +5472,6 @@ msgid "滑鼠關"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸暫停跟隨"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
 msgid "已結束 ({n})"
 msgstr ""
 
@@ -5512,6 +5500,14 @@ msgid "尚無 session。按 n 建立，或按 i 直接輸入 prompt。"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "End 回到最新 ↓"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "回到最新 ↓"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
 msgid " Diff: {label} ({branch})  {file_part}+{added} -{removed} "
 msgstr ""
 
@@ -5524,7 +5520,7 @@ msgid "目前沒有獨立 worktree。建立 session 時按 Ctrl-T 開啟。"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸ 提問 "
+msgid "◆ 提問 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5536,7 +5532,7 @@ msgid "  [Enter] 回答問題  [w] 跳到下一個待處理"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸ 核准 "
+msgid "◆ 核准 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -6589,10 +6585,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
 msgid "已清除選取"
-msgstr ""
-
-#: crates/ertangle-tui/src/input.rs
-msgid "逐字稿：已到最前"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs

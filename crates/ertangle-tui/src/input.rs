@@ -477,7 +477,6 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
                 app.task_cursor = 0;
             } else {
                 app.transcript_scroll = Some(0);
-                app.status = tr!("逐字稿：已到最前");
             }
         }
         KeyCode::End => {
@@ -488,7 +487,6 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
                 crate::tasks::move_task_cursor(app, i32::MAX);
             } else {
                 app.transcript_scroll = None;
-                app.status = tr!("逐字稿：跟隨最新");
             }
         }
         KeyCode::Char('{') => jump_hunk(app, false),

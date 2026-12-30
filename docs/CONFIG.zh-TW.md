@@ -241,8 +241,8 @@ agent 額度用完時，session 會停止但保留任務與排隊訊息，sessio
 | `diff_del` | Diff 刪除行 (`-`) |
 | `diff_hunk` | Diff 區塊標頭 (`@@ ... @@`) |
 | `code` | 行內程式碼與程式碼區塊內容 |
-| `user_prompt` | 逐字稿中你輸入的訊息標記 (`❯`)，未指定時自動沿用 `success` |
-| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息標記 (`» [name]`)，未指定時自動沿用 `warn` |
+| `user_prompt` | 逐字稿中你輸入的訊息左側直線 (`┃`)，未指定時自動沿用 `success` |
+| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息左側直線與名稱 (`┃ [name]`)，未指定時自動沿用 `warn` |
 | `project_palette` | 多專案區分色組 (側邊欄專案標籤與色條)，在 `[tui.theme_colors]` 中以逗號分隔 |
 
 若要建立可重複使用的自訂主題，請建立 `~/.config/ertangle/themes/<name>.toml` (檔名主幹即為 `:theme` 與設定面板使用的主題名稱)。可選的 `base = "<preset>"` 會繼承指定的內建預設主題。色票欄位可放在頂層或 `[colors]` 區段中 (`[colors]` 衝突時優先)。未知欄位、無效顏色或找不到檔案時，都會安全退回預設值。

@@ -677,6 +677,8 @@ pub(crate) struct App {
     pub(crate) quota_tab: usize,
     /// Rect of the title bar quota summary (click to open `:quota`).
     pub(crate) quota_area: Rect,
+    /// Rect of the hint that leads back to the latest output (click to follow again).
+    pub(crate) jump_area: Rect,
     /// Session id to auto-focus once resume completes.
     pub(crate) pending_select: Option<SessionId>,
     /// Pending spawn to auto-focus when `SessionStarted` arrives.
@@ -938,6 +940,7 @@ impl App {
             quota_agents: Vec::new(),
             quota_tab: 0,
             quota_area: Rect::default(),
+            jump_area: Rect::default(),
             pending_select: None,
             pending_spawn: None,
             branch_cache: BranchCache::default(),
@@ -3460,7 +3463,8 @@ pub(crate) fn toggle_long(app: &mut App) {
 
 /// Page-scroll the transcript: `dir < 0` up, `dir > 0` down; resumes follow-latest at the bottom.
 pub(crate) fn scroll_transcript(app: &mut App, dir: i32) {
-    let page = app.transcript_viewport.max(1);
+    // The row of the way back takes one row of the page.
+    let page = app.transcript_viewport.saturating_sub(1).max(1);
     let max_off = app.transcript_total.saturating_sub(app.transcript_viewport);
     let cur = match app.transcript_scroll {
         Some(o) => o.min(max_off),
@@ -3473,10 +3477,8 @@ pub(crate) fn scroll_transcript(app: &mut App, dir: i32) {
     };
     if next >= max_off {
         app.transcript_scroll = None;
-        app.status = tr!("逐字稿：跟隨最新");
     } else {
         app.transcript_scroll = Some(next);
-        app.status = tr!("逐字稿：第 {next} 行 (End 回到最新)", next = next);
     }
 }
 

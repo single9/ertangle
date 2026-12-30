@@ -194,8 +194,8 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 | --- | --- | --- |
 | 樹狀版面 | 120×40 按 `F` | 三層方框，父節點置中於子節點上方，層與層之間以 Braille 線相連；游標節點為雙線框 |
 | 相依邊 | 目視 | `worker/b` 與 `worker/a` 之間是紅色虛線 |
-| 訊息封包 | `send --from coord --to worker/c` 後 0.6 秒擷取 | `◆` 帶殘影在 `coord` 往 `worker/c` 的連線上 |
-| broadcast | `send --from coord --broadcast` 後 0.5 秒擷取 | 畫面上同時有 5 個 `◆`，對應其他 5 個節點 |
+| 訊息封包 | `send --from coord --to worker/c` 後 0.6 秒擷取 | `•` 帶殘影在 `coord` 往 `worker/c` 的連線上 |
+| broadcast | `send --from coord --broadcast` 後 0.5 秒擷取 | 畫面上同時有 5 個 `•`，對應其他 5 個節點 |
 | 呼吸效果 | 每 0.3 秒擷取忙碌節點的框線顏色 | 256 色索引依序變化 22 → 34 → 40 → 28 |
 | 80×24 | `resize-window -x 80 -y 24` | 三層樹仍以圖形顯示 (層間 1 列)，邊列表因高度不足省略 |
 | `l` 切換 | 按 `l` 兩次 | 切到 T76 清單再切回圖形 |
@@ -229,7 +229,7 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 - [ ] **T142–T144 (多主機分組側邊欄、`:hosts` 與跨主機 `w` 跳轉)**：
   - 配對多台主機 (`[hosts.<name>]`，其中一台停用)，確認側邊欄依主機標頭分組、離線主機預設收合，且 `P` (`scope_here`) 僅過濾本機 Session。
   - 開啟 `:hosts` 面板測試 `c` (連線)、`d` (中斷)、`r` (重試)、`a` (配對)、`v` (停用／啟用) 與 `x` (忘記)。
-  - 在其他專案或遠端主機出現待核准／提問時，確認 `⏸N` 徽章顯示正常，按 `w` 可自動切換主機並放寬範圍跳轉至該 Session。
+  - 在其他專案或遠端主機出現待核准／提問時，確認 `◆N` 徽章顯示正常，按 `w` 可自動切換主機並放寬範圍跳轉至該 Session。
 - [ ] **T146–T147 (專案選擇器版面與移除、未知啟動目錄確認)**：
   - 開啟專案選擇器確認寬版欄位依顯示寬度對齊 (含 CJK 字元) 且活躍專案排於上方；對無活躍 Session 的專案按 `Ctrl-D` / `Delete` 可移至 `[tui].hidden_projects`，對有活躍 Session 的專案則拒絕移除。
   - 在未曾開啟過的目錄 (以及 `$HOME` / 系統目錄) 不帶 `--project` 執行 `ertangle`，確認彈出啟動確認提示與警語。

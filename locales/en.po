@@ -4137,14 +4137,6 @@ msgstr "Long messages: expanded (press U to fold)"
 msgid "長訊息：摺疊 (按 U 展開)"
 msgstr "Long messages: folded (press U to expand)"
 
-#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/input.rs
-msgid "逐字稿：跟隨最新"
-msgstr "Transcript: following latest"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "逐字稿：第 {next} 行 (End 回到最新)"
-msgstr "Transcript: line {next} (End to jump to latest)"
-
 #: crates/ertangle-tui/src/app.rs
 msgid "只顯示本專案的 session、Bus 訊息與任務 ({project})，P 顯示全部"
 msgstr "Showing sessions, Bus messages, and tasks of this project only ({project}), P to show all"
@@ -4254,8 +4246,8 @@ msgid "先按 Esc 離開輸入，再按：{keys}"
 msgstr "Press Esc to leave the input, then: {keys}"
 
 #: crates/ertangle-tui/src/approval.rs
-msgid " ⏸ {label} 等待核准：{what} "
-msgstr " ⏸ {label} waits for approval: {what} "
+msgid " ◆ {label} 等待核准：{what} "
+msgstr " ◆ {label} waits for approval: {what} "
 
 #: crates/ertangle-tui/src/approval.rs
 msgid "(另有 {n} 項待處理) "
@@ -5492,16 +5484,16 @@ msgid "提問"
 msgstr "Question"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸ {label} 提問 {header}：{question}{more} {keys}"
-msgstr "⏸ {label} asks {header}: {question}{more} {keys}"
+msgid "◆ {label} 提問 {header}：{question}{more} {keys}"
+msgstr "◆ {label} asks {header}: {question}{more} {keys}"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "[w] 查看並回答"
 msgstr "[w] View and answer"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸ {label} 等待核准："
-msgstr "⏸ {label} waits for approval: "
+msgid "◆ {label} 等待核准："
+msgstr "◆ {label} waits for approval: "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " (尚無 session)"
@@ -5530,10 +5522,6 @@ msgstr "long messages expanded"
 #: crates/ertangle-tui/src/draw.rs
 msgid "滑鼠關"
 msgstr "mouse off"
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "⏸暫停跟隨"
-msgstr "⏸not following"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "已結束 ({n})"
@@ -5565,6 +5553,14 @@ msgid "尚無 session。按 n 建立，或按 i 直接輸入 prompt。"
 msgstr "No sessions yet. Press n to create one, or i to type a prompt."
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "End 回到最新 ↓"
+msgstr "End Jump to latest ↓"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "回到最新 ↓"
+msgstr "Jump to latest ↓"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid " Diff: {label} ({branch})  {file_part}+{added} -{removed} "
 msgstr " Diff: {label} ({branch})  {file_part}+{added} -{removed} "
 
@@ -5577,8 +5573,8 @@ msgid "目前沒有獨立 worktree。建立 session 時按 Ctrl-T 開啟。"
 msgstr "No separate worktrees. Press Ctrl-T when creating a session to use one."
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸ 提問 "
-msgstr "⏸ Question "
+msgid "◆ 提問 "
+msgstr "◆ Question "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "{header}：{question}"
@@ -5589,8 +5585,8 @@ msgid "  [Enter] 回答問題  [w] 跳到下一個待處理"
 msgstr "  [Enter] answer  [w] jump to next pending"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "⏸ 核准 "
-msgstr "⏸ Approval "
+msgid "◆ 核准 "
+msgstr "◆ Approval "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "  [a] 允許一次  [A] 相同操作都允許  [d] 拒絕"
@@ -6645,10 +6641,6 @@ msgstr "Mouse capture: off (drag to select natively; the wheel uses the terminal
 #: crates/ertangle-tui/src/input.rs
 msgid "已清除選取"
 msgstr "Selection cleared"
-
-#: crates/ertangle-tui/src/input.rs
-msgid "逐字稿：已到最前"
-msgstr "Transcript: at the beginning"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "worktree = {state}"
@@ -9421,6 +9413,33 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid "逐字稿：跟隨最新"
+#~ msgstr "Transcript: following latest"
+
+#~ msgid "逐字稿：第 {next} 行 (End 回到最新)"
+#~ msgstr "Transcript: line {next} (End to jump to latest)"
+
+#~ msgid " ⏸ {label} 等待核准：{what} "
+#~ msgstr " ⏸ {label} waits for approval: {what} "
+
+#~ msgid "⏸ {label} 提問 {header}：{question}{more} {keys}"
+#~ msgstr "⏸ {label} asks {header}: {question}{more} {keys}"
+
+#~ msgid "⏸ {label} 等待核准："
+#~ msgstr "⏸ {label} waits for approval: "
+
+#~ msgid "⏸暫停跟隨"
+#~ msgstr "⏸not following"
+
+#~ msgid "⏸ 提問 "
+#~ msgstr "⏸ Question "
+
+#~ msgid "⏸ 核准 "
+#~ msgstr "⏸ Approval "
+
+#~ msgid "逐字稿：已到最前"
+#~ msgstr "Transcript: at the beginning"
 
 #~ msgid " 搜尋："
 #~ msgstr " Search: "

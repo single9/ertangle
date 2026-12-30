@@ -4,7 +4,8 @@
 //! headings, bold/italic/strikethrough, inline code, links, unordered/ordered/task lists,
 //! blockquotes, horizontal rules, fenced code blocks (with language tag and background), and GFM tables.
 //!
-//! Also recognizes semantic prefixes added by ertangle in transcripts: `❯ ` (user prompt),
+//! Also recognizes semantic prefixes added by ertangle in transcripts: `❯ ` (user prompt, drawn
+//! behind a bar instead of the mark, like `» ` and `⌘ `),
 //! `⋯ ` (thought, also compatible with legacy `💭 `), `▸ ` (tool call), and `💬 ` (review comment),
 //! each rendered in a distinct color.
 //!
@@ -45,6 +46,8 @@ pub struct WrapRowMeta {
     pub cells: Vec<TableCell>,
     /// Laid out for the whole pane (code, tables, command output): not wrapped at the measure.
     pub(crate) full_width: bool,
+    /// Drawn behind the bar of a prompt in this colour. The wrapper adds the bar to every row.
+    pub(crate) bar: Option<Color>,
     /// Blank row added for spacing. It is not part of the transcript and is never copied.
     pub(crate) spacer: bool,
 }
@@ -188,13 +191,8 @@ impl Renderer {
 
             if let Some(color) = prompt_color {
                 if let Some(rest) = line.strip_prefix("  ") {
-                    if rest.trim().is_empty() {
-                        out.push((Line::raw(String::new()), Vec::new(), WrapRowMeta::default()));
-                    } else {
-                        let (l, links) =
-                            prefixed_with_links("  ", rest, color, prompt_body(), theme);
-                        out.push((l, links, WrapRowMeta::default()));
-                    }
+                    let (spans, links) = inline_with_links(rest.trim_end(), prompt_body(), theme);
+                    out.push((Line::from(spans), links, prompt_row(color)));
                     i += 1;
                     continue;
                 }
@@ -218,16 +216,9 @@ impl Renderer {
             }
 
             if self.fence.is_none() {
-                if let Some((from, _)) = ertangle_core::parse_prompt_line(line) {
-                    prompt_color = Some(if line.starts_with(ertangle_core::COMMAND_PROMPT_MARK) {
-                        theme.accent
-                    } else if from.is_none() {
-                        theme.user_prompt_color()
-                    } else {
-                        theme.peer_prompt_color()
-                    });
-                    let (l, links) = render_line_with_links(line, width, theme);
-                    out.push((l, links, WrapRowMeta::default()));
+                if let Some(((l, links), color)) = prompt_line(line, theme) {
+                    prompt_color = Some(color);
+                    out.push((l, links, prompt_row(color)));
                     i += 1;
                     continue;
                 }
@@ -403,6 +394,36 @@ fn command_output_lines(
         .collect()
 }
 
+/// The first line of a prompt without its mark, and the colour of its bar. Another agent's prompt
+/// starts with its name.
+fn prompt_line(line: &str, theme: &Theme) -> Option<(LineWithLinks, Color)> {
+    let plain = |rest: &str, color: Color| {
+        let (spans, links) = inline_with_links(rest, prompt_body(), theme);
+        ((Line::from(spans), links), color)
+    };
+    let (from, rest) = ertangle_core::parse_prompt_line(line)?;
+    if let Some(command) = line.strip_prefix(ertangle_core::COMMAND_PROMPT_MARK) {
+        return Some(plain(command, theme.accent));
+    }
+    Some(match from {
+        None => plain(rest, theme.user_prompt_color()),
+        Some(name) => {
+            let color = theme.peer_prompt_color();
+            let head = format!("[{name}] ");
+            let shown = prefixed_with_links(&head, rest, color, prompt_body(), theme);
+            (shown, color)
+        }
+    })
+}
+
+/// Metadata of a prompt row, before the wrapper adds the bar.
+fn prompt_row(color: Color) -> WrapRowMeta {
+    WrapRowMeta {
+        bar: Some(color),
+        ..WrapRowMeta::default()
+    }
+}
+
 fn render_line_with_links(
     line: &str,
     width: usize,
@@ -410,33 +431,6 @@ fn render_line_with_links(
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
     if line.trim().is_empty() {
         return (Line::raw(String::new()), Vec::new());
-    }
-    if let Some(rest) = line.strip_prefix(ertangle_core::COMMAND_PROMPT_MARK) {
-        return prefixed_with_links(
-            ertangle_core::COMMAND_PROMPT_MARK,
-            rest,
-            theme.accent,
-            prompt_body(),
-            theme,
-        );
-    }
-    if let Some((from, rest)) = ertangle_core::parse_prompt_line(line) {
-        return match from {
-            None => prefixed_with_links(
-                ertangle_core::USER_PROMPT_MARK,
-                rest,
-                theme.user_prompt_color(),
-                prompt_body(),
-                theme,
-            ),
-            Some(name) => prefixed_with_links(
-                &format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK),
-                rest,
-                theme.peer_prompt_color(),
-                prompt_body(),
-                theme,
-            ),
-        };
     }
     if let Some(rest) = crate::app::strip_thought_prefix(line) {
         let thought = crate::ui::meta(theme).add_modifier(Modifier::ITALIC);
@@ -1644,6 +1638,31 @@ pub fn wrap_line_with_links(
     (out, targets)
 }
 
+/// The bar in front of every row of a prompt. A box-drawing line fills the whole cell, so it
+/// lines up with text of any font, and the bars of adjacent rows join.
+pub(crate) const BAR: &str = "┃ ";
+const BAR_WIDTH: usize = 2;
+
+/// Wrap a line to `width` columns including a bar in front of every row.
+pub(crate) fn wrap_behind_bar(
+    line: Line<'static>,
+    links: &[(usize, usize, String)],
+    start_line_idx: usize,
+    width: usize,
+    bar: Style,
+) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
+    let room = width.saturating_sub(BAR_WIDTH).max(1);
+    let (mut lines, mut targets) = wrap_line_with_links(line, links, start_line_idx, room);
+    for line in &mut lines {
+        line.spans.insert(0, Span::styled(BAR, bar));
+    }
+    for target in &mut targets {
+        target.col_start = target.col_start.saturating_add(BAR_WIDTH);
+        target.col_end = target.col_end.saturating_add(BAR_WIDTH);
+    }
+    (lines, targets)
+}
+
 /// Wrap a single styled line by display width, preserving styles.
 pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
     wrap_line_with_links(line, &[], 0, width).0
@@ -1666,10 +1685,20 @@ pub fn wrap_lines_with_meta_and_links(
         } else {
             prose
         };
-        let (wl, wt) = wrap_line_with_links(line, &links, base_line_idx + out_lines.len(), width);
-        // The wrapper adds no indent, so continuation rows are content from column 0.
+        let first_idx = base_line_idx.saturating_add(out_lines.len());
+        let mut initial_meta = initial_meta;
+        let (wl, wt) = match initial_meta.bar {
+            Some(color) => {
+                initial_meta.content_col_start = BAR_WIDTH;
+                wrap_behind_bar(line, &links, first_idx, width, Style::default().fg(color))
+            }
+            None => wrap_line_with_links(line, &links, first_idx, width),
+        };
+        // Apart from the bar the wrapper adds no indent: continuation rows are content.
         let continuation = WrapRowMeta {
             soft_wrap: true,
+            bar: initial_meta.bar,
+            content_col_start: initial_meta.bar.map_or(0, |_| BAR_WIDTH),
             ..WrapRowMeta::default()
         };
         let extra = wl.len().saturating_sub(1);
@@ -2029,12 +2058,45 @@ after",
                 .find(|s| s.content.contains(text))
                 .and_then(|s| s.style.fg)
         };
-        assert_eq!(contents(&out[0]).join(""), "» [coord/a] do it");
-        // Only the mark is coloured; the text keeps the body colour.
-        assert_eq!(fg(&out[0], "»"), Some(Theme::default().warn));
+        assert_eq!(contents(&out[0]).join(""), "[coord/a] do it");
+        // Only the name and the bar are coloured; the text keeps the body colour.
+        assert_eq!(fg(&out[0], "[coord/a]"), Some(Theme::default().warn));
         assert_eq!(fg(&out[0], "do it"), None);
-        assert_eq!(fg(&out[1], "❯"), Some(Theme::default().success));
         assert_eq!(fg(&out[1], "mine"), None);
+    }
+
+    #[test]
+    fn every_row_of_a_prompt_has_the_bar_and_the_rest_has_none() {
+        let theme = Theme::default();
+        let (lines, links, meta) = Renderer::new().render_and_wrap_with_meta(
+            &plain("❯ 第一行很長會換行 [x](http://x)\n  \n  more\nreply\n» [api] done\n⌘ /compact"),
+            14,
+            5,
+        );
+        let rows: Vec<String> = lines.iter().map(|l| contents(l).join("")).collect();
+        let reply = rows.iter().position(|r| r == "reply").expect("reply");
+        assert!(reply > 3, "the first line wraps: {rows:?}");
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row.starts_with(BAR), i != reply, "{rows:?}");
+            assert!(row.width() <= 14, "{row}");
+            let start = if i == reply { 0 } else { BAR_WIDTH };
+            assert_eq!(meta[i].content_col_start, start);
+        }
+        assert_eq!(rows[reply - 2].trim_end(), "┃", "a blank line keeps it");
+        assert!(meta[1].soft_wrap);
+        assert_eq!(rows[reply + 1], "┃ [api] done");
+        assert_eq!(rows[reply + 2], "┃ /compact");
+        let bar = |i: usize| lines[i].spans[0].style.fg;
+        assert_eq!(bar(0), Some(theme.user_prompt_color()));
+        assert_eq!(bar(1), Some(theme.user_prompt_color()));
+        assert_eq!(bar(reply + 1), Some(theme.peer_prompt_color()));
+        assert_eq!(bar(reply + 2), Some(theme.accent));
+
+        // The link still covers its text behind the bar.
+        let link = &links[0];
+        let row = &rows[link.line - 5];
+        let text = crate::mouse::slice_display(row, link.col_start, link.col_end);
+        assert_eq!(text, "x");
     }
 
     #[test]

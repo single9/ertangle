@@ -76,9 +76,9 @@ pub struct Theme {
     pub diff_hunk: Color,
     /// Inline code and code blocks.
     pub code: Color,
-    /// Optional dedicated color for user prompts (`❯ ...`) in transcripts; falls back to `success`.
+    /// Optional dedicated color for the bar of user prompts in transcripts; falls back to `success`.
     pub user_prompt: Option<Color>,
-    /// Optional dedicated color for peer/agent prompts (`❯[name] ...`) in transcripts; falls back to `warn`.
+    /// Optional dedicated color for the bar and name of peer/agent prompts in transcripts; falls back to `warn`.
     pub peer_prompt: Option<Color>,
     /// Distinct colors for project labels and badges.
     pub project_palette: Vec<Color>,
@@ -153,12 +153,12 @@ impl Theme {
         }
     }
 
-    /// Color for user prompt lines (`❯ ...`) in transcripts; falls back to `success`.
+    /// Color for the bar of user prompts in transcripts; falls back to `success`.
     pub fn user_prompt_color(&self) -> Color {
         self.user_prompt.unwrap_or(self.success)
     }
 
-    /// Color for peer/agent prompt lines (`❯[name] ...`) in transcripts; falls back to `warn`.
+    /// Color for the bar and name of peer/agent prompts in transcripts; falls back to `warn`.
     pub fn peer_prompt_color(&self) -> Color {
         self.peer_prompt.unwrap_or(self.warn)
     }

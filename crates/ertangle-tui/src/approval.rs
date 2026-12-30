@@ -315,7 +315,7 @@ pub(crate) fn draw(f: &mut crate::TuiFrame, app: &mut App, p: &PermissionRequest
 
     let more = crate::draw::pending_count(app).saturating_sub(1);
     let mut title = tr!(
-        " ⏸ {label} 等待核准：{what} ",
+        " ◆ {label} 等待核准：{what} ",
         label = format_banner_label(app, &app.selected_host(), &p.session),
         what = heading(p, view_request(&p.title, &p.detail).kind)
     );

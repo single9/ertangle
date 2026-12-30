@@ -142,6 +142,11 @@ pub(crate) fn handle_mouse(
                 crate::quota::open(app);
                 return Ok(());
             }
+            if app.jump_area.contains(pos) {
+                app.transcript_scroll = None;
+                app.selection = None;
+                return Ok(());
+            }
             // Command line: a click places its cursor. The input box is idle meanwhile, and the
             // hints of the command line lie over it.
             if app.mode.is_command_line()
@@ -450,7 +455,11 @@ pub(crate) fn transcript_pos(
     let head = crate::draw::view_head(app);
     let y0 = area.y.saturating_add(head);
     let w = app.transcript_inner_w.max(1) as u16;
-    let h = area.height.saturating_sub(head);
+    // Without the row of the way back to the latest output.
+    let h = area
+        .height
+        .saturating_sub(head)
+        .saturating_sub(app.jump_area.height);
     let inside = column >= x0 && column < x0 + w && row >= y0 && row < y0 + h;
     if !inside && !clamp {
         return None;
@@ -586,7 +595,13 @@ pub(crate) fn selection_text(app: &App) -> String {
                 let gutter = meta.map_or(0, |m| m.content_col_start);
                 line.push_str(&slice_display(&text, from.max(gutter), to));
             }
-            None => out.push(slice_display(&text, from, to)),
+            None => {
+                // The bar of a prompt is not part of its text.
+                let bar = meta
+                    .filter(|m| m.bar.is_some())
+                    .map_or(0, |m| m.content_col_start);
+                out.push(slice_display(&text, from.max(bar), to));
+            }
         }
     }
     for line in &mut out {

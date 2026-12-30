@@ -214,7 +214,7 @@ pub(crate) fn selected_text(text: &str, sel: Option<(usize, usize)>) -> String {
     text.chars().skip(lo).take(hi.saturating_sub(lo)).collect()
 }
 
-/// Columns before the text: a space, the `›` prompt and a space.
+/// Columns before the text: the left margin, the bar and a space.
 pub(crate) const PROMPT_W: u16 = 4;
 
 /// Width available to the text of an input area `outer_width` columns wide.

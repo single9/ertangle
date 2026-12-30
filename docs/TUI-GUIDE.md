@@ -17,8 +17,8 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
   5. **Flow** (`F` or `:flow`): Orthogonal 90-degree node graph with packet animation showing real-time Coordinator/Worker topology and message flow.
 - **Theme & Appearance**: Press `Space ,` to open Settings, then go to `Interface -> Theme` to switch themes (global-only). Browsing the Theme submenu previews live; `Enter` saves to global `config.toml`, and `Esc` restores the previous theme. You can also run `:theme` to show the current theme and available names, or `:theme <name>` to apply one directly (with Tab completion). Built-in presets: `mint` (default), `amber`, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`; custom themes can be loaded from `~/.config/ertangle/themes/<name>.toml` (see [CONFIG.md](CONFIG.md#tui-theme-tui-global-only)).
 - **Panels**: The main panels have no boxes. Each except the session list has a one-row title, and one faint vertical line divides the columns. The session list is as wide as its longest name needs, within limits. The focused panel's title is in the accent colour. The Transcript title normally shows only the session name, context usage (warning colour from 80%, error colour from 92%) and model. Other parts appear when they need attention: usage near or at its limit, a low prompt cache hit rate (`CR <pct>%`), `cold` (idle or sleeping >= 60 minutes with at least `[auto_compact].cold_hint_min_tokens` of context (150k by default), meaning the prompt cache has probably expired and the next message reprocesses the whole conversation at full price), background processes (click the title to open `:ps`), a non-default permission, and a branch unrelated to the session name. Parts that do not fit are dropped whole from the end, and the project is named only when all projects are shown. Cost, branch, effort, role and transport are in `:quota`. In Grid, the selected cell's title row is tinted with a bar on its left, and a cell's title colour shows selection (accent), waiting (warning) or the session status.
-- **Reading Width & Spacing**: Prose in the transcript is at most 100 columns wide; tables, code and command output use the full panel. Wrapping keeps words whole. On terminals with at least 30 rows, one blank row follows the title and separates a prompt from its reply, and two separate turns. Shorter terminals and Grid keep the compact spacing. A wrapped paragraph selected with the mouse is copied as the one line it was.
-- **Input**: One line separates the input from the panels; the text follows a `›` prompt and grows with the text up to 8 rows. A nudge colours the line and the prompt with the warning colour, an input mode (prompt, message, `!`, `/`, spawn…) with the accent colour. The mode's hint is shown in an empty input. Once you type, the line shows only who receives the text.
+- **Reading Width & Spacing**: Prose in the transcript is at most 100 columns wide; tables, code and command output use the full panel. Wrapping keeps words whole. On terminals with at least 30 rows, one blank row follows the title and separates a prompt from its reply, and two separate turns. Shorter terminals and Grid keep the compact spacing. A coloured bar `┃` runs along every row of a prompt: yours, another agent's (with its name) or a command. A wrapped paragraph selected with the mouse is copied as the one line it was.
+- **Input**: One line separates the input from the panels; the text stands behind the same bar as your prompts and the box grows with it up to 8 rows. A nudge colours the line and the bar with the warning colour, an input mode (prompt, message, `!`, `/`, spawn…) with the accent colour. The mode's hint is shown in an empty input. Once you type, the line shows only who receives the text.
 - **Key hints**: The keys of the current view or overlay are listed on the bottom line only. When space is short, the least important ones are left out as a whole. While an overlay is open, the input box and its draft stay as they were.
 - **Command line**: What operates ertangle itself is typed on the bottom line instead of the key hints: `:` commands, `f` search, `Ctrl-K` jump and pairing codes. Command candidates open right above it. The input box keeps its height and its draft meanwhile.
 - **Help & Overlays**: Overlays (help, settings, pickers, questions, the `Space` menu, QR code, previews) keep their boxes. The Help overlay (`?` / `:help` / `Space ?`) is organized by category tabs and supports live `/` search; long overlay content (including the Help overlay) uses a subtle monochrome scrollbar.
@@ -47,11 +47,11 @@ With two or more projects, the first row of the Header lists `全部` (all proje
 
 | Mark | Meaning |
 |---|---|
-| Tab filled with the warning colour, `⏸N` | N sessions are waiting for your answer or approval |
+| Tab filled with the warning colour, `◆N` | N sessions are waiting for your answer or approval |
 | `✗` | A session failed or ran out of quota and you have not looked at it yet; it goes away once you switch to that project or select that session |
 | `●` | Sessions are running |
 | Raised background, bold name | Current project scope |
-| `+N` | N projects do not fit; `+N ⏸` means one of them is waiting |
+| `+N` | N projects do not fit; `+N ◆` means one of them is waiting |
 
 The digit before each project is its key: press `Space 1`–`Space 9` to switch straight to that project and `Space 0` for `全部`; projects after the ninth have no number. You can also click anywhere on a tab, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, all tabs narrow together (shortening names), and only then are projects hidden, idle ones before those that need attention.
 
@@ -175,7 +175,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Space 0`–`Space 9` | Switch to the project with that number on the project strip (`0` is all projects) |
 | `p` (or click the strip's `+N`) | Open the wide mouse-enabled **Project Picker** overlay (All Projects + active-first, recency-sorted projects across all connected hosts with `@host` tags on remote entries, display-width-aligned styled rows, live/total counts, search filter, scrollbar, click to switch, wheel to scroll, `Ctrl-D` / `Delete` to remove inactive local projects into `[tui].hidden_projects`, click outside to close; `Ctrl-B` / `:project open` stay local-only). In multi-host Scope mode, selecting a logical project sets the `Scope` project across hosts. Launching without `--project` in an unknown directory prompts to confirm opening it or choosing another (with a warning for `$HOME` / system roots) |
 | `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) project headers or the ended fold (`▸ Ended (N)`) in the sidebar (`Space` toggles) |
-| `w` | Jump to the next pending approval or question (`⏸N` badge) across all projects and connected hosts (auto-switches host and widens `here` scope to `all` if needed) |
+| `w` | Jump to the next pending approval or question (`◆N` badge) across all projects and connected hosts (auto-switches host and widens `here` scope to `all` if needed) |
 | `[` / `]` | Jump to previous / next session |
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
 | `Space s m` (or `:model`) | Open the **Model Picker** for the selected session (type any substring/subsequence to filter, `Enter` to switch) |
@@ -212,8 +212,8 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Y` (or `:copy`) | Copy current center pane content (excluding the title, separators and sidebars) |
 | `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |
 | `PgUp` / `PgDn` | Scroll transcript up / down (pauses auto-scroll) |
-| `Home` / `End` | Jump to top / jump to bottom and resume auto-following (`▼ follow`) |
-| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`). In multi-host Scope mode this toggles the `Scope` project while preserving the host filter; `⏸N` badges surface pending items in other projects/hosts |
+| `Home` / `End` | Jump to top / jump to bottom and follow the latest output again. While you are scrolled up, `End Jump to latest ↓` stands at the bottom right of the transcript and can be clicked |
+| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`). In multi-host Scope mode this toggles the `Scope` project while preserving the host filter; `◆N` badges surface pending items in other projects/hosts |
 | `H` | (Multi-host) Cycle the host filter: all hosts → local → each remote → all hosts. |
 
 ### Prompt Input & Queuing

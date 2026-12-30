@@ -262,7 +262,7 @@ impl SessionStatus {
             SessionStatus::Starting => "◌",
             SessionStatus::Idle => "○",
             SessionStatus::Busy => "●",
-            SessionStatus::WaitingApproval => "⏸",
+            SessionStatus::WaitingApproval => "◆",
             SessionStatus::Sleeping => "☾",
             SessionStatus::Exited => "✓",
             SessionStatus::Failed => "✗",

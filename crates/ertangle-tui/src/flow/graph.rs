@@ -28,7 +28,7 @@ const RIBBON_ROWS: u16 = 4;
 /// Message edges newer than this are drawn in their kind color; older ones dim.
 const HOT_EDGE_MS: u64 = 60_000;
 /// Packet glyph; distinct from every `SessionStatus::glyph()`.
-pub(super) const PACKET: &str = "◆";
+pub(super) const PACKET: &str = "•";
 /// Green shades a busy node's border cycles through (256-color palette).
 const BREATH: [u8; 8] = [22, 28, 34, 40, 46, 40, 34, 28];
 

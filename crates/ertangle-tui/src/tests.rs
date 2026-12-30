@@ -268,7 +268,7 @@ fn scroll_transcript_pages_and_resumes_follow() {
     app.transcript_viewport = 10; // When following, offset = 90
 
     scroll_transcript(&mut app, -1);
-    assert_eq!(app.transcript_scroll, Some(80));
+    assert_eq!(app.transcript_scroll, Some(81));
 
     scroll_transcript(&mut app, 1);
     assert_eq!(app.transcript_scroll, None, "到底應恢復跟隨");
@@ -276,6 +276,55 @@ fn scroll_transcript_pages_and_resumes_follow() {
     app.transcript_scroll = Some(0);
     scroll_transcript(&mut app, -1);
     assert_eq!(app.transcript_scroll, Some(0), "不應低於 0");
+}
+
+#[test]
+fn scrolled_up_transcript_shows_the_way_back() {
+    let lines: Vec<String> = (0..60).map(|i| format!("row {i:02}")).collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut app = sample_app(&refs);
+    let (mut w, _peer) = pair_writer();
+    let hint_row = |app: &mut App| {
+        let (term, _) = render_size(app, 120, 24);
+        let y = app.transcript_area.bottom() - 1;
+        row_text(&term, y).replace(' ', "")
+    };
+    assert!(!hint_row(&mut app).contains("回到最新"));
+    assert_eq!(app.jump_area, Rect::default());
+
+    app.status = "kept".into();
+    key(&mut app, &mut w, KeyCode::PageUp);
+    let first = app.transcript_scroll.unwrap();
+    assert!(hint_row(&mut app).contains("End回到最新↓"));
+    assert_eq!(app.status, "kept", "scrolling needs no message");
+    // The page above ends right before the page it left.
+    let last_page = app.transcript_total - app.transcript_viewport;
+    assert_eq!(first + app.transcript_viewport - 1, last_page);
+
+    // The row of the hint holds no text, and a click on the hint follows again.
+    let hint = app.jump_area;
+    assert_eq!(transcript_pos(&app, hint.x, hint.y, false), None);
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hint.x,
+        row: hint.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(&mut app, &mut w, click).unwrap();
+    assert_eq!(app.transcript_scroll, None);
+    assert!(!hint_row(&mut app).contains("回到最新"));
+
+    // `End` belongs to the text while typing.
+    app.transcript_scroll = Some(0);
+    app.mode = Mode::Prompt;
+    let row = hint_row(&mut app);
+    assert!(row.contains("回到最新↓") && !row.contains("End"), "{row}");
+
+    // Another view leaves nothing to click.
+    app.mode = Mode::Normal;
+    app.view = CenterView::Tasks;
+    let _ = render_size(&mut app, 120, 24);
+    assert_eq!(app.jump_area, Rect::default());
 }
 
 #[test]
@@ -308,7 +357,7 @@ fn user_prompt_is_echoed_in_transcript() {
 
     // CJK chars are double-width and TestBackend leaves padding spaces, so check layout using ASCII.
     let text = render(&mut app);
-    assert!(text.contains("❯ fix the tests"), "prompt marker missing");
+    assert!(text.contains("┃ fix the tests"), "prompt bar missing");
     assert!(text.contains("second line"), "continuation line missing");
 
     let buf = &app.state.transcripts["ses_test"];
@@ -566,7 +615,7 @@ fn input_cursor_is_placed_inside_the_box() {
     term.draw(|f| draw(f, &mut app)).unwrap();
     let pos = term.get_cursor_position().unwrap();
     // The input text is on the third-to-last row, between the separator above it and the line
-    // over the status, after the `  › ` prompt: origin (4, 37), and the cursor lands after the 2
+    // over the status, after the `  ┃ ` bar: origin (4, 37), and the cursor lands after the 2
     // CJK chars.
     assert_eq!((pos.x, pos.y), (8, 37));
 }
@@ -3487,7 +3536,7 @@ fn native_commands_read_as_commands_with_their_output() {
     assert_eq!(buf[5], "❯ /nope", "unreported stays a typed prompt");
 
     let text = render(&mut app);
-    assert!(text.contains("⌘ /context"), "{text}");
+    assert!(text.contains("┃ /context"), "{text}");
     assert!(text.contains("⎿ "), "output gutter: {text}");
     assert!(text.contains("Category"), "{text}");
     assert!(!text.contains("|---|"), "table rendered: {text}");
@@ -3600,7 +3649,7 @@ fn slash_lists_only_the_agents_commands() {
     // The prompt and the hint box title name the side and the agent.
     app.input = "/co".into();
     let text = render(&mut app);
-    assert!(text.contains("  › /co"), "slash prompt: {text}");
+    assert!(text.contains("  ┃ /co"), "slash prompt: {text}");
     let squashed = text.replace(' ', "");
     assert!(squashed.contains(&format!("╭{kind}指令╮")), "{text}");
     assert!(!squashed.contains("ertangle命令"), "{text}");
@@ -6760,7 +6809,7 @@ fn question_docked_above_input_hides_selected_banner() {
         .unwrap();
     assert!(top > 15, "picker should sit near the bottom, got row {top}");
     assert!(
-        !all.iter().any(|r| r.contains("⏸")),
+        !all.iter().any(|r| r.contains("◆")),
         "banner for the open question must be hidden"
     );
 }
@@ -7224,7 +7273,7 @@ fn flow_renders_sections() {
     ] {
         assert!(text.contains(want), "missing {want:?} in {text}");
     }
-    assert!(text.contains("⏸child-agent"));
+    assert!(text.contains("◆child-agent"));
 }
 
 #[test]
@@ -8388,7 +8437,7 @@ fn project_strip_summarizes_every_project_state() {
         assert!(row.contains("1 p01 "), "{layout:?}: {row}");
         assert!(!row.contains('['), "{layout:?}: {row}");
         assert!(
-            row.contains("2 p02 ") && row.contains("⏸1"),
+            row.contains("2 p02 ") && row.contains("◆1"),
             "{layout:?}: {row}"
         );
         assert!(
@@ -8449,7 +8498,7 @@ fn project_strip_overflow_keeps_projects_needing_attention() {
     // Wide: full names. Narrower: shortened, nothing hidden.
     let wide = text(400);
     assert!(
-        wide.contains("p11-long-project-name") && wide.contains("⏸1"),
+        wide.contains("p11-long-project-name") && wide.contains("◆1"),
         "{wide}"
     );
     let short = text(200);
@@ -8457,7 +8506,7 @@ fn project_strip_overflow_keeps_projects_needing_attention() {
     // Narrow: waiting and current stay, the rest are counted.
     let narrow = text(36);
     assert!(
-        narrow.contains("p11-lon") && narrow.contains("⏸1"),
+        narrow.contains("p11-lon") && narrow.contains("◆1"),
         "{narrow}"
     );
     assert!(narrow.contains("p07-lon"), "{narrow}");
@@ -8467,7 +8516,7 @@ fn project_strip_overflow_keeps_projects_needing_attention() {
         "{narrow}"
     );
     // Too narrow even for the waiting one: the marker still says something waits.
-    assert!(text(14).contains('⏸'), "{}", text(14));
+    assert!(text(14).contains('◆'), "{}", text(14));
 }
 
 #[test]
@@ -12164,7 +12213,7 @@ fn multi_host_pending_banner_badge_and_status_prefix() {
         app.all_pending_sessions(),
         vec![("remote_box".to_string(), "ses_remote_1".to_string())]
     );
-    assert_eq!(crate::status_prefix(&app), "⏸ ");
+    assert_eq!(crate::status_prefix(&app), "◆ ");
 
     let buf = render(&mut app);
     assert!(
@@ -14101,8 +14150,8 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     assert_eq!(sep.matches('┴').count(), 1, "{sep}");
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
     let text = row_text(&term, area.y + 1);
-    assert!(text.starts_with("  › "), "{text}");
-    assert!(squash(text.clone()).starts_with("›按"), "{text}");
+    assert!(text.starts_with("  ┃ "), "{text}");
+    assert!(squash(text.clone()).starts_with("┃按"), "{text}");
     assert!(!text.contains('│'), "no box edges: {text}");
 
     // A nudge colours the separator and the prompt with the warning colour.
@@ -14125,7 +14174,7 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     app.input_cursor = 4;
     let (term, _) = render_size(&mut app, 100, 24);
     assert!(row_text(&term, area.y).contains('→'));
-    assert!(row_text(&term, area.y + 1).starts_with("  › help"));
+    assert!(row_text(&term, area.y + 1).starts_with("  ┃ help"));
 
     // The command line is elsewhere, so the box is quiet while it is open.
     app.open_command_line("zzz".into());
@@ -14447,7 +14496,7 @@ fn a_blank_row_separates_the_input_from_the_status() {
     // Bottom up: status, a blank row, the input row, the separator above the input.
     assert!(!row_text(&term, 23).trim().is_empty());
     assert_eq!(row_text(&term, 22).trim(), "");
-    assert!(row_text(&term, 21).contains('›'), "{}", row_text(&term, 21));
+    assert!(row_text(&term, 21).contains('┃'), "{}", row_text(&term, 21));
     let buf = term.backend().buffer();
     assert_eq!(buf[(50, 20)].symbol(), "─");
     assert_ne!(
@@ -14507,7 +14556,7 @@ fn project_strip_counts_only_what_waits() {
     let (term, _) = render_size(&mut app, 100, 24);
     let row = row_text(&term, 0);
     assert!(
-        row.contains("2 p02     ⏸1"),
+        row.contains("2 p02     ◆1"),
         "waiting keeps its count: {row}"
     );
     assert!(
@@ -14684,10 +14733,10 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
     );
 
     let q1_row = row_text(&term, q1_y);
-    assert!(q1_row.contains("❯ second prompt"), "{q1_row}");
+    assert!(q1_row.contains("┃ second prompt"), "{q1_row}");
     assert!(q1_row.replace(' ', "").contains("[排隊中]"), "{q1_row}");
     let q2_row = row_text(&term, q2_y);
-    assert!(q2_row.contains("❯ third line 1…"), "{q2_row}");
+    assert!(q2_row.contains("┃ third line 1…"), "{q2_row}");
     assert!(q2_row.replace(' ', "").contains("[排隊中]"), "{q2_row}");
     assert!(
         !q2_row.contains("third line 2"),
@@ -14696,7 +14745,7 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
 
     let buf = term.backend().buffer();
     let mark_x = (area.x..area.x + area.width)
-        .find(|&x| buf[(x, q1_y)].symbol() == "❯")
+        .find(|&x| buf[(x, q1_y)].symbol() == "┃")
         .expect("prompt mark cell");
     let cell = &buf[(mark_x, q1_y)];
     assert_eq!(cell.fg, app.theme.muted);
@@ -14706,7 +14755,7 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
     app.raw_md = true;
     let (term_raw, _) = render_size(&mut app, 120, 24);
     let raw_text = buffer_text(&term_raw);
-    assert!(raw_text.contains("❯ second prompt"));
+    assert!(raw_text.contains("┃ second prompt"));
     assert!(raw_text.replace(' ', "").contains("[排隊中]"));
     app.raw_md = false;
 
@@ -14714,7 +14763,7 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
     app.view = CenterView::Grid;
     let (term_grid, _) = render_size(&mut app, 120, 24);
     let grid_text = buffer_text(&term_grid);
-    assert!(grid_text.contains("❯ second prompt"));
+    assert!(grid_text.contains("┃ second prompt"));
     assert!(grid_text.replace(' ', "").contains("[排隊中]"));
     app.view = CenterView::Transcript;
 
@@ -14724,6 +14773,35 @@ fn queued_prompts_render_dimmed_after_transcript_and_clear() {
     let cleared_text = buffer_text(&term_cleared);
     assert!(!cleared_text.contains("second prompt"));
     assert!(!cleared_text.replace(' ', "").contains("[排隊中]"));
+}
+
+#[test]
+fn queued_prompts_are_set_apart_from_the_text_and_each_other() {
+    let mut app = sample_app(&["reply"]);
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
+    app.state
+        .queues
+        .insert("ses_test".into(), vec!["a".into(), "b".into()]);
+    let mut rows = |height: u16| {
+        let (term, _) = render_size(&mut app, 120, height);
+        transcript_rows(&app, &term)
+    };
+    let starts = |rows: &[String], want: &[&str]| {
+        for (row, want) in rows.iter().zip(want) {
+            assert!(
+                row.starts_with(want) && row.is_empty() == want.is_empty(),
+                "{rows:?}"
+            );
+        }
+    };
+    starts(
+        &rows(crate::ui::AIRY_MIN_HEIGHT),
+        &["", "reply", "", "┃ a", "", "┃ b"],
+    );
+    starts(
+        &rows(crate::ui::AIRY_MIN_HEIGHT - 1),
+        &["reply", "┃ a", "", "┃ b"],
+    );
 }
 
 #[test]
@@ -14746,10 +14824,11 @@ fn queued_prompts_follow_mode_and_selection() {
     assert!(
         visible_rows
             .iter()
-            .any(|r| r.contains("❯ queued omega") && r.replace(' ', "").contains("[排隊中]")),
+            .any(|r| r.contains("┃ queued omega") && r.replace(' ', "").contains("[排隊中]")),
         "last queued prompt must be visible in follow mode: {visible_rows:?}"
     );
-    assert_eq!(app.transcript_total, 42);
+    // 40 lines, two prompts and the row that keeps their bars apart.
+    assert_eq!(app.transcript_total, 43);
 
     // Selecting earlier transcript text still copies the exact transcript line.
     app.transcript_scroll = Some(0);
@@ -14796,8 +14875,8 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
         (area.y + 1..area.y + area.height).find(|&y| row_text(term, y).contains(needle))
     };
     let reply_y = find(&term, "agent reply").expect("reply row");
-    let pending_y = find(&term, "❯ steer this").expect("pending row");
-    let queued_y = find(&term, "❯ queued later").expect("queued row");
+    let pending_y = find(&term, "┃ steer this").expect("pending row");
+    let queued_y = find(&term, "┃ queued later").expect("queued row");
     assert!(
         reply_y < pending_y && pending_y < queued_y,
         "pending before queued"
@@ -14811,7 +14890,7 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
     );
     let buf = term.backend().buffer();
     let mark_x = (area.x..area.x + area.width)
-        .find(|&x| buf[(x, pending_y)].symbol() == "❯")
+        .find(|&x| buf[(x, pending_y)].symbol() == "┃")
         .expect("prompt mark cell");
     assert!(buf[(mark_x, pending_y)].modifier.contains(Modifier::DIM));
     // Not part of the transcript: search does not find it.
@@ -14845,7 +14924,7 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
     assert!(tool_y < line_y);
     let buf = term.backend().buffer();
     let mark_x = (area.x..area.x + area.width)
-        .find(|&x| buf[(x, line_y)].symbol() == "❯")
+        .find(|&x| buf[(x, line_y)].symbol() == "┃")
         .expect("prompt mark cell");
     assert!(!buf[(mark_x, line_y)].modifier.contains(Modifier::DIM));
 }
@@ -15939,14 +16018,14 @@ fn a_tall_screen_sets_prompts_and_replies_apart() {
         rows[..11],
         [
             "",
-            "❯ one",
+            "┃ one",
             "",
             "reply one",
             "",
             "",
-            "❯ two",
+            "┃ two",
             "",
-            "❯ three",
+            "┃ three",
             "",
             "reply two"
         ]
@@ -15963,15 +16042,23 @@ fn a_tall_screen_sets_prompts_and_replies_apart() {
     app.selection = Some(((0, 0), (9, 20)));
     assert_eq!(
         crate::mouse::selection_text(&app),
-        "❯ one\nreply one\n\n❯ two\n❯ three\nreply two"
+        "one\nreply one\n\ntwo\nthree\nreply two"
     );
 
     // A short screen keeps every row for text.
     let (term, _) = render_size(&mut app, 120, crate::ui::AIRY_MIN_HEIGHT - 1);
     let rows = transcript_rows(&app, &term);
     assert_eq!(
-        rows[..6],
-        ["❯ one", "reply one", "", "❯ two", "❯ three", "reply two"]
+        rows[..7],
+        [
+            "┃ one",
+            "reply one",
+            "",
+            "┃ two",
+            "",
+            "┃ three",
+            "reply two"
+        ]
     );
 }
 
@@ -15989,25 +16076,31 @@ fn command_output_stays_attached_to_its_command() {
 
 #[test]
 fn spacing_is_the_same_streamed_or_at_once() {
-    let mut app = sample_app(&[]);
-    app.airy = true;
-    let id: SessionId = "ses_test".into();
-    for i in 0..120 {
-        let line = match i % 7 {
-            0 => format!("❯ prompt {i}"),
-            1 => "  more of it".to_string(),
-            2 if i % 3 == 0 => format!("⎿ output {i}"),
-            4 if i % 2 == 0 => String::new(),
-            _ => format!("reply {i}"),
-        };
-        app.state
-            .transcripts
-            .entry(id.clone())
-            .or_default()
-            .push_back(line);
-        crate::draw::update_transcript_cache(&mut app, &id, 80, 80);
-        let (at_once, _) = crate::draw::build_transcript_lines(&app, &id, 80);
-        assert_eq!(app.md_cache.as_ref().unwrap().lines, at_once, "line {i}");
+    for airy in [true, false] {
+        let mut app = sample_app(&[]);
+        app.airy = airy;
+        let id: SessionId = "ses_test".into();
+        for i in 0..120 {
+            let line = match i % 7 {
+                0 | 6 => format!("❯ prompt {i}"),
+                1 => "  more of it".to_string(),
+                2 if i % 3 == 0 => format!("⎿ output {i}"),
+                4 if i % 2 == 0 => String::new(),
+                _ => format!("reply {i}"),
+            };
+            app.state
+                .transcripts
+                .entry(id.clone())
+                .or_default()
+                .push_back(line);
+            crate::draw::update_transcript_cache(&mut app, &id, 80, 80);
+            let (at_once, _) = crate::draw::build_transcript_lines(&app, &id, 80);
+            assert_eq!(
+                app.md_cache.as_ref().unwrap().lines,
+                at_once,
+                "line {i}, airy {airy}"
+            );
+        }
     }
 }
 

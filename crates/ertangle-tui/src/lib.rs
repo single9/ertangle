@@ -192,21 +192,21 @@ fn window_title(app: &App) -> String {
     }
 }
 
-/// Title prefix: `⏸ ` if any host has pending approvals/questions (or a session waiting approval),
+/// Title prefix: `◆ ` if any host has pending approvals/questions (or a session waiting approval),
 /// `● ` if any session is running, or empty when all idle.
 pub(crate) fn status_prefix(app: &App) -> &'static str {
     use ertangle_core::SessionStatus as S;
     let mut busy = false;
     for (host, state) in app.host_states() {
         if !state.pending_permissions.is_empty() || !state.pending_questions.is_empty() {
-            return "⏸ ";
+            return "◆ ";
         }
         for sess in state.sessions.values() {
             if host == "local" && sess.project_root() != app.home_project {
                 continue;
             }
             match sess.status {
-                S::WaitingApproval => return "⏸ ",
+                S::WaitingApproval => return "◆ ",
                 S::Busy | S::Starting => busy = true,
                 _ => {}
             }

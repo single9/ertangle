@@ -1965,7 +1965,7 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         let default_header = tr!("提問");
         let header_str = q.header.as_deref().unwrap_or(&default_header);
         let text = tr!(
-            "⏸ {label} 提問 {header}：{question}{more} {keys}",
+            "◆ {label} 提問 {header}：{question}{more} {keys}",
             label = label,
             header = header_str,
             question = truncate(&q.question, 40),
@@ -2002,7 +2002,7 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         String::new()
     };
     let keys = tr!("[w] 查看並回答");
-    let head = tr!("⏸ {label} 等待核准：", label = label);
+    let head = tr!("◆ {label} 等待核准：", label = label);
     let width = |s: &str| UnicodeWidthStr::width(s);
     let room = usize::from(area.width)
         .saturating_sub(width(&head) + width(&more) + width(&keys) + 2)
@@ -2189,6 +2189,7 @@ pub(crate) fn draw_header(
     app.header_host_areas.clear();
     app.view_tab_areas.clear();
     app.quota_area = Rect::default();
+    app.jump_area = Rect::default();
     let top = area.height.saturating_sub(2);
     let scope_row = Rect {
         y: area.y.saturating_add(top),
@@ -2370,8 +2371,6 @@ fn header_extras(app: &App) -> Vec<(Span<'static>, HeaderHit)> {
         app.show_tools.then(|| tr!("工具展開")),
         app.show_long.then(|| tr!("長訊息展開")),
         (!app.mouse_capture).then(|| tr!("滑鼠關")),
-        (app.view == CenterView::Transcript && app.transcript_scroll.is_some())
-            .then(|| tr!("⏸暫停跟隨")),
     ]
     .into_iter()
     .flatten()
@@ -2804,7 +2803,7 @@ fn ended_fold_line(app: &App, ended: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Header line of one cross-host logical project group in Scope mode: `▾ ■ ertangle (3) ⏸1`.
+/// Header line of one cross-host logical project group in Scope mode: `▾ ■ ertangle (3) ◆1`.
 pub(crate) fn logical_project_header_line(
     app: &App,
     logical: &str,
@@ -2843,7 +2842,7 @@ pub(crate) fn logical_project_header_line(
             .count();
     }
     let count_str = format!(" ({live})");
-    let badge_str = (pending > 0).then(|| format!(" ⏸{pending}"));
+    let badge_str = (pending > 0).then(|| format!(" ◆{pending}"));
     // "▾ ■ " = 4 columns
     let fixed_w = 4
         + UnicodeWidthStr::width(count_str.as_str())
@@ -3195,7 +3194,7 @@ fn with_sender_name<'a>(line: Cow<'a, str>, names: &SenderNames) -> Cow<'a, str>
 pub(crate) struct SliceLayout<'a> {
     pub(crate) width: usize,
     /// Blank rows around prompts: one before the reply, two between turns, none before the output
-    /// of a command.
+    /// of a command. Without it only prompts in a row are set apart.
     pub(crate) airy: bool,
     pub(crate) above: Above,
     pub(crate) names: &'a SenderNames,
@@ -3258,10 +3257,17 @@ pub(crate) fn render_transcript_slice<'a>(
             let is_prompt = ertangle_core::parse_prompt_line(s).is_some();
             // What a command printed hangs below it, without a gap.
             let is_output = after_prompt && s.starts_with(ertangle_core::COMMAND_OUTPUT_MARK);
-            if airy && (after_prompt || is_prompt) && !is_output && !s.trim().is_empty() {
-                out.flush(&mut batch, width, above, theme);
+            let gap = match (airy, after_prompt, is_prompt) {
                 // Prompts sent one after another belong to the same turn.
-                out.space(if after_prompt { 1 } else { 2 }, above);
+                (true, true, _) => 1,
+                (true, false, true) => 2,
+                // Without a gap their bars would join and look like one prompt.
+                (false, true, true) => 1,
+                _ => 0,
+            };
+            if gap > 0 && !is_output && !s.trim().is_empty() {
+                out.flush(&mut batch, width, above, theme);
+                out.space(gap, above);
             }
             if is_prompt {
                 in_prompt = true;
@@ -3509,14 +3515,14 @@ pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Ve
         .flatten()
         .map(|p| {
             let head = match p.from.as_deref() {
-                None => ertangle_core::USER_PROMPT_MARK.to_string(),
+                None => String::new(),
                 Some(f) => {
                     let name = app
                         .state
                         .sessions
                         .get(f)
                         .map_or_else(|| f.to_string(), sender_name);
-                    format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK)
+                    format!("[{name}] ")
                 }
             };
             (head, p.text.as_str())
@@ -3527,19 +3533,20 @@ pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Ve
         .get(id)
         .into_iter()
         .flatten()
-        .map(|item| (ertangle_core::USER_PROMPT_MARK.to_string(), item.as_str()));
-    let mut out = dim_prompt_rows(app, pending, &tr!("等待送達 · S 立即送出"), width);
-    out.extend(dim_prompt_rows(app, queued, &tr!("排隊中"), width));
-    out
+        .map(|item| (String::new(), item.as_str()));
+    let mut prompts = dim_prompts(app, pending, &tr!("等待送達 · S 立即送出"), width);
+    prompts.extend(dim_prompts(app, queued, &tr!("排隊中"), width));
+    // A blank row keeps the bars of two prompts apart.
+    prompts.join(&Line::default())
 }
 
-/// One dimmed row per prompt (`head`, first line, `…` when it has more, `[tag]`), wrapped to `width`.
-fn dim_prompt_rows<'a>(
+/// The rows of each prompt, dimmed and behind a bar (`head`, first line, `…` when it has more, `[tag]`), wrapped to `width`.
+fn dim_prompts<'a>(
     app: &App,
     items: impl Iterator<Item = (String, &'a str)>,
     tag: &str,
     width: usize,
-) -> Vec<Line<'static>> {
+) -> Vec<Vec<Line<'static>>> {
     let dim = Style::default()
         .fg(app.theme.muted)
         .add_modifier(Modifier::DIM);
@@ -3560,7 +3567,8 @@ fn dim_prompt_rows<'a>(
             Span::styled(preview, dim),
             Span::styled(tag.clone(), dim),
         ]);
-        out.extend(markdown::wrap_line(line, width.min(crate::ui::MEASURE)));
+        let prose = width.min(crate::ui::MEASURE);
+        out.push(markdown::wrap_behind_bar(line, &[], 0, prose, dim).0);
     }
     out
 }
@@ -3615,11 +3623,20 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         crate::search::refresh(app);
     }
 
-    let queued_lines = selected
+    let mut queued_lines = selected
         .as_ref()
         .map(|id| queued_prompt_lines(app, id, inner_w))
         .unwrap_or_default();
     let md_len = app.md_cache.as_ref().map_or(0, |c| c.lines.len());
+    let ends_in_text = app
+        .md_cache
+        .as_ref()
+        .and_then(|c| c.lines.last())
+        .is_some_and(|l| !is_blank(l));
+    // Prompts on their way are a turn of their own.
+    if app.airy && ends_in_text && !queued_lines.is_empty() {
+        queued_lines.insert(0, Line::default());
+    }
 
     let head = view_head(app);
     let viewport = usize::from(area.height.saturating_sub(head));
@@ -3628,6 +3645,15 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     app.transcript_total = total;
     app.transcript_area = area;
     app.transcript_inner_w = inner_w;
+
+    let last_page = total.saturating_sub(viewport);
+    // Do not resume auto-follow while searching so new output doesn't scroll the current match away.
+    if app.search.is_none() && app.transcript_scroll.is_some_and(|o| o >= last_page) {
+        app.transcript_scroll = None;
+    }
+    // Scrolled up: the last row tells the way back.
+    let away =
+        viewport >= MIN_ROWS_FOR_JUMP && app.transcript_scroll.is_some_and(|o| o < last_page);
 
     // Always show an animated indicator while the selected session is busy with no tool
     // in flight, even before the first token arrives. Rendering here keeps the markdown
@@ -3665,24 +3691,15 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         && live_text.is_some()
         && match queued_lines.last() {
             Some(_) => true,
-            None => app
-                .md_cache
-                .as_ref()
-                .and_then(|c| c.lines.last())
-                .is_some_and(|l| !is_blank(l)),
+            None => ends_in_text,
         };
-    let live_rows = usize::from(live_text.is_some()).saturating_add(usize::from(live_gap));
-    let content_viewport = viewport.saturating_sub(live_rows);
+    let bottom_rows = usize::from(live_text.is_some())
+        .saturating_add(usize::from(live_gap))
+        .saturating_add(usize::from(away));
+    let content_viewport = viewport.saturating_sub(bottom_rows);
     let max_off = total.saturating_sub(content_viewport);
     let off = match app.transcript_scroll {
-        Some(o) => {
-            let o = o.min(max_off);
-            // Do not resume auto-follow while searching so new output doesn't scroll the current match away.
-            if o >= max_off && app.search.is_none() {
-                app.transcript_scroll = None;
-            }
-            o
-        }
+        Some(o) => o.min(max_off),
         None => max_off,
     };
 
@@ -3798,6 +3815,40 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         };
         render_scrollbar(f, sb_area, max_off, off, &theme);
     }
+    app.jump_area = if away {
+        draw_jump_to_latest(f, text_area, app)
+    } else {
+        Rect::default()
+    };
+}
+
+/// Fewest rows of transcript that leave one for the way back to the latest output.
+const MIN_ROWS_FOR_JUMP: usize = 3;
+
+/// The way back to the latest output, at the right of the last row of `area`. Returns where it
+/// can be clicked.
+fn draw_jump_to_latest(f: &mut TuiFrame, area: Rect, app: &App) -> Rect {
+    // `End` moves the cursor of the input while typing.
+    let text = if app.mode == Mode::Normal {
+        tr!("End 回到最新 ↓")
+    } else {
+        tr!("回到最新 ↓")
+    };
+    let width = u16::try_from(text.width())
+        .unwrap_or(u16::MAX)
+        .min(area.width);
+    let hint = Rect {
+        x: area.right().saturating_sub(width),
+        y: area.bottom().saturating_sub(1),
+        width,
+        height: 1,
+    }
+    .intersection(area);
+    f.render_widget(
+        Paragraph::new(Line::styled(text, crate::ui::meta(&app.theme))),
+        hint,
+    );
+    hint
 }
 
 /// Title row of the Transcript: who it is (project when the scope spans several, label), context
@@ -4102,7 +4153,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         let q_budget = inner_w.saturating_sub(10).max(12);
         lines.push(Line::from(vec![
             Span::styled(
-                tr!("⏸ 提問 "),
+                tr!("◆ 提問 "),
                 Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
             ),
             Span::raw(truncate_width(
@@ -4126,7 +4177,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         let p_budget = inner_w.saturating_sub(10).max(12);
         lines.push(Line::from(vec![
             Span::styled(
-                tr!("⏸ 核准 "),
+                tr!("◆ 核准 "),
                 Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
             ),
             Span::raw(truncate_width(&crate::approval::summary(p), p_budget)),
@@ -4538,15 +4589,12 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         ..text_area
     };
     let prompt_color = state_color.unwrap_or(theme.muted);
-    f.render_widget(
-        Paragraph::new(Line::styled(
-            "  › ",
-            Style::default()
-                .fg(prompt_color)
-                .add_modifier(Modifier::BOLD),
-        )),
-        prompt_area,
+    let bar = Line::styled(
+        format!("  {}", markdown::BAR),
+        Style::default().fg(prompt_color),
     );
+    let bars = vec![bar; usize::from(prompt_area.height)];
+    f.render_widget(Paragraph::new(bars), prompt_area);
     f.render_widget(Paragraph::new(visible).style(style), text_area);
 
     // Place the terminal cursor at the text so IME preedit anchors here.

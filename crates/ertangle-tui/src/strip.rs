@@ -54,7 +54,7 @@ impl Counts {
     fn badges(&self) -> String {
         let mut out = String::new();
         if self.waiting > 0 {
-            out.push_str(&format!(" ⏸{}", self.waiting));
+            out.push_str(&format!(" ◆{}", self.waiting));
         }
         if self.failed > 0 {
             out.push_str(" ✗");
@@ -388,8 +388,8 @@ pub(crate) fn fit(entries: &[Entry], width: usize) -> Vec<Cell> {
         let w = sized(width, entries.len());
         return entries.iter().map(|e| cell(e, w, tail(w))).collect();
     }
-    // Room for the widest possible "+N ⏸" marker.
-    let room = width.saturating_sub(format!(" +{} ⏸ ", entries.len()).width());
+    // Room for the widest possible "+N ◆" marker.
+    let room = width.saturating_sub(format!(" +{} ◆ ", entries.len()).width());
     let fitting = room.checked_div(shrunk).unwrap_or(0);
     let mut order: Vec<usize> = (0..entries.len()).collect();
     order.sort_by_key(|&i| entries.get(i).map(keep_rank));
@@ -406,7 +406,7 @@ pub(crate) fn fit(entries: &[Entry], width: usize) -> Vec<Cell> {
             hidden.waiting = hidden.waiting.saturating_add(e.counts.waiting);
         }
     }
-    let mark = if hidden.waiting > 0 { " ⏸" } else { "" };
+    let mark = if hidden.waiting > 0 { " ◆" } else { "" };
     out.push(Cell {
         target: Target::Picker,
         lead: " ".to_string(),
