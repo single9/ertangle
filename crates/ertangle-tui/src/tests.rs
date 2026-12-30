@@ -295,14 +295,17 @@ fn scrolled_up_transcript_shows_the_way_back() {
     app.status = "kept".into();
     key(&mut app, &mut w, KeyCode::PageUp);
     let first = app.transcript_scroll.unwrap();
-    assert!(hint_row(&mut app).contains("End回到最新↓"));
+    assert!(hint_row(&mut app).contains("↓回到最新(End)"));
     assert_eq!(app.status, "kept", "scrolling needs no message");
     // The page above ends right before the page it left.
     let last_page = app.transcript_total - app.transcript_viewport;
     assert_eq!(first + app.transcript_viewport - 1, last_page);
 
-    // The row of the hint holds no text, and a click on the hint follows again.
+    // It stands where the live row does, at the left edge of the text.
     let hint = app.jump_area;
+    assert_eq!(hint.x, app.transcript_area.x + 1);
+
+    // The row of the hint holds no text, and a click on the hint follows again.
     assert_eq!(transcript_pos(&app, hint.x, hint.y, false), None);
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
@@ -318,7 +321,7 @@ fn scrolled_up_transcript_shows_the_way_back() {
     app.transcript_scroll = Some(0);
     app.mode = Mode::Prompt;
     let row = hint_row(&mut app);
-    assert!(row.contains("回到最新↓") && !row.contains("End"), "{row}");
+    assert!(row.contains("↓回到最新") && !row.contains("End"), "{row}");
 
     // Another view leaves nothing to click.
     app.mode = Mode::Normal;
@@ -644,7 +647,10 @@ fn thinking_lines_are_hidden_by_default() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("思考 (3 行)"), "no fold summary: {text}");
+    assert!(
+        text.contains("▸ 思考 · last thought preview"),
+        "no fold summary: {text}"
+    );
     assert!(text.contains("last thought preview"), "no preview: {text}");
     assert!(
         !text.contains("first hidden thought"),
@@ -671,7 +677,7 @@ fn thinking_lines_are_hidden_by_default() {
     assert!(text.contains("first hidden thought"));
     assert!(text.contains("second thought"));
     assert!(text.contains("last thought preview"));
-    assert!(!text.contains("思考 (3 行)"), "fold summary should be gone");
+    assert!(!text.contains("▸ 思考"), "fold summary should be gone");
     assert!(main_pane_text(&app).contains("first hidden thought"));
 }
 
@@ -1534,7 +1540,7 @@ fn tool_like_lines_inside_code_fence_do_not_break_fence_state() {
         lines.iter(),
         false,
         &crate::app::TranscriptFilter::default(),
-        &[],
+        Now::default(),
         crate::draw::SliceLayout {
             width: 80,
             airy: false,
@@ -2179,11 +2185,17 @@ fn tool_runs_fold_into_one_line_but_keep_failures() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+    let folded =
+        crate::app::visible_transcript(src.iter(), &filter(false, false, false), Now::default());
     assert_eq!(folded.len(), 5, "{folded:?}");
-    assert!(folded[1].contains("工具 ×2"), "{folded:?}");
+    assert!(
+        folded[1].contains("▸ 2 個工具 · Bash ls")
+            || folded[1].contains("▸ 2 個工具 · Bash cargo test"),
+        "{folded:?}"
+    );
     assert!(folded.iter().any(|l| l.contains("✗ exit 1")));
-    let full = crate::app::visible_transcript(src.iter(), &filter(false, true, false), &[]);
+    let full =
+        crate::app::visible_transcript(src.iter(), &filter(false, true, false), Now::default());
     assert_eq!(full.len(), src.len());
 }
 
@@ -4090,10 +4102,9 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
         buf.contains("@remote_box"),
         "遠端 session 應顯示 @remote_box 標記：{buf}"
     );
-    assert!(buf.contains("● local"), "標題列應顯示 local 連線燈號");
     assert!(
-        buf.contains("● remote_box"),
-        "標題列應顯示 remote_box 連線燈號"
+        !buf.contains("● local") && !buf.contains("● remote_box"),
+        "connected hosts are not worth a mention: {buf}"
     );
 }
 
@@ -4216,7 +4227,6 @@ fn project_panel_for_remote_host_ignores_local_home_project() {
         !text.contains("他案"),
         "no other-project badge on remote: {text}"
     );
-    assert!(text.contains("remote_box"), "host name in switcher: {text}");
 }
 
 #[test]
@@ -4566,77 +4576,143 @@ fn spawn_mode_ctrl_t_toggles_worktree_and_ctrl_w_still_deletes_word() {
 }
 
 #[test]
-fn visible_transcript_with_active_tool_and_subagent() {
-    use ertangle_core::ActiveTool;
-    let now = ertangle_core::now_millis();
-
-    let src: Vec<String> = vec![
-        "start".into(),
-        "▸ Bash echo 1".into(),
-        "  ✓ 1".into(),
-        "▸ Bash echo 2".into(),
-        "  ✓ 2".into(),
-        "▸ Bash sleep 60".into(),
-    ];
-
-    let active = vec![ActiveTool {
+fn a_call_in_flight_is_only_in_the_live_row() {
+    let src: Vec<String> = [
+        "start",
+        "▸ Bash echo 1",
+        "  ✓ 1",
+        "▸ Bash echo 2",
+        "  ✓ 2",
+        "▸ Bash sleep 60",
+    ]
+    .map(String::from)
+    .to_vec();
+    let call = ertangle_core::ActiveTool {
         name: "Bash".into(),
         summary: "sleep 60".into(),
-        started_ms: now.saturating_sub(12_000),
+        started_ms: ertangle_core::now_millis().saturating_sub(12_000),
         is_subagent: false,
         launched: false,
-    }];
-
-    // In collapsed mode: first two succeeded calls collapse into one line, active `sleep 60` shows standalone at the bottom.
-    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &active);
-    assert_eq!(folded.len(), 3, "{folded:?}");
-    assert_eq!(folded[0], "start");
-    assert!(folded[1].contains("工具 ×2 (✓2)"), "{folded:?}");
-    assert!(
-        folded[2].contains("▸ [執行中] Bash: sleep 60 (12s)"),
-        "{folded:?}"
+    };
+    let tools = [call.clone()];
+    let shown = |len: usize, show_tools: bool, live: Live| {
+        let now = Now {
+            live,
+            tools: &tools,
+        };
+        crate::app::visible_transcript(src[..len].iter(), &filter(false, show_tools, false), now)
+            .join("\n")
+    };
+    assert_eq!(
+        shown(6, false, Live::Tool),
+        "start\n▸ 2 個工具 · Bash echo 2"
+    );
+    assert_eq!(shown(4, false, Live::Tool), "start\n▸ Bash echo 1");
+    assert_eq!(shown(2, false, Live::Tool), "start");
+    assert_eq!(shown(6, true, Live::Tool), src[..5].join("\n"));
+    // Without a live row the transcript shows it itself.
+    assert_eq!(
+        shown(6, false, Live::Nothing),
+        "start\n▸ 3 個工具 · Bash sleep 60"
     );
 
-    // Native subagent test.
-    let sub_active = vec![ActiveTool {
+    let lines: Vec<&str> = src.iter().map(String::as_str).collect();
+    let mut app = sample_app(&lines);
+    app.state.sessions.get_mut("ses_test").unwrap().active_tools = vec![call];
+    let (_, text) = render_size(&mut app, 120, 24);
+    assert!(text.contains(" Bash: sleep 60 (12s)"), "{text}");
+    assert_eq!(text.matches("sleep 60").count(), 1, "{text}");
+    assert!(!squash(&text).contains("思考中"), "{text}");
+
+    // A session that waits for the user has no animated row.
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::WaitingApproval;
+    app.md_cache = None;
+    let (_, text) = render_size(&mut app, 120, 24);
+    assert!(!text.contains("(12s)"), "{text}");
+    assert!(text.contains("Bash sleep 60"), "{text}");
+}
+
+#[test]
+fn launched_subagents_are_listed_after_the_completed_calls() {
+    let src: Vec<String> = vec!["▸ Task audit".into(), "  ✓ ok".into()];
+    let tools = [ertangle_core::ActiveTool {
         name: "Task".into(),
         summary: "audit codebase".into(),
-        started_ms: now.saturating_sub(5_000),
+        started_ms: 0,
         is_subagent: true,
-        launched: false,
-    }];
-    let sub_src: Vec<String> = vec!["start".into(), "▸ Task audit codebase".into()];
-    let sub_folded =
-        crate::app::visible_transcript(sub_src.iter(), &filter(false, false, false), &sub_active);
-    assert_eq!(sub_folded.len(), 2, "{sub_folded:?}");
-    assert!(
-        sub_folded[1].contains("▸ [subagent] Task: audit codebase (5s)"),
-        "{sub_folded:?}"
-    );
-
-    // A launched subagent keeps the completed calls and appends its own line.
-    let launched = vec![ActiveTool {
         launched: true,
-        ..sub_active[0].clone()
     }];
-    let done_src: Vec<String> = vec!["▸ Task audit codebase".into(), "  ✓ ok".into()];
     for show_tools in [false, true] {
-        let shown = crate::app::visible_transcript(
-            done_src.iter(),
-            &filter(false, show_tools, false),
-            &launched,
-        );
-        assert_eq!(
-            shown.first().map(|l| l.as_ref()),
-            Some("▸ Task audit codebase")
-        );
-        assert!(
-            shown
-                .last()
-                .is_some_and(|l| l.starts_with("▸ [subagent·launched] Task")),
-            "{shown:?}"
-        );
+        let now = Now {
+            live: Live::Thinking,
+            tools: &tools,
+        };
+        let shown =
+            crate::app::visible_transcript(src.iter(), &filter(false, show_tools, false), now);
+        assert_eq!(shown.first().unwrap(), "▸ Task audit");
+        assert_eq!(shown.last().unwrap(), "▸ 背景執行中 · Task: audit codebase");
     }
+}
+
+#[test]
+fn folded_activity_takes_one_row_and_expanded_calls_wrap() {
+    let long = "y".repeat(300);
+    let (call, thought, failure) = (
+        format!("▸ Bash {long}"),
+        format!("⋯ {long}"),
+        format!("  ✗ {long}"),
+    );
+    let mut app = sample_app(&[&call, "  ✓ ok", "text", &thought, "text", &failure]);
+    let count = |app: &App, start: &str| {
+        let lines = &app.md_cache.as_ref().unwrap().lines;
+        let first = lines
+            .iter()
+            .position(|l| l.to_string().starts_with(start))
+            .unwrap();
+        let rest = lines[first + 1..].iter();
+        let more = rest.take_while(|l| l.to_string().starts_with('y')).count();
+        (more + 1, lines[first].to_string().ends_with('…'))
+    };
+    let _ = render_size(&mut app, 100, 40);
+    assert_eq!(count(&app, "▸ Bash"), (1, true));
+    assert_eq!(count(&app, "▸ 思考"), (1, true));
+    assert!(count(&app, "  ✗").0 > 1, "the reason of a failure is kept");
+
+    app.show_tools = true;
+    app.md_cache = None;
+    let _ = render_size(&mut app, 100, 40);
+    assert!(count(&app, "▸ Bash").0 > 1);
+    assert_eq!(count(&app, "▸ 思考"), (1, true));
+}
+
+#[test]
+fn the_current_thought_is_only_in_the_live_row() {
+    let mut app = sample_app(&["answer", "⋯ reading the code"]);
+    let (term, text) = render_size(&mut app, 120, 24);
+    assert_eq!(text.matches("reading the code").count(), 1, "{text}");
+    assert!(squash(&text).contains("思考中·readingthecode"), "{text}");
+    // Colour: the animation says running, the text is secondary.
+    let area = app.transcript_area;
+    let buf = term.backend().buffer();
+    let y = (area.y..area.bottom())
+        .find(|y| row_text(&term, *y).contains("reading"))
+        .unwrap();
+    assert_eq!(buf[(area.x + 1, y)].fg, app.theme.success);
+    assert_eq!(buf[(area.x + 3, y)].fg, app.theme.muted);
+
+    // Expanded thoughts are in the transcript already.
+    app.show_thoughts = true;
+    app.md_cache = None;
+    let (_, text) = render_size(&mut app, 120, 24);
+    assert_eq!(text.matches("reading the code").count(), 1, "{text}");
+    assert!(squash(&text).contains("思考中..."), "{text}");
+
+    // An idle session has no live row, so the thought is folded into the transcript.
+    app.show_thoughts = false;
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
+    app.md_cache = None;
+    let (_, text) = render_size(&mut app, 120, 24);
+    assert!(squash(&text).contains("▸思考·readingthecode"), "{text}");
 }
 
 #[test]
@@ -5674,7 +5750,7 @@ fn transcript_perf_report() {
     let width = 100;
 
     // Warm up
-    let _ = crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), &[]);
+    let _ = crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), Now::default());
     let _ = crate::draw::build_transcript_lines(&app, &id, width);
 
     let runs = 11;
@@ -5684,7 +5760,8 @@ fn transcript_perf_report() {
 
     for _ in 0..runs {
         let t0 = std::time::Instant::now();
-        let vis = crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), &[]);
+        let vis =
+            crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), Now::default());
         let elapsed_vis = t0.elapsed();
         vis_durations.push(elapsed_vis);
         std::hint::black_box(&vis);
@@ -5937,7 +6014,9 @@ fn tool_folding_identical_for_show_tools_false() {
     let cold_text = transcript_lines_to_plain(&cold_lines);
 
     assert_eq!(cache_text, cold_text);
-    assert!(cache_text.iter().any(|l| l.contains("工具 ×3 (✓3)")));
+    assert!(cache_text
+        .iter()
+        .any(|l| l == "▸ 3 個工具 · run_cmd: cargo test"));
 }
 
 #[test]
@@ -8360,7 +8439,7 @@ fn header_keeps_the_host_filter_visible() {
     let (term, _) = render_size(&mut app, 140, 29);
     let scope = row_text(&term, 0);
     assert!(scope.contains("@remote_box"), "{scope}");
-    assert!(app.header_host_areas.iter().all(|(r, _)| r.y == 1));
+    assert!(app.header_host_areas.iter().all(|(r, _)| r.y == 0));
 
     app.host_filter = None;
     let (term, _) = render_size(&mut app, 140, 29);
@@ -11167,7 +11246,8 @@ fn visible_transcript_folds_long_prompts_and_shell_output() {
     src.push("```".into());
     src.push("[exit 0]".into());
 
-    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+    let folded =
+        crate::app::visible_transcript(src.iter(), &filter(false, false, false), Now::default());
     assert_eq!(folded.len(), 5, "{folded:?}");
     assert!(folded[0].starts_with("» [coord] ⋯ "), "{folded:?}");
     assert!(folded[0].contains("21"), "{folded:?}");
@@ -11177,7 +11257,8 @@ fn visible_transcript_folds_long_prompts_and_shell_output() {
     assert!(folded[3].contains("23"), "{folded:?}");
     assert_eq!(folded[4], "[exit 0]");
 
-    let full = crate::app::visible_transcript(src.iter(), &filter(false, false, true), &[]);
+    let full =
+        crate::app::visible_transcript(src.iter(), &filter(false, false, true), Now::default());
     assert_eq!(full, src);
 }
 
@@ -11189,7 +11270,8 @@ fn visible_transcript_keeps_short_and_unterminated_blocks() {
     src.extend((0..20).map(|i| i.to_string()));
     src.push("```".into());
     src.push("not an exit line".into());
-    let out = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+    let out =
+        crate::app::visible_transcript(src.iter(), &filter(false, false, false), Now::default());
     assert_eq!(out, src);
 }
 
@@ -11233,7 +11315,11 @@ fn visible_transcript_folds_shell_output_containing_fences() {
         &["```"],
     ] {
         let src = shell_transcript(inner);
-        let out = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+        let out = crate::app::visible_transcript(
+            src.iter(),
+            &filter(false, false, false),
+            Now::default(),
+        );
         assert_eq!(out.len(), 3, "{inner:?}: {out:?}");
         assert_eq!(out[2], "[exit 0]");
     }
@@ -12476,45 +12562,38 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
 }
 
 #[test]
-fn t158_header_sync_and_mouse_click_host_pills() {
+fn header_names_only_hosts_that_are_not_connected() {
     let mut app = two_host_app();
     let (mut w, _peer) = pair_writer();
-    let (_, text) = render_size(&mut app, 140, 40);
-    assert!(text.contains("app"), "{text}");
-    assert_eq!(app.header_host_areas.len(), 2);
+    let (term, _) = render_size(&mut app, 140, 29);
+    assert_eq!(row_text(&term, 1).trim(), "", "all is well");
+    assert_eq!(app.hosts_area, Rect::default());
 
-    // Click remote_box pill in header -> sets host_filter = Some("remote_box").
-    let (rect, _) = app
-        .header_host_areas
-        .iter()
-        .find(|(_, h)| h == "remote_box")
-        .unwrap()
-        .clone();
-    crate::mouse::handle_mouse(
-        &mut app,
-        &mut w,
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: rect.x,
-            row: rect.y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-    )
-    .unwrap();
-    assert_eq!(app.host_filter.as_deref(), Some("remote_box"));
+    let mut data = app.hosts.remove("remote_box").unwrap();
+    data.status = crate::hosts::HostStatus::Reconnecting("refused".into());
+    app.hosts.insert("MacBook.local".into(), data);
+    let (term, _) = render_size(&mut app, 140, 29);
+    let row = row_text(&term, 1).replace(' ', "");
+    assert_eq!(row, "◌MacBook未連線");
+    // At the right edge, clear of the session list and the title below.
+    assert_eq!(app.hosts_area.right(), 139);
+    let x = app.hosts_area.x;
+    handle_mouse(&mut app, &mut w, click_at(x, 1)).unwrap();
+    assert_eq!(app.mode, Mode::Hosts);
+}
 
-    // Click same pill again -> clears host_filter to None.
-    crate::mouse::handle_mouse(
-        &mut app,
-        &mut w,
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: rect.x,
-            row: rect.y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-    )
-    .unwrap();
+#[test]
+fn a_click_on_the_host_filter_clears_it() {
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    app.host_filter = Some("remote_box".into());
+    let (term, _) = render_size(&mut app, 140, 29);
+    let (rect, _) = app.header_host_areas.first().unwrap().clone();
+    let shown: String = (rect.x..rect.right())
+        .map(|x| term.backend().buffer()[(x, rect.y)].symbol())
+        .collect();
+    assert_eq!(shown, " @remote_box");
+    handle_mouse(&mut app, &mut w, click_at(rect.x + 1, rect.y)).unwrap();
     assert_eq!(app.host_filter, None);
 }
 
@@ -16111,26 +16190,15 @@ fn spacing_is_the_same_streamed_or_at_once() {
 }
 
 #[test]
-fn prose_is_narrower_than_tables_and_code_on_a_wide_screen() {
+fn prose_uses_the_whole_width_of_the_transcript() {
     let words = "word ".repeat(60);
-    let cell = "x".repeat(130);
-    let code = "y".repeat(130);
-    let table = format!("| a |\n|---|\n| {cell} |");
-    let mut lines = vec![words.trim_end(), "", "```", &code, "```", ""];
-    lines.extend(table.lines());
-    let mut app = sample_app(&lines);
+    let mut app = sample_app(&[words.trim_end()]);
     let _ = render_size(&mut app, 200, 40);
-    let cache = app.md_cache.as_ref().unwrap();
-    let width = |needle: &str| {
-        let rows = cache
-            .lines
-            .iter()
-            .filter(|l| l.to_string().contains(needle));
-        rows.map(Line::width).max().unwrap()
-    };
-    assert_eq!(width("word"), crate::ui::MEASURE);
-    assert!(width(&cell) >= 130);
-    assert!(width(&code) >= 130);
+    let rows = &app.md_cache.as_ref().unwrap().lines;
+    let widest = rows.iter().map(Line::width).max().unwrap();
+    // A word is 5 columns, so less than one word of room is left.
+    assert!(widest + 5 > app.transcript_inner_w, "{widest}");
+    assert!(widest > 140, "{widest}");
 
     // Copying a wrapped paragraph gives the original line.
     app.selection = Some(((0, 0), (2, 199)));

@@ -1888,7 +1888,7 @@ msgstr ""
 msgid "閒置"
 msgstr ""
 
-#: crates/ertangle-core/src/lib.rs crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/project.rs
+#: crates/ertangle-core/src/lib.rs crates/ertangle-tui/src/project.rs
 msgid "執行中"
 msgstr ""
 
@@ -4051,16 +4051,20 @@ msgstr ""
 msgid "⋯ Shell 輸出 ({n} 行 · 按 U 展開) · {preview}"
 msgstr ""
 
-#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
-msgid "▸ 工具 ×{calls} (✓{ok}) · 最後：{last}"
+#: crates/ertangle-tui/src/app.rs
+msgid "▸ {calls} 個工具 · {last}"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
-msgid "⋯ 思考 ({n} 行)"
+msgid "▸ 思考"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
-msgid "⋯ 思考 ({n} 行) · {last}"
+msgid "▸ 思考 · {last}"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "▸ 背景執行中 · {tool}"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
@@ -5452,6 +5456,10 @@ msgid "剩{pct}%"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "◌ {hosts} 未連線"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "  bus:{n} 未讀"
 msgstr ""
 
@@ -5484,7 +5492,7 @@ msgid "排隊中"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "思考中"
+msgid "思考中 · {thought}"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5500,11 +5508,11 @@ msgid "尚無 session。按 n 建立，或按 i 直接輸入 prompt。"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "End 回到最新 ↓"
+msgid "↓ 回到最新 (End)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "回到最新 ↓"
+msgid "↓ 回到最新"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

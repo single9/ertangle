@@ -10,9 +10,6 @@ use crate::theme::Theme;
 
 /// Blank columns between two table columns (24pt).
 pub(crate) const COLUMN_GAP: usize = 3;
-/// Widest row of prose, so that the eye finds the start of the next row on a wide screen. Code,
-/// tables, diffs and command output use the whole pane.
-pub(crate) const MEASURE: usize = 100;
 
 /// Columns a session title gets where it stands next to other text. Titles come from prompts and
 /// agents and may be much longer than a label.

@@ -2180,8 +2180,8 @@ const HEADER_GAP: usize = 2;
 
 /// Header: two rows, under a blank one on a tall screen. The first is the scope: the project strip (or, with fewer than two
 /// projects, the project name) with the agent quotas on the right. The second is blank unless
-/// there is something to say: the way back from another view, host pills, unread bus messages and
-/// non-default toggles.
+/// there is something to say: the way back from another view on the left, and on the right hosts
+/// that are not connected, unread bus messages and non-default toggles.
 pub(crate) fn draw_header(
     f: &mut TuiFrame,
     area: Rect,
@@ -2192,6 +2192,7 @@ pub(crate) fn draw_header(
     app.header_host_areas.clear();
     app.view_tab_areas.clear();
     app.quota_area = Rect::default();
+    app.hosts_area = Rect::default();
     app.jump_area = Rect::default();
     let top = area.height.saturating_sub(2);
     let scope_row = Rect {
@@ -2222,7 +2223,9 @@ fn header_host_label(app: &App) -> Option<String> {
     if !app.has_multiple_hosts() {
         return None;
     }
-    app.host_filter.as_deref().map(|h| format!(" @{h}"))
+    app.host_filter
+        .as_deref()
+        .map(|h| format!(" @{}", short_host(h)))
 }
 
 /// The scope row's right-hand side: the agent quotas, when they fit in `room` columns. Session
@@ -2302,6 +2305,14 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
             left.x.saturating_add(used)
         }
     };
+    if let (Some(name), Some(rect)) = (
+        &app.host_filter,
+        header_hit_rect(left, usize::from(text_x.saturating_sub(left.x)), host_w),
+    ) {
+        if host.is_some() {
+            app.header_host_areas.push((rect, name.clone()));
+        }
+    }
     if let Some(h) = host {
         text.push(Span::styled(h, Style::default().fg(app.theme.accent)));
     }
@@ -2329,33 +2340,39 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
 enum HeaderHit {
     None,
     View(CenterView),
-    Host(String),
+    Hosts,
 }
 
-/// Everything else on the view row: host pills, unread bus messages, toggles, log state.
+/// A host name without the suffix that every machine on a local network has.
+fn short_host(name: &str) -> &str {
+    name.strip_suffix(".local")
+        .filter(|short| !short.is_empty())
+        .unwrap_or(name)
+}
+
+/// The hosts that are not connected, or `None` when there is nothing to say about hosts.
+fn hosts_notice(app: &App) -> Option<String> {
+    if !app.has_multiple_hosts() {
+        return None;
+    }
+    let away: Vec<&str> = app
+        .hosts
+        .iter()
+        .filter(|(_, data)| data.status != crate::hosts::HostStatus::Connected)
+        .map(|(name, _)| short_host(name))
+        .collect();
+    (!away.is_empty()).then(|| tr!("◌ {hosts} 未連線", hosts = away.join(", ")))
+}
+
+/// Everything else on the view row: hosts that are not connected, unread bus messages, toggles, log state.
 fn header_extras(app: &App) -> Vec<(Span<'static>, HeaderHit)> {
     let mut out = Vec::new();
-    if app.has_multiple_hosts() {
-        out.push((Span::raw(" "), HeaderHit::None));
-        for (hname, hdata) in &app.hosts {
-            let (sym, color) = match hdata.status {
-                crate::hosts::HostStatus::Connected => ("●", app.theme.success),
-                crate::hosts::HostStatus::Reconnecting(_) => ("◌", app.theme.warn),
-                crate::hosts::HostStatus::Disconnected => ("◌", app.theme.muted),
-            };
-            let is_filtered = app.host_filter.as_deref() == Some(hname.as_str());
-            let (name, name_color) = if is_filtered {
-                (format!(" [{hname}]"), app.theme.accent)
-            } else {
-                (format!(" {hname}"), app.theme.title)
-            };
-            let hit = HeaderHit::Host(hname.clone());
-            out.push((
-                Span::styled(format!(" {sym}"), Style::default().fg(color)),
-                hit.clone(),
-            ));
-            out.push((Span::styled(name, Style::default().fg(name_color)), hit));
-        }
+    if let Some(text) = hosts_notice(app) {
+        out.push((Span::raw("  "), HeaderHit::None));
+        out.push((
+            Span::styled(text, crate::ui::meta(&app.theme)),
+            HeaderHit::Hosts,
+        ));
     }
     let unread = app.unread_bus();
     if unread > 0 {
@@ -2408,17 +2425,18 @@ fn header_hit_rect(area: Rect, start: usize, w: usize) -> Option<Rect> {
     (w > 0 && area.height > 0).then(|| Rect::new(area.x.saturating_add(start), area.y, w, 1))
 }
 
-/// Second header row: the way back to the Overview while another view is open, then the extras.
+/// Second header row: the way back to the Overview while another view is open, and the extras at
+/// the right edge, clear of the session list and the title below.
 /// The label shortens to its arrow before the extras are cut off.
 fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App, indent: u16) {
     if area.height == 0 {
         return;
     }
     let extras = header_extras(app);
+    let extras_w: usize = extras.iter().map(|(s, _)| s.width()).sum();
     let mut row: Vec<(Span<'static>, HeaderHit)> = Vec::new();
     if app.view != CenterView::Transcript {
         const BACK: &str = " ‹ Overview ";
-        let extras_w: usize = extras.iter().map(|(s, _)| s.width()).sum();
         let fits = BACK.width().saturating_add(extras_w) <= usize::from(area.width);
         // Over the center column, clear of the session list below.
         let room = usize::from(area.width).saturating_sub(BACK.width().saturating_add(extras_w));
@@ -2434,6 +2452,13 @@ fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App, indent: u16) {
             HeaderHit::View(CenterView::Transcript),
         ));
     }
+    let used: usize = row.iter().map(|(s, _)| s.width()).sum();
+    // One column stays free at the edge, as after the quotas above.
+    let gap = usize::from(area.width)
+        .saturating_sub(used)
+        .saturating_sub(extras_w)
+        .saturating_sub(1);
+    row.push((Span::raw(" ".repeat(gap)), HeaderHit::None));
     row.extend(extras);
 
     // Merge neighbouring spans with the same target into one hit rect (a host pill is two spans).
@@ -2454,7 +2479,7 @@ fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App, indent: u16) {
         match hit {
             HeaderHit::None => {}
             HeaderHit::View(view) => app.view_tab_areas.push((rect, view)),
-            HeaderHit::Host(name) => app.header_host_areas.push((rect, name)),
+            HeaderHit::Hosts => app.hosts_area = rect,
         }
     }
     let spans: Vec<Span<'static>> = row.into_iter().map(|(s, _)| s).collect();
@@ -2932,12 +2957,23 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
+/// What session `id` is doing.
+fn session_now<'a>(app: &'a App, id: &SessionId) -> Now<'a> {
+    app.state
+        .sessions
+        .get(id)
+        .map_or_else(Now::default, Now::of)
+}
+
 /// Transcript fingerprint: streaming appends change the last line or line count; cap truncation changes the first line.
 pub(crate) fn transcript_stamp(app: &App, id: &SessionId) -> TranscriptStamp {
+    let now = session_now(app, id);
     app.state
         .transcripts
         .get(id)
         .map_or(TranscriptStamp::default(), |b| TranscriptStamp {
+            live: now.live,
+            background: now.tools.iter().filter(|t| t.launched).count(),
             len: b.len(),
             front_len: b.front().map_or(0, String::len),
             front_hash: b.front().map_or(0, |s| fnv1a(s.as_bytes())),
@@ -3055,8 +3091,7 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
     start
 }
 
-/// Build styled, wrapped lines from the transcript according to current mode (Markdown / raw) and width.
-/// Tool calls (`▸ ...`) and results (`  ✓ ...` / `  ✗ ...`) are shown verbatim and colored.
+/// Tool calls and folded rows (`▸ ...`) and results (`  ✓ ...` / `  ✗ ...`), coloured.
 fn tool_line(l: &str, theme: &crate::theme::Theme) -> Option<Line<'static>> {
     let style = if l.starts_with("▸ ") || l.starts_with("  ✓") {
         Style::default().fg(theme.muted)
@@ -3066,6 +3101,15 @@ fn tool_line(l: &str, theme: &crate::theme::Theme) -> Option<Line<'static>> {
         return None;
     };
     Some(Line::from(Span::styled(l.to_string(), style)))
+}
+
+/// A line of one style, cut with `…` at `width` columns.
+fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
+    let spans = line
+        .spans
+        .into_iter()
+        .map(|s| Span::styled(truncate_width(&s.content, width), s.style));
+    Line::from(spans.collect::<Vec<_>>())
 }
 
 /// Blank rows under the title of a center view.
@@ -3127,9 +3171,11 @@ impl Rendered {
         if batch.is_empty() {
             return;
         }
-        let (lines, links, meta) = markdown::Renderer::with_theme(theme)
-            .with_measure(crate::ui::MEASURE)
-            .render_and_wrap_with_meta(batch, width, above.rows.saturating_add(self.lines.len()));
+        let (lines, links, meta) = markdown::Renderer::with_theme(theme).render_and_wrap_with_meta(
+            batch,
+            width,
+            above.rows.saturating_add(self.lines.len()),
+        );
         self.lines.extend(lines);
         self.links.extend(links);
         self.meta.extend(meta);
@@ -3207,7 +3253,7 @@ pub(crate) fn render_transcript_slice<'a>(
     lines_iter: impl Iterator<Item = &'a String>,
     raw_md: bool,
     filter: &TranscriptFilter,
-    active_tools: &[ertangle_core::ActiveTool],
+    now: Now<'_>,
     layout: SliceLayout<'_>,
     theme: &crate::theme::Theme,
 ) -> (
@@ -3221,7 +3267,7 @@ pub(crate) fn render_transcript_slice<'a>(
         above,
         names,
     } = layout;
-    let src = crate::app::visible_transcript(lines_iter, filter, active_tools);
+    let src = crate::app::visible_transcript(lines_iter, filter, now);
     let src: Vec<Cow<'_, str>> = src
         .into_iter()
         .map(|line| with_sender_name(line, names))
@@ -3234,7 +3280,6 @@ pub(crate) fn render_transcript_slice<'a>(
         let (wrapped, meta) = markdown::wrap_lines_with_meta(lines, width);
         (wrapped, Vec::new(), meta)
     } else {
-        let prose = width.min(crate::ui::MEASURE);
         let mut out = Rendered::default();
         let mut batch: Vec<&str> = Vec::new();
         let mut fence: Option<markdown::FenceOpen> = None;
@@ -3277,9 +3322,16 @@ pub(crate) fn render_transcript_slice<'a>(
                 batch.push(s);
             } else if let Some(line) = tool_line(crate::sanitize_display_text(s).as_ref(), theme) {
                 out.flush(&mut batch, width, above, theme);
-                let (lines, meta) = markdown::wrap_line_with_meta(line, prose);
-                out.lines.extend(lines);
-                out.meta.extend(meta);
+                // Folded activity takes one row. Summaries are owned, the agent's lines borrowed.
+                let folded = !filter.show_tools || matches!(l, Cow::Owned(_));
+                if folded && s.starts_with("▸ ") {
+                    out.lines.push(cut_line(line, width));
+                    out.meta.push(markdown::WrapRowMeta::default());
+                } else {
+                    let (lines, meta) = markdown::wrap_line_with_meta(line, width);
+                    out.lines.extend(lines);
+                    out.meta.extend(meta);
+                }
             } else {
                 if let Some((open, _)) = markdown::open_fence(s) {
                     fence = Some(open);
@@ -3302,17 +3354,16 @@ pub(crate) fn build_transcript_lines(
         Some(b) => b,
         None => return (Vec::new(), Vec::new()),
     };
-    let active = app
-        .state
-        .sessions
-        .get(id)
-        .map(|s| s.active_tools.as_slice())
-        .unwrap_or(&[]);
+    let mut now = session_now(app, id);
+    if app.view == CenterView::Grid {
+        // The panes have no live row.
+        now = now.without_live_row();
+    }
     let (lines, links, _) = render_transcript_slice(
         buf.iter(),
         app.raw_md,
         &app.transcript_filter(),
-        active,
+        now,
         SliceLayout {
             width,
             airy: app.airy && app.view != CenterView::Grid,
@@ -3338,12 +3389,12 @@ pub(crate) fn update_transcript_cache(
             return;
         }
     };
-    let active = app
+    // Not `session_now`: the cache is changed while this is borrowed.
+    let now = app
         .state
         .sessions
         .get(id)
-        .map(|s| s.active_tools.as_slice())
-        .unwrap_or(&[]);
+        .map_or_else(Now::default, Now::of);
     let curr_stamp = transcript_stamp(app, id);
     let filter = app.transcript_filter();
     let airy = app.airy;
@@ -3390,7 +3441,7 @@ pub(crate) fn update_transcript_cache(
                         buf.range(c.prefix_raw_len..new_safe),
                         app.raw_md,
                         &filter,
-                        &[],
+                        Now::default(),
                         layout(Above::of(&c.lines)),
                         &theme,
                     );
@@ -3416,7 +3467,7 @@ pub(crate) fn update_transcript_cache(
                 buf.range(c.prefix_raw_len..buf.len()),
                 app.raw_md,
                 &filter,
-                active,
+                now,
                 layout(Above::of(&c.lines)),
                 &theme,
             );
@@ -3435,7 +3486,7 @@ pub(crate) fn update_transcript_cache(
                 buf.range(0..safe_boundary),
                 app.raw_md,
                 &filter,
-                &[],
+                Now::default(),
                 layout(Above::default()),
                 &theme,
             );
@@ -3446,7 +3497,7 @@ pub(crate) fn update_transcript_cache(
                 buf.range(safe_boundary..buf.len()),
                 app.raw_md,
                 &filter,
-                active,
+                now,
                 layout(Above::of(&p_lines)),
                 &theme,
             );
@@ -3460,7 +3511,7 @@ pub(crate) fn update_transcript_cache(
                 buf.iter(),
                 app.raw_md,
                 &filter,
-                active,
+                now,
                 layout(Above::default()),
                 &theme,
             );
@@ -3570,8 +3621,7 @@ fn dim_prompts<'a>(
             Span::styled(preview, dim),
             Span::styled(tag.clone(), dim),
         ]);
-        let prose = width.min(crate::ui::MEASURE);
-        out.push(markdown::wrap_behind_bar(line, &[], 0, prose, dim).0);
+        out.push(markdown::wrap_behind_bar(line, &[], 0, width, dim).0);
     }
     out
 }
@@ -3583,6 +3633,52 @@ fn transcript_osc8(app: &App, session: Option<&str>) -> Option<crate::hyperlink:
         osc8.file_host = None;
     }
     Some(osc8)
+}
+
+/// The animated row below the transcript of a busy session: the call in flight with its time, or
+/// the latest thought. It is there before the first token arrives, and it is not part of the
+/// cached transcript because it changes with every frame.
+fn live_row(app: &App, id: &SessionId, width: usize) -> Option<Line<'static>> {
+    let session = app.state.sessions.get(id)?;
+    let now = Now::of(session);
+    let (label, time) = match now.live {
+        Live::Nothing => return None,
+        Live::Tool => {
+            let tool = crate::app::tool_in_flight(now.tools)?;
+            let secs = ertangle_core::now_millis().saturating_sub(tool.started_ms) / 1000;
+            (crate::app::tool_label(tool), format!(" ({secs}s)"))
+        }
+        Live::Thinking => (thinking_label(app, id), String::new()),
+    };
+    let label = crate::sanitize_display_text(&label).into_owned();
+    let room = width.saturating_sub(2).saturating_sub(time.width());
+    Some(Line::from(vec![
+        Span::styled(spinner_frame(), Style::default().fg(app.theme.success)),
+        Span::styled(
+            format!(" {}{time}", truncate_width(&label, room)),
+            crate::ui::meta(&app.theme),
+        ),
+    ]))
+}
+
+/// `思考中` with the latest thought, unless the transcript shows the thoughts themselves.
+fn thinking_label(app: &App, id: &SessionId) -> String {
+    let thought = app
+        .state
+        .transcripts
+        .get(id)
+        .filter(|_| !app.show_thoughts)
+        .and_then(|buf| {
+            buf.iter()
+                .rev()
+                .map_while(|line| crate::app::strip_thought_prefix(line))
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+        });
+    match thought {
+        Some(thought) => tr!("思考中 · {thought}", thought = thought),
+        None => tr!("思考中..."),
+    }
 }
 
 pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
@@ -3658,45 +3754,19 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let away =
         viewport >= MIN_ROWS_FOR_JUMP && app.transcript_scroll.is_some_and(|o| o < last_page);
 
-    // Always show an animated indicator while the selected session is busy with no tool
-    // in flight, even before the first token arrives. Rendering here keeps the markdown
-    // cache deterministic for unit tests.
-    let live_text = selected
+    let live = selected
         .as_ref()
-        .and_then(|id| {
-            app.state
-                .sessions
-                .get(id)
-                .filter(|s| {
-                    s.status == SessionStatus::Busy && s.active_tools.iter().all(|t| t.launched)
-                })
-                .map(|_| id)
-        })
         .filter(|_| app.transcript_scroll.is_none())
-        .map(|id| {
-            let preview = app
-                .state
-                .transcripts
-                .get(id)
-                .and_then(|buf| buf.back())
-                .and_then(|line| crate::app::strip_thought_prefix(line))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.chars().take(60).collect::<String>());
-            match preview {
-                Some(p) => format!("{} {} · {}", spinner_frame(), tr!("思考中"), p),
-                None => format!("{} {}", spinner_frame(), tr!("思考中...")),
-            }
-        });
+        .and_then(|id| live_row(app, id, inner_w));
 
     // The indicator is set apart from the text above it, like a reply.
     let live_gap = app.airy
-        && live_text.is_some()
+        && live.is_some()
         && match queued_lines.last() {
             Some(_) => true,
             None => ends_in_text,
         };
-    let bottom_rows = usize::from(live_text.is_some())
+    let bottom_rows = usize::from(live.is_some())
         .saturating_add(usize::from(live_gap))
         .saturating_add(usize::from(away));
     let content_viewport = viewport.saturating_sub(bottom_rows);
@@ -3760,17 +3830,11 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         ));
     }
 
-    if let Some(text) = live_text {
+    if let Some(live) = live {
         if live_gap && !visible.is_empty() {
             visible.push(Line::default());
         }
         if visible.len() < viewport {
-            let live = Line::styled(
-                text,
-                Style::default()
-                    .fg(theme.accent)
-                    .add_modifier(Modifier::ITALIC),
-            );
             visible.push(live);
         }
     }
@@ -3828,23 +3892,23 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
 /// Fewest rows of transcript that leave one for the way back to the latest output.
 const MIN_ROWS_FOR_JUMP: usize = 3;
 
-/// The way back to the latest output, at the right of the last row of `area`. Returns where it
-/// can be clicked.
+/// The way back to the latest output, in the last row of `area` where the live row stands while
+/// following. Returns where it can be clicked.
 fn draw_jump_to_latest(f: &mut TuiFrame, area: Rect, app: &App) -> Rect {
     // `End` moves the cursor of the input while typing.
     let text = if app.mode == Mode::Normal {
-        tr!("End 回到最新 ↓")
+        tr!("↓ 回到最新 (End)")
     } else {
-        tr!("回到最新 ↓")
+        tr!("↓ 回到最新")
     };
     let width = u16::try_from(text.width())
         .unwrap_or(u16::MAX)
         .min(area.width);
     let hint = Rect {
-        x: area.right().saturating_sub(width),
         y: area.bottom().saturating_sub(1),
         width,
         height: 1,
+        ..area
     }
     .intersection(area);
     f.render_widget(

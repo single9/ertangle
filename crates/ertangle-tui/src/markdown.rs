@@ -44,8 +44,6 @@ pub struct WrapRowMeta {
     pub content_col_end: Option<usize>,
     /// Cells of a Markdown table row. Empty for every other row.
     pub cells: Vec<TableCell>,
-    /// Laid out for the whole pane (code, tables, command output): not wrapped at the measure.
-    pub(crate) full_width: bool,
     /// Drawn behind the bar of a prompt in this colour. The wrapper adds the bar to every row.
     pub(crate) bar: Option<Color>,
     /// Blank row added for spacing. It is not part of the transcript and is never copied.
@@ -85,8 +83,6 @@ pub struct Renderer {
     code: Option<(Arc<Source>, usize)>,
     /// Display column the source starts at (command output is indented).
     start_col: usize,
-    /// Widest row of prose. Unlimited unless set with [`Self::with_measure`].
-    measure: Option<usize>,
     theme: Theme,
 }
 
@@ -97,7 +93,6 @@ impl Renderer {
             fence: None,
             code: None,
             start_col: 0,
-            measure: None,
             theme: Theme::default(),
         }
     }
@@ -108,15 +103,8 @@ impl Renderer {
             fence: None,
             code: None,
             start_col: 0,
-            measure: None,
             theme: theme.clone(),
         }
-    }
-
-    /// Wrap prose at `measure` columns even when there is more room.
-    pub fn with_measure(mut self, measure: usize) -> Self {
-        self.measure = Some(measure);
-        self
     }
 
     /// Render and wrap lines, returning all column-aligned link targets.
@@ -139,8 +127,7 @@ impl Renderer {
         base_line_idx: usize,
     ) -> (Vec<Line<'static>>, Vec<LinkTarget>, Vec<WrapRowMeta>) {
         let lines_with_meta = self.render_with_links_and_meta(src, width);
-        let prose = self.measure.map_or(width, |m| m.min(width));
-        wrap_lines_with_meta_and_links(lines_with_meta, width, prose, base_line_idx)
+        wrap_lines_with_meta_and_links(lines_with_meta, width, base_line_idx)
     }
 
     /// Render including per-line internal link column spans.
@@ -180,7 +167,6 @@ impl Renderer {
     ) -> Vec<LineWithLinksAndMeta> {
         self.fence = None;
         let theme = &self.theme;
-        let prose = self.measure.map_or(width, |m| m.min(width));
         let mut prompt_color: Option<Color> = None;
         let mut out = Vec::with_capacity(sanitized.len());
         let mut i = 0usize;
@@ -262,7 +248,6 @@ impl Renderer {
                                 content_col_start: 4,
                                 content_col_end: Some(4 + content_w),
                                 code,
-                                full_width: true,
                                 ..WrapRowMeta::default()
                             },
                         ));
@@ -310,7 +295,7 @@ impl Renderer {
                 continue;
             }
 
-            let (l, links) = render_line_with_links(line, prose, theme);
+            let (l, links) = render_line_with_links(line, width, theme);
             out.push((l, links, WrapRowMeta::default()));
             i += 1;
         }
@@ -388,7 +373,6 @@ fn command_output_lines(
             for cell in &mut meta.cells {
                 cell.col = cell.col.saturating_add(indent);
             }
-            meta.full_width = true;
             (line, links, meta)
         })
         .collect()
@@ -924,7 +908,6 @@ fn render_table<S: AsRef<str>>(
         let (line, links) = clip_with_links((line, links), width, theme);
         let meta = WrapRowMeta {
             cells,
-            full_width: true,
             ..WrapRowMeta::default()
         };
         (line, links, meta)
@@ -934,7 +917,6 @@ fn render_table<S: AsRef<str>>(
             clip(table_sep(&widths, theme), width, theme),
             Vec::new(),
             WrapRowMeta {
-                full_width: true,
                 ..WrapRowMeta::default()
             },
         )
@@ -1673,18 +1655,12 @@ pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
 pub fn wrap_lines_with_meta_and_links(
     lines_with_meta: Vec<LineWithLinksAndMeta>,
     width: usize,
-    prose: usize,
     base_line_idx: usize,
 ) -> (Vec<Line<'static>>, Vec<LinkTarget>, Vec<WrapRowMeta>) {
     let mut out_lines = Vec::new();
     let mut out_targets = Vec::new();
     let mut out_meta = Vec::new();
     for (line, links, initial_meta) in lines_with_meta {
-        let width = if initial_meta.full_width {
-            width
-        } else {
-            prose
-        };
         let first_idx = base_line_idx.saturating_add(out_lines.len());
         let mut initial_meta = initial_meta;
         let (wl, wt) = match initial_meta.bar {

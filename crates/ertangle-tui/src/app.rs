@@ -304,6 +304,9 @@ pub(crate) struct TranscriptStamp {
     pub(crate) front_hash: u64,
     pub(crate) back_len: usize,
     pub(crate) back_hash: u64,
+    pub(crate) live: Live,
+    /// Launched subagents, which have a row each.
+    pub(crate) background: usize,
 }
 
 /// Transcript render cache: holds a rendered stable prefix and a dynamically recomputed tail.
@@ -677,6 +680,8 @@ pub(crate) struct App {
     pub(crate) quota_tab: usize,
     /// Rect of the title bar quota summary (click to open `:quota`).
     pub(crate) quota_area: Rect,
+    /// Rect of the hosts that are not connected, in the header (click to open `:hosts`).
+    pub(crate) hosts_area: Rect,
     /// Rect of the hint that leads back to the latest output (click to follow again).
     pub(crate) jump_area: Rect,
     /// Session id to auto-focus once resume completes.
@@ -940,6 +945,7 @@ impl App {
             quota_agents: Vec::new(),
             quota_tab: 0,
             quota_area: Rect::default(),
+            hosts_area: Rect::default(),
             jump_area: Rect::default(),
             pending_select: None,
             pending_spawn: None,
@@ -3118,16 +3124,14 @@ impl App {
 pub(crate) fn main_pane_text(app: &App) -> String {
     match app.view {
         CenterView::Transcript => {
-            let active = app
+            // Without a live row in the text, nothing may be left out for it.
+            let now = app
                 .selected_id()
                 .and_then(|id| app.state.sessions.get(&id))
-                .map(|s| s.active_tools.as_slice())
-                .unwrap_or(&[]);
+                .map_or_else(Now::default, |s| Now::of(s).without_live_row());
             app.selected_id()
                 .and_then(|id| app.state.transcripts.get(&id))
-                .map(|buf| {
-                    visible_transcript(buf.iter(), &app.transcript_filter(), active).join("\n")
-                })
+                .map(|buf| visible_transcript(buf.iter(), &app.transcript_filter(), now).join("\n"))
                 .unwrap_or_default()
         }
         CenterView::Diff => app.diff_lines.join("\n"),
@@ -3151,9 +3155,66 @@ pub(crate) fn main_pane_text(app: &App) -> String {
     }
 }
 
+/// What the live row below the transcript shows, so that the transcript does not repeat it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Live {
+    #[default]
+    Nothing,
+    Thinking,
+    Tool,
+}
+
+/// What a session is doing while its transcript is shown.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Now<'a> {
+    pub(crate) live: Live,
+    pub(crate) tools: &'a [ertangle_core::ActiveTool],
+}
+
+impl<'a> Now<'a> {
+    /// The live row shows a call in flight before a thought, and nothing while the session waits.
+    pub(crate) fn of(session: &'a ertangle_core::Session) -> Self {
+        let live = if session.status != ertangle_core::SessionStatus::Busy {
+            Live::Nothing
+        } else if tool_in_flight(&session.active_tools).is_some() {
+            Live::Tool
+        } else {
+            Live::Thinking
+        };
+        Self {
+            live,
+            tools: &session.active_tools,
+        }
+    }
+
+    /// The same without a live row: the transcript shows everything itself.
+    pub(crate) fn without_live_row(self) -> Self {
+        Self {
+            live: Live::Nothing,
+            ..self
+        }
+    }
+}
+
+/// The latest call that has no result yet.
+pub(crate) fn tool_in_flight(
+    tools: &[ertangle_core::ActiveTool],
+) -> Option<&ertangle_core::ActiveTool> {
+    tools.iter().rev().find(|t| !t.launched)
+}
+
+/// `name: summary` of a call.
+pub(crate) fn tool_label(tool: &ertangle_core::ActiveTool) -> String {
+    if tool.summary.is_empty() {
+        tool.name.clone()
+    } else {
+        format!("{}: {}", tool.name, tool.summary)
+    }
+}
+
+/// Consecutive calls folded into one row.
 struct ToolRun<'a> {
     calls: usize,
-    ok: usize,
     last: Cow<'a, str>,
     prev_completed: Option<Cow<'a, str>>,
 }
@@ -3263,16 +3324,16 @@ pub(crate) struct TranscriptFilter {
 /// Filter the transcript by display settings. Consecutive thought lines fold into a single
 /// summary when hidden; consecutive tool calls/results fold when tools are collapsed
 /// (failed `✗` lines stay visible). Long prompts and shell output fold into a summary unless
-/// `show_long` is set. An unfinished tool call is always shown on its own at
-/// the bottom instead of being folded into the summary.
+/// `show_long` is set. What the live row shows is left out, and launched subagents are listed at
+/// the end.
 pub(crate) fn visible_transcript<'a>(
     lines: impl Iterator<Item = &'a String>,
     filter: &TranscriptFilter,
-    active_tools: &[ertangle_core::ActiveTool],
+    now: Now<'_>,
 ) -> Vec<Cow<'a, str>> {
     let mut out: Vec<Cow<'a, str>> = Vec::with_capacity(lines.size_hint().0);
     let mut run: Option<ToolRun<'a>> = None;
-    let mut thought_run: Option<(usize, &'a str)> = None;
+    let mut thought_run: Option<&'a str> = None;
     fn flush<'a>(out: &mut Vec<Cow<'a, str>>, run: &mut Option<ToolRun<'a>>) {
         if let Some(r) = run.take() {
             if r.calls == 1 {
@@ -3280,26 +3341,21 @@ pub(crate) fn visible_transcript<'a>(
             } else {
                 let last_str = r.last.trim_start_matches("▸ ");
                 out.push(Cow::Owned(tr!(
-                    "▸ 工具 ×{calls} (✓{ok}) · 最後：{last}",
+                    "▸ {calls} 個工具 · {last}",
                     calls = r.calls,
-                    ok = r.ok,
                     last = last_str
                 )));
             }
         }
     }
-    fn flush_thoughts<'a>(out: &mut Vec<Cow<'a, str>>, run: &mut Option<(usize, &'a str)>) {
-        if let Some((count, last)) = run.take() {
-            let preview = fold_preview(last);
-            if preview.is_empty() {
-                out.push(Cow::Owned(tr!("⋯ 思考 ({n} 行)", n = count)));
+    fn flush_thoughts<'a>(out: &mut Vec<Cow<'a, str>>, run: &mut Option<&'a str>) {
+        if let Some(last) = run.take() {
+            let last = last.trim();
+            out.push(Cow::Owned(if last.is_empty() {
+                tr!("▸ 思考")
             } else {
-                out.push(Cow::Owned(tr!(
-                    "⋯ 思考 ({n} 行) · {last}",
-                    n = count,
-                    last = preview
-                )));
-            }
+                tr!("▸ 思考 · {last}", last = last)
+            }));
         }
     }
     let blocks = if filter.show_long {
@@ -3322,13 +3378,12 @@ pub(crate) fn visible_transcript<'a>(
                 flush_thoughts(&mut out, &mut thought_run);
                 out.push(Cow::Borrowed(l.as_str()));
             } else {
-                let count = thought_run.map_or(1, |(n, _)| n + 1);
-                let last = if rest.trim().is_empty() {
-                    thought_run.map_or("", |(_, last)| last)
+                // The latest thought that says something stands for all of them.
+                thought_run = Some(if rest.trim().is_empty() {
+                    thought_run.unwrap_or("")
                 } else {
                     rest
-                };
-                thought_run = Some((count, last));
+                });
             }
             continue;
         }
@@ -3336,87 +3391,43 @@ pub(crate) fn visible_transcript<'a>(
         if filter.show_tools {
             out.push(Cow::Borrowed(l.as_str()));
         } else if l.starts_with("▸ ") {
-            let (calls, ok, prev) = match run.take() {
-                Some(r) => (r.calls + 1, r.ok, Some(r.last)),
-                None => (1, 0, None),
+            let (calls, prev) = match run.take() {
+                Some(r) => (r.calls.saturating_add(1), Some(r.last)),
+                None => (1, None),
             };
             run = Some(ToolRun {
                 calls,
-                ok,
                 last: Cow::Borrowed(l.as_str()),
                 prev_completed: prev,
             });
         } else if l.starts_with("  ✓") {
-            if let Some(r) = run.as_mut() {
-                r.ok += 1;
-            }
+            // A result without its call belongs to no run and says nothing.
         } else {
             flush(&mut out, &mut run);
             out.push(Cow::Borrowed(l.as_str()));
         }
     }
 
-    flush_thoughts(&mut out, &mut thought_run);
-
-    // Calls still in flight take the status line; launched subagents only fill it when idle.
-    let in_flight = active_tools.iter().rev().find(|t| !t.launched);
-    if let Some(tool) = in_flight.or_else(|| active_tools.last()) {
-        // A launched call already has its result line, so the run must not drop it.
-        if tool.launched {
-            flush(&mut out, &mut run);
+    if now.live != Live::Thinking {
+        flush_thoughts(&mut out, &mut thought_run);
+    }
+    if now.live == Live::Tool {
+        if let Some(r) = run.take() {
+            run = r.prev_completed.map(|last| ToolRun {
+                calls: r.calls.saturating_sub(1),
+                last,
+                prev_completed: None,
+            });
+        } else if matches!(out.last(), Some(Cow::Borrowed(l)) if l.starts_with("▸ ")) {
+            out.pop();
         }
-        let elapsed_secs = (ertangle_core::now_millis().saturating_sub(tool.started_ms)) / 1000;
-        let tag = if tool.launched {
-            "subagent·launched"
-        } else if tool.is_subagent {
-            "subagent"
-        } else {
-            &tr!("執行中")
-        };
-        let sum_part = if tool.summary.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", tool.summary)
-        };
-        let active_line = format!("▸ [{tag}] {}{sum_part} ({elapsed_secs}s)", tool.name);
-
-        if tool.launched {
-            out.push(Cow::Owned(active_line));
-        } else if filter.show_tools {
-            if let Some(last) = out.last_mut() {
-                if last.starts_with("▸ ") {
-                    *last = Cow::Owned(active_line);
-                } else {
-                    out.push(Cow::Owned(active_line));
-                }
-            } else {
-                out.push(Cow::Owned(active_line));
-            }
-        } else if let Some(r) = run.take() {
-            let completed_calls = r.calls.saturating_sub(1);
-            if completed_calls == 1 {
-                if let Some(p) = r.prev_completed {
-                    out.push(p);
-                }
-            } else if completed_calls > 1 {
-                let last_str = r
-                    .prev_completed
-                    .as_deref()
-                    .unwrap_or("")
-                    .trim_start_matches("▸ ");
-                out.push(Cow::Owned(tr!(
-                    "▸ 工具 ×{calls} (✓{ok}) · 最後：{last}",
-                    calls = completed_calls,
-                    ok = r.ok,
-                    last = last_str
-                )));
-            }
-            out.push(Cow::Owned(active_line));
-        } else {
-            out.push(Cow::Owned(active_line));
-        }
-    } else {
-        flush(&mut out, &mut run);
+    }
+    flush(&mut out, &mut run);
+    for tool in now.tools.iter().filter(|t| t.launched) {
+        out.push(Cow::Owned(tr!(
+            "▸ 背景執行中 · {tool}",
+            tool = tool_label(tool)
+        )));
     }
     out
 }

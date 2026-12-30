@@ -483,7 +483,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 
 ⠹ coord            │ worker-api · ctx 36k/1M 4% · claude-sonnet-4-5
 ▌  ⠹ worker-api    │ » [coord] 實作 /api/login
-   ○ worker-ui     │ ▸ 工具 ×3 (✓3)
+   ○ worker-ui     │ ▸ 3 個工具 · …
                    │ 完成，8 個測試通過。
 ───────────────────┴────────────────────────────────────────────────
  › 按 i 或 Enter 開始輸入

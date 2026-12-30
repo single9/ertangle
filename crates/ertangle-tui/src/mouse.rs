@@ -142,6 +142,10 @@ pub(crate) fn handle_mouse(
                 crate::quota::open(app);
                 return Ok(());
             }
+            if app.hosts_area.contains(pos) {
+                crate::host_panel::open(app);
+                return Ok(());
+            }
             if app.jump_area.contains(pos) {
                 app.transcript_scroll = None;
                 app.selection = None;

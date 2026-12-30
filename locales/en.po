@@ -1895,8 +1895,7 @@ msgstr "Starting"
 msgid "閒置"
 msgstr "Idle"
 
-#: crates/ertangle-core/src/lib.rs crates/ertangle-tui/src/app.rs
-#: crates/ertangle-tui/src/project.rs
+#: crates/ertangle-core/src/lib.rs crates/ertangle-tui/src/project.rs
 msgid "執行中"
 msgstr "running"
 
@@ -4102,16 +4101,20 @@ msgid "⋯ Shell 輸出 ({n} 行 · 按 U 展開) · {preview}"
 msgstr "⋯ Shell output ({n} lines · press U to expand) · {preview}"
 
 #: crates/ertangle-tui/src/app.rs
-msgid "▸ 工具 ×{calls} (✓{ok}) · 最後：{last}"
-msgstr "▸ Tools ×{calls} (✓{ok}) · last: {last}"
+msgid "▸ {calls} 個工具 · {last}"
+msgstr "▸ {calls} tools · {last}"
 
 #: crates/ertangle-tui/src/app.rs
-msgid "⋯ 思考 ({n} 行)"
-msgstr "⋯ Thinking ({n} lines)"
+msgid "▸ 思考"
+msgstr "▸ Thought"
 
 #: crates/ertangle-tui/src/app.rs
-msgid "⋯ 思考 ({n} 行) · {last}"
-msgstr "⋯ Thinking ({n} lines) · {last}"
+msgid "▸ 思考 · {last}"
+msgstr "▸ Thought · {last}"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "▸ 背景執行中 · {tool}"
+msgstr "▸ In the background · {tool}"
 
 #: crates/ertangle-tui/src/app.rs
 msgid "工具：展開 (每筆呼叫都顯示，按 O 摺疊)"
@@ -5504,6 +5507,10 @@ msgid "剩{pct}%"
 msgstr "{pct}% left"
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "◌ {hosts} 未連線"
+msgstr "◌ {hosts} not connected"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "  bus:{n} 未讀"
 msgstr "  bus:{n} unread"
 
@@ -5536,8 +5543,8 @@ msgid "排隊中"
 msgstr "queued"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "思考中"
-msgstr "Thinking"
+msgid "思考中 · {thought}"
+msgstr "Thinking · {thought}"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "思考中..."
@@ -5553,12 +5560,12 @@ msgid "尚無 session。按 n 建立，或按 i 直接輸入 prompt。"
 msgstr "No sessions yet. Press n to create one, or i to type a prompt."
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "End 回到最新 ↓"
-msgstr "End Jump to latest ↓"
+msgid "↓ 回到最新 (End)"
+msgstr "↓ Jump to latest (End)"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "回到最新 ↓"
-msgstr "Jump to latest ↓"
+msgid "↓ 回到最新"
+msgstr "↓ Jump to latest"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " Diff: {label} ({branch})  {file_part}+{added} -{removed} "
