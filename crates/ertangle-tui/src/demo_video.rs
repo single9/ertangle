@@ -255,6 +255,7 @@ fn reel() -> Reel {
         Event::PromptDelivered {
             session: "ses_api".into(),
             text: FOLLOWUP.into(),
+            new_turn: false,
         },
     );
     r.shot(&mut app, 900);

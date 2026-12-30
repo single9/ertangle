@@ -338,29 +338,41 @@ fn grid_cell_lines(app: &mut App, id: &SessionId, inner_w: usize) -> Vec<Line<'s
         .sessions
         .get(id)
         .map_or(0, |s| s.active_tools.len());
-    if let Some(c) = app.grid_cache.get(id) {
-        if c.stamp == stamp
+    let day = crate::draw::stamps_day(app);
+    let is_cached = app.grid_cache.get(id).is_some_and(|c| {
+        c.stamp == stamp
             && c.width == inner_w
             && c.raw == app.raw_md
             && c.filter == app.transcript_filter()
             && c.active_tools_len == active_tools_len
-        {
-            return c.lines.clone();
-        }
+            && c.day == day
+    });
+    if !is_cached {
+        let (lines, _, row_meta) = build_transcript_lines(app, id, inner_w);
+        app.grid_cache.insert(
+            id.clone(),
+            crate::app::GridCellCache {
+                stamp,
+                width: inner_w,
+                raw: app.raw_md,
+                filter: app.transcript_filter(),
+                active_tools_len,
+                day,
+                lines,
+                row_meta,
+            },
+        );
     }
-    let (lines, _) = build_transcript_lines(app, id, inner_w);
-    app.grid_cache.insert(
-        id.clone(),
-        crate::app::GridCellCache {
-            stamp,
-            width: inner_w,
-            raw: app.raw_md,
-            filter: app.transcript_filter(),
-            active_tools_len,
-            lines: lines.clone(),
-        },
-    );
-    lines
+    app.grid_cache.get(id).map_or_else(Vec::new, |c| {
+        let meta = |i| c.row_meta.get(i);
+        c.lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                crate::draw::paint_stamp(app, Some(id), line.clone(), meta(i), inner_w)
+            })
+            .collect()
+    })
 }
 
 fn has_pending_question(app: &App, id: &SessionId) -> bool {

@@ -18,6 +18,7 @@ theme = "mint"                    # 僅限全域設定：TUI 主題預設或自�
 notify = ["bell", "command"]      # 通知方式："bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # 短於此秒數門檻的回合不發送通知
+prompt_times = true               # 顯示每則 prompt 的送出時間與回合花費時間
 hidden_projects = []              # 僅限全域設定：從 TUI 專案選擇器隱藏的專案路徑 (透過 Ctrl-D / Delete 管理)
 
 # [tui.theme_colors]              # 僅限全域設定：逐項覆寫語意色票 (會套用在預設 / 檔案之後)

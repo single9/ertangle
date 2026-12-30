@@ -46,6 +46,8 @@ pub struct WrapRowMeta {
     pub cells: Vec<TableCell>,
     /// Drawn behind the bar of a prompt in this colour. The wrapper adds the bar to every row.
     pub(crate) bar: Option<Color>,
+    /// Set on the first row of a prompt whose time is shown.
+    pub(crate) stamp: Option<crate::prompt_time::Stamp>,
     /// Row added for spacing. It is not part of the transcript and is never copied.
     pub(crate) spacer: bool,
     /// The transcript line this row was drawn from, shared by all of its rows.
@@ -197,6 +199,8 @@ pub struct Renderer {
     /// Rendering what a command printed.
     in_output: bool,
     theme: Theme,
+    /// The time of each source line that is the first line of a prompt with one.
+    pub(crate) stamps: Vec<Option<crate::prompt_time::Stamp>>,
 }
 
 impl Renderer {
@@ -208,6 +212,7 @@ impl Renderer {
             start_col: 0,
             in_output: false,
             theme: Theme::default(),
+            stamps: Vec::new(),
         }
     }
 
@@ -219,6 +224,7 @@ impl Renderer {
             start_col: 0,
             in_output: false,
             theme: theme.clone(),
+            stamps: Vec::new(),
         }
     }
 
@@ -327,7 +333,9 @@ impl Renderer {
                 if let Some(((l, links), color)) = prompt_line(line, theme) {
                     prompt_color = Some(color);
                     steps.push((out.len(), from(&prompt_text(original), SourceKind::Text)));
-                    out.push((l, links, prompt_row(color)));
+                    let mut row = prompt_row(color);
+                    row.stamp = self.stamps.get(i).copied().flatten();
+                    out.push((l, links, row));
                     i += 1;
                     continue;
                 }
@@ -1655,7 +1663,7 @@ fn can_break((prev, prev_w): (&str, usize), (next, next_w): (&str, usize)) -> bo
 
 /// Indices of the graphemes that start a new row when `spans` wrap at `width` columns. Words stay
 /// whole, except where that would leave a row less than half full (long paths and URLs).
-fn row_starts(spans: &[Span<'_>], width: usize) -> Vec<usize> {
+fn row_starts(spans: &[Span<'_>], first: usize, rest: usize) -> Vec<usize> {
     let mut starts = Vec::new();
     // Columns before the current grapheme, before its row, and at the last place to break.
     let (mut col, mut row_col) = (0usize, 0usize);
@@ -1668,6 +1676,7 @@ fn row_starts(spans: &[Span<'_>], width: usize) -> Vec<usize> {
         if prev.is_some_and(|p| can_break(p, (g, w))) {
             candidate = Some((idx, col));
         }
+        let width = if starts.is_empty() { first } else { rest };
         if col > row_col && col.saturating_sub(row_col).saturating_add(w) > width {
             let (start, start_col) = candidate
                 .filter(|(_, c)| c.saturating_sub(row_col).saturating_mul(2) >= width)
@@ -1689,6 +1698,17 @@ pub fn wrap_line_with_links(
     start_line_idx: usize,
     width: usize,
 ) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
+    wrap_line_first_narrower(line, line_links, start_line_idx, width, width)
+}
+
+/// [`wrap_line_with_links`] with `first` columns for the first row and `width` for the rest.
+fn wrap_line_first_narrower(
+    line: Line<'static>,
+    line_links: &[(usize, usize, String)],
+    start_line_idx: usize,
+    first: usize,
+    width: usize,
+) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
     if width == 0 {
         let targets = line_links
             .iter()
@@ -1708,7 +1728,7 @@ pub fn wrap_line_with_links(
     let mut orig_col = 0usize;
 
     let mut active_link: Option<(usize, usize)> = None;
-    let mut starts = row_starts(&line.spans, width).into_iter().peekable();
+    let mut starts = row_starts(&line.spans, first, width).into_iter().peekable();
     let mut index = 0usize;
 
     for span in line.spans {
@@ -1793,7 +1813,7 @@ pub fn wrap_line_with_links(
 /// The bar in front of every row of a prompt. A box-drawing line fills the whole cell, so it
 /// lines up with text of any font, and the bars of adjacent rows join.
 const BAR: &str = "┃ ";
-const BAR_WIDTH: usize = 2;
+pub(crate) const BAR_WIDTH: usize = 2;
 
 /// Wrap a line to `width` columns including a bar in front of every row.
 pub(crate) fn wrap_behind_bar(
@@ -1803,8 +1823,22 @@ pub(crate) fn wrap_behind_bar(
     width: usize,
     bar: Style,
 ) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
+    wrap_behind_bar_reserving(line, links, start_line_idx, width, 0, bar)
+}
+
+/// [`wrap_behind_bar`] whose first row is `reserve` columns narrower.
+fn wrap_behind_bar_reserving(
+    line: Line<'static>,
+    links: &[(usize, usize, String)],
+    start_line_idx: usize,
+    width: usize,
+    reserve: usize,
+    bar: Style,
+) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
     let room = width.saturating_sub(BAR_WIDTH).max(1);
-    let (mut lines, mut targets) = wrap_line_with_links(line, links, start_line_idx, room);
+    let first = room.saturating_sub(reserve).max(1);
+    let (mut lines, mut targets) =
+        wrap_line_first_narrower(line, links, start_line_idx, first, room);
     for line in &mut lines {
         line.spans.insert(0, Span::styled(BAR, bar));
     }
@@ -1836,7 +1870,9 @@ pub fn wrap_lines_with_meta_and_links(
         let (wl, wt) = match initial_meta.bar {
             Some(color) => {
                 initial_meta.content_col_start = BAR_WIDTH;
-                wrap_behind_bar(line, &links, first_idx, width, Style::default().fg(color))
+                let bar = Style::default().fg(color);
+                let reserve = initial_meta.stamp.map_or(0, |s| s.reserve);
+                wrap_behind_bar_reserving(line, &links, first_idx, width, reserve, bar)
             }
             None => wrap_line_with_links(line, &links, first_idx, width),
         };

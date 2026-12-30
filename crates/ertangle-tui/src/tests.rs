@@ -636,7 +636,7 @@ fn thinking_lines_are_hidden_by_default() {
     ]);
     let id: SessionId = "ses_test".into();
 
-    let (lines, _) = build_transcript_lines(&app, &id, 80);
+    let (lines, _, _) = build_transcript_lines(&app, &id, 80);
     let text: String = lines
         .iter()
         .map(|l| {
@@ -663,7 +663,7 @@ fn thinking_lines_are_hidden_by_default() {
     assert!(!main_pane_text(&app).contains("first hidden thought"));
 
     app.show_thoughts = true;
-    let (lines, _) = build_transcript_lines(&app, &id, 80);
+    let (lines, _, _) = build_transcript_lines(&app, &id, 80);
     let text: String = lines
         .iter()
         .map(|l| {
@@ -798,6 +798,7 @@ fn cache_lines(lines: Vec<Line<'static>>) -> MdCache {
         width: 80,
         filter: Default::default(),
         names: Default::default(),
+        day: None,
         lines,
         links: Vec::new(),
         row_meta,
@@ -1542,6 +1543,7 @@ fn tool_like_lines_inside_code_fence_do_not_break_fence_state() {
         &crate::app::TranscriptFilter::default(),
         Now::default(),
         crate::draw::SliceLayout {
+            stamps: &Default::default(),
             width: 80,
             airy: false,
             above: crate::draw::Above::default(),
@@ -4471,7 +4473,7 @@ fn multi_host_router_routes_session_requests_to_owning_host() {
 fn markdown_links_are_clickable_by_label_without_raw_url() {
     let app = sample_app(&["check [index.html](file:///path/to/index.html) now"]);
     let id: SessionId = "ses_test".into();
-    let (lines, links) = build_transcript_lines(&app, &id, 80);
+    let (lines, links, _) = build_transcript_lines(&app, &id, 80);
     let text = lines[0]
         .spans
         .iter()
@@ -5767,7 +5769,7 @@ fn transcript_perf_report() {
         std::hint::black_box(&vis);
 
         let t1 = std::time::Instant::now();
-        let (built_lines, built_links) = crate::draw::build_transcript_lines(&app, &id, width);
+        let (built_lines, built_links, _) = crate::draw::build_transcript_lines(&app, &id, width);
         let elapsed_build = t1.elapsed();
         build_durations.push(elapsed_build);
         std::hint::black_box((&built_lines, &built_links));
@@ -5869,7 +5871,7 @@ fn append_only_incremental_rebuild_matches_cold_rebuild() {
     let cache = app.md_cache.as_ref().unwrap();
 
     // Cold full rebuild
-    let (cold_lines, cold_links) = crate::draw::build_transcript_lines(&app, &id, width);
+    let (cold_lines, cold_links, _) = crate::draw::build_transcript_lines(&app, &id, width);
 
     // Compare lines
     let inc_text = transcript_lines_to_plain(&cache.lines);
@@ -5938,7 +5940,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
 
     // 2. Width change to 60
     crate::draw::update_transcript_cache(&mut app, &id, 60, 60);
-    let (cold_lines_w, cold_links_w) = crate::draw::build_transcript_lines(&app, &id, 60);
+    let (cold_lines_w, cold_links_w, _) = crate::draw::build_transcript_lines(&app, &id, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_w)
@@ -5948,7 +5950,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
     // 3. Raw mode toggle
     app.raw_md = true;
     crate::draw::update_transcript_cache(&mut app, &id, 60, 60);
-    let (cold_lines_raw, _) = crate::draw::build_transcript_lines(&app, &id, 60);
+    let (cold_lines_raw, _, _) = crate::draw::build_transcript_lines(&app, &id, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_raw)
@@ -5958,7 +5960,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
     // 4. show_tools toggle
     app.show_tools = true;
     crate::draw::update_transcript_cache(&mut app, &id, 60, 60);
-    let (cold_lines_tools, _) = crate::draw::build_transcript_lines(&app, &id, 60);
+    let (cold_lines_tools, _, _) = crate::draw::build_transcript_lines(&app, &id, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_tools)
@@ -5968,7 +5970,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
     // 5. show_thoughts toggle
     app.show_thoughts = true;
     crate::draw::update_transcript_cache(&mut app, &id, 60, 60);
-    let (cold_lines_thoughts, _) = crate::draw::build_transcript_lines(&app, &id, 60);
+    let (cold_lines_thoughts, _, _) = crate::draw::build_transcript_lines(&app, &id, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_thoughts)
@@ -5984,7 +5986,7 @@ fn rebuild_on_width_change_session_switch_and_toggles_match_cold_rebuild() {
         VecDeque::from(vec!["hello from ses2".to_string()]),
     );
     crate::draw::update_transcript_cache(&mut app, &id2, 60, 60);
-    let (cold_lines_s2, _) = crate::draw::build_transcript_lines(&app, &id2, 60);
+    let (cold_lines_s2, _, _) = crate::draw::build_transcript_lines(&app, &id2, 60);
     assert_eq!(
         transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines),
         transcript_lines_to_plain(&cold_lines_s2)
@@ -6010,7 +6012,7 @@ fn tool_folding_identical_for_show_tools_false() {
     app.show_tools = false;
     crate::draw::update_transcript_cache(&mut app, &id, width, width as u16);
     let cache_text = transcript_lines_to_plain(&app.md_cache.as_ref().unwrap().lines);
-    let (cold_lines, _) = crate::draw::build_transcript_lines(&app, &id, width);
+    let (cold_lines, _, _) = crate::draw::build_transcript_lines(&app, &id, width);
     let cold_text = transcript_lines_to_plain(&cold_lines);
 
     assert_eq!(cache_text, cold_text);
@@ -14998,6 +15000,7 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
         ertangle_core::Event::PromptDelivered {
             session: "ses_test".into(),
             text: "steer this".into(),
+            new_turn: false,
         },
     );
     app.md_cache = None;
@@ -15040,6 +15043,7 @@ fn send_now_key_command_and_pending_tag() {
         vec![ertangle_core::PendingPrompt {
             text: "wait".into(),
             from: None,
+            sent_ms: None,
         }],
     );
     app.state
@@ -16179,7 +16183,7 @@ fn spacing_is_the_same_streamed_or_at_once() {
                 .or_default()
                 .push_back(line);
             crate::draw::update_transcript_cache(&mut app, &id, 80, 80);
-            let (at_once, _) = crate::draw::build_transcript_lines(&app, &id, 80);
+            let (at_once, _, _) = crate::draw::build_transcript_lines(&app, &id, 80);
             assert_eq!(
                 app.md_cache.as_ref().unwrap().lines,
                 at_once,
@@ -17293,6 +17297,7 @@ fn a_prompt_still_to_be_delivered_names_its_sender_by_title() {
         vec![ertangle_core::PendingPrompt {
             from: Some("ses_boss".into()),
             text: "hurry".into(),
+            sent_ms: None,
         }],
     );
     let id: SessionId = "ses_test".into();

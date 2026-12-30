@@ -1082,7 +1082,12 @@ impl Shared {
                 code,
             },
             // Agents echo every message they take; only one that ends a pending prompt is logged.
-            AgentEvent::PromptTaken(text) => {
+            taken @ (AgentEvent::PromptTaken(_) | AgentEvent::TurnPromptTaken(_)) => {
+                let new_turn = matches!(taken, AgentEvent::TurnPromptTaken(_));
+                let (AgentEvent::PromptTaken(text) | AgentEvent::TurnPromptTaken(text)) = taken
+                else {
+                    return;
+                };
                 let ends_pending = lock(&self.inner)
                     .state
                     .pending_prompts
@@ -1094,6 +1099,7 @@ impl Shared {
                 Event::PromptDelivered {
                     session: sid.clone(),
                     text,
+                    new_turn,
                 }
             }
         };

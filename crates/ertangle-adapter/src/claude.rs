@@ -43,6 +43,8 @@ struct TurnQueueState {
     send_now_active: bool,
     /// An interrupt was requested and the turn it ends has not reported its `result` yet.
     interrupting: bool,
+    /// A turn ended with messages still unread: the next one taken starts a turn of its own.
+    next_opens_turn: bool,
 }
 
 impl TurnQueueState {
@@ -83,6 +85,7 @@ impl TurnQueueState {
     }
 
     fn on_cancel(&mut self) {
+        self.next_opens_turn = false;
         self.unread.clear();
         self.send_now_active = false;
         self.interrupting = true;
@@ -101,6 +104,12 @@ impl TurnQueueState {
 
     /// A turn ended. Returns whether the session is idle now.
     fn on_result(&mut self, is_interrupt: bool, is_error: bool) -> bool {
+        let is_idle = self.end_turn(is_interrupt, is_error);
+        self.next_opens_turn = !is_idle && !self.unread.is_empty();
+        is_idle
+    }
+
+    fn end_turn(&mut self, is_interrupt: bool, is_error: bool) -> bool {
         self.interrupting = false;
         if is_error && !is_interrupt {
             self.unread.clear();
@@ -413,18 +422,21 @@ impl Conn {
                 self.emit_command_output(&out);
             }
             UserLine::Taken(text) => {
-                let taken = self
-                    .turn_queue
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .on_taken(&text);
+                let (mut taken, mut opens_turn) = {
+                    let mut queue = self.turn_queue.lock().unwrap_or_else(|e| e.into_inner());
+                    let taken = queue.on_taken(&text);
+                    (taken, std::mem::take(&mut queue.next_opens_turn))
+                };
                 // One event per prompt: a replay that joins several must settle every pending row.
-                if taken.len() > 1 {
-                    for t in taken {
-                        self.emit(AgentEvent::PromptTaken(t));
-                    }
-                } else {
-                    self.emit(AgentEvent::PromptTaken(text));
+                if taken.len() <= 1 {
+                    taken = vec![text];
+                }
+                for t in taken {
+                    self.emit(if std::mem::take(&mut opens_turn) {
+                        AgentEvent::TurnPromptTaken(t)
+                    } else {
+                        AgentEvent::PromptTaken(t)
+                    });
                 }
                 self.set_status(SessionStatus::Busy);
             }
@@ -1551,6 +1563,22 @@ mod tests {
         assert!(!q.on_result(true, true));
         q.on_taken("a");
         assert!(q.on_send_now(), "b can still be hurried later");
+    }
+
+    #[test]
+    fn a_message_left_unread_by_a_turn_starts_the_next_one() {
+        let mut q = TurnQueueState::default();
+        q.on_send("a");
+        assert_eq!(q.on_taken("a"), ["a"]);
+        assert!(!q.next_opens_turn);
+        q.on_send("b");
+        assert!(q.on_send_now());
+        assert!(!q.on_result(true, false));
+        assert!(q.next_opens_turn);
+        q.next_opens_turn = false;
+        assert_eq!(q.on_taken("b"), ["b"]);
+        assert!(q.on_result(false, false));
+        assert!(!q.next_opens_turn);
     }
 
     #[test]

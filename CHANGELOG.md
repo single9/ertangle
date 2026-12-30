@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui)* Show when each prompt was sent and how long its turn took, at the right edge of its first row. `tui.prompt_times` turns it off
 - Name a session without a label after its first prompt, so sessions are easy to tell apart: the first line at once, then the title the agent gives it (Claude, Codex and ACP agents). The label stays the address for commands and mentions, and `sessions.auto_title` turns it off
 - Show what each agent `/` command does, with its argument hint, for Claude and ACP agents
 - *(tui)* Show the projects as tabs of equal width, with the current one raised and the state marks at a fixed place. Tall screens get a blank row above them

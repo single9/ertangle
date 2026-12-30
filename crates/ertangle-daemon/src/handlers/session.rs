@@ -1367,6 +1367,7 @@ pub(crate) fn send_prompt(
                 shared.emit(Event::PromptDelivered {
                     session: sid.clone(),
                     text: shown,
+                    new_turn: false,
                 });
             }
             shared.emit(Event::Output {

@@ -224,6 +224,16 @@ A drag copy in the transcript follows the selection:
 
 Every copy goes to the terminal through OSC 52, so the terminal can show its own notice. Outside SSH, `pbcopy`, `wl-copy`, `xclip` or `xsel` copies it as well. Very long text is sent to the terminal only when none of these tools works.
 
+#### Prompt times
+
+The first row of each prompt shows, at its right edge, when it was sent and how long its turn took: `14:32 · 3m12s`. This covers your prompts, prompts from other agents and agent commands.
+
+- The time is when you sent the prompt, also for a prompt that had to wait. A time from another day has its date (`12/30 14:32`).
+- The duration runs from when the agent starts on the prompt to the end of the turn, including waits for approval. It appears when the turn ends and is left out under one second. Background commands and workers that go on afterwards do not count.
+- When several prompts share a turn, only the first has a duration.
+- A narrow pane drops the duration first, then the time. The raw view (`t`) has no times, and copying never includes them.
+- Turn it off with **Show prompt times** in Settings (`tui.prompt_times`). The change applies at once.
+
 ### Prompt Input & Queuing
 
 | Key / Syntax | Description |

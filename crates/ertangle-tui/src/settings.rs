@@ -409,6 +409,7 @@ pub(crate) enum Item {
     TuiLayout,
     TuiNotifyCommand,
     TuiNotifyMinTurn,
+    TuiPromptTimes,
     WebAcceptMasterToken,
     XHostName,
     XHostAllowPairing,
@@ -421,7 +422,7 @@ pub(crate) enum Item {
     PlaybookDescription(usize),
 }
 
-pub(crate) const ITEMS: [Item; 133] = [
+pub(crate) const ITEMS: [Item; 134] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -554,6 +555,7 @@ pub(crate) const ITEMS: [Item; 133] = [
     Item::List(ListKey::Notify),
     Item::TuiNotifyCommand,
     Item::TuiNotifyMinTurn,
+    Item::TuiPromptTimes,
     Item::List(ListKey::HiddenProjects),
 ];
 
@@ -892,6 +894,7 @@ impl Item {
             | Item::TuiLayout
             | Item::TuiNotifyCommand
             | Item::TuiNotifyMinTurn
+            | Item::TuiPromptTimes
             | Item::List(ListKey::ThemeColors | ListKey::Notify | ListKey::HiddenProjects) => 8,
         }
     }
@@ -1059,6 +1062,7 @@ impl Item {
             Item::List(ListKey::Notify) => tr!("通知方式"),
             Item::TuiNotifyCommand => tr!("通知指令"),
             Item::TuiNotifyMinTurn => tr!("完成通知的最短回合秒數"),
+            Item::TuiPromptTimes => tr!("顯示 prompt 時間"),
             Item::List(ListKey::HiddenProjects) => tr!("隱藏的專案"),
             Item::TrustProject => tr!("信任此專案"),
             Item::List(ListKey::TrustedProjects) => tr!("信任的專案"),
@@ -1233,6 +1237,7 @@ impl Item {
             Item::TuiLayout => c.tui.layout.clone().unwrap_or_default(),
             Item::TuiNotifyCommand => c.tui.notify_command.clone().unwrap_or_default(),
             Item::TuiNotifyMinTurn => number_or_unset(c.tui.notify_min_turn_secs),
+            Item::TuiPromptTimes => on_off(c.tui.prompt_times.unwrap_or(true)),
             Item::WebAcceptMasterToken => on_off(c.web.accept_master_token.unwrap_or(true)),
             Item::XHostName => c.cross_host.host_name.clone().unwrap_or_default(),
             Item::XHostAllowPairing => on_off(c.cross_host.allow_unauthenticated_pairing()),
@@ -1355,6 +1360,7 @@ impl Item {
             | Item::TokenHints
             | Item::AutoResume
             | Item::ResumeAfterQuota
+            | Item::TuiPromptTimes
             | Item::AutoTitle
             | Item::AutoCompact
             | Item::AutoCompactMidTurn
@@ -1645,6 +1651,7 @@ impl Item {
             ),
             Item::TuiNotifyCommand => tr!("tui.notify_command：tui.notify 含 command 時以 shell 執行的指令，內容在環境變數 ERTANGLE_NOTIFY_TEXT。下次啟動 TUI 生效。僅限全域。"),
             Item::TuiNotifyMinTurn => tr!("tui.notify_min_turn_secs：回合短於此秒數時不發出完成通知。下次啟動 TUI 生效。"),
+            Item::TuiPromptTimes => tr!("tui.prompt_times：在每則 prompt 第一列右側顯示送出時間與該回合花費的時間。立即生效。"),
             Item::List(ListKey::HiddenProjects) => tr!(
                 "tui.hidden_projects：不顯示在專案選擇器的專案路徑。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除即可重新顯示。僅限全域。"
             ),
@@ -1882,6 +1889,7 @@ impl Item {
                 | Item::AutoResume
                 | Item::ResumeAfterQuota
                 | Item::AutoTitle
+                | Item::TuiPromptTimes
                 | Item::AutoCompact
                 | Item::AutoCompactMidTurn
                 | Item::SharedCargoTarget
@@ -1967,6 +1975,7 @@ impl Item {
             Item::List(ListKey::Notify) => l.tui.notify.is_some(),
             Item::TuiLayout => l.tui.layout.is_some(),
             Item::TuiNotifyMinTurn => l.tui.notify_min_turn_secs.is_some(),
+            Item::TuiPromptTimes => l.tui.prompt_times.is_some(),
             Item::PlaybookEnabled(n) => l
                 .playbooks
                 .get(&s.playbook_name(n))
@@ -2174,6 +2183,7 @@ impl Item {
             Item::TuiLayout => (&["tui"], "layout"),
             Item::TuiNotifyCommand => (&["tui"], "notify_command"),
             Item::TuiNotifyMinTurn => (&["tui"], "notify_min_turn_secs"),
+            Item::TuiPromptTimes => (&["tui"], "prompt_times"),
             Item::WebAcceptMasterToken => (&["web"], "accept_master_token"),
             Item::XHostName => (&["cross_host"], "host_name"),
             Item::XHostAllowPairing => (&["cross_host"], "allow_unauthenticated_pairing"),
@@ -3439,6 +3449,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::TuiNotifyCommand | Item::XHostName => return,
         Item::PlaybookEnabled(_) | Item::PlaybookDescription(_) => return,
         Item::TuiLayout => (&["tui"], "layout"),
+        Item::TuiPromptTimes => (&["tui"], "prompt_times"),
         Item::WebAcceptMasterToken => (&["web"], "accept_master_token"),
         Item::XHostAllowPairing => (&["cross_host"], "allow_unauthenticated_pairing"),
         Item::DefaultMaxAgentPermission => (&["defaults"], "max_agent_permission"),
@@ -3493,6 +3504,11 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
             s.reload_configs();
             if item == Item::UpdateCheck {
                 app.upgrader.recheck_releases();
+                app.status = tr!("已儲存到 {path}", path = path.display());
+                return;
+            }
+            if item == Item::TuiPromptTimes {
+                app.prompt_times = s.project_cfg().tui.prompt_times.unwrap_or(true);
                 app.status = tr!("已儲存到 {path}", path = path.display());
                 return;
             }
@@ -5095,6 +5111,16 @@ mod tests {
         let s = app.settings.as_ref().unwrap();
         assert!(!s.item().unwrap().is_project_overridden(s));
         assert!(Config::load_file(&path).playbooks()["tdd-pair"].is_enabled());
+    }
+
+    #[test]
+    fn the_prompt_time_switch_takes_effect_at_once() {
+        let dir = ertangle_test_support::temp_dir("settings-prompt-times");
+        let (mut app, path) = app_with_settings(&dir, Item::TuiPromptTimes);
+        assert!(app.prompt_times);
+        apply_value(&mut app, None, "off".to_string());
+        assert_eq!(Config::load_file(&path).tui.prompt_times, Some(false));
+        assert!(!app.prompt_times);
     }
 
     #[test]

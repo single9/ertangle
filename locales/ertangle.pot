@@ -7758,7 +7758,7 @@ msgstr ""
 msgid "清單裡沒有：{value}"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path}"
 msgstr ""
 
@@ -8327,6 +8327,10 @@ msgid "完成通知的最短回合秒數"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "顯示 prompt 時間"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "隱藏的專案"
 msgstr ""
 
@@ -8524,6 +8528,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "tui.notify_min_turn_secs：回合短於此秒數時不發出完成通知。下次啟動 TUI 生效。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "tui.prompt_times：在每則 prompt 第一列右側顯示送出時間與該回合花費的時間。立即生效。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

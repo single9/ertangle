@@ -153,7 +153,7 @@ pub(crate) fn loggable(state: &State) -> State {
         if let Some(s) = state.sessions.get_mut(sid) {
             s.title = None;
         }
-        state.transcripts.remove(sid);
+        state.remove_transcript(sid);
         state.checkpoints.remove(sid);
         state.queues.remove(sid);
         state.pending_prompts.remove(sid);

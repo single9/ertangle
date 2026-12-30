@@ -248,6 +248,7 @@ fn fenced_command_output_streamed_is_the_same_as_at_once() {
                 airy: app.airy,
                 above: crate::draw::Above::default(),
                 names: &crate::draw::sender_names(&app),
+                stamps: &Default::default(),
             },
             &app.theme,
         );
@@ -354,4 +355,236 @@ fn command_output_that_looks_like_a_prompt_is_copied_as_printed() {
     assert_eq!(copy(&mut app, "make", "make"), "make");
     app.selection = Some(((0, 0), (0, 3)));
     assert_eq!(selection_text(&app), "❯");
+}
+
+mod prompt_times {
+    use super::*;
+    use ertangle_core::{Event, Record, COMMAND_PROMPT_MARK};
+    use jiff::tz::TimeZone;
+    use jiff::Timestamp;
+
+    fn apply(app: &mut App, ts: u64, event: Event) {
+        let seq = app.state.seq + 1;
+        app.state.apply(&Record { seq, ts, event });
+    }
+
+    fn prompt(app: &mut App, ts: u64, text: &str) {
+        let event = Event::UserPrompt {
+            session: "ses_test".into(),
+            text: text.into(),
+            from: None,
+            pending: false,
+        };
+        apply(app, ts, event);
+    }
+
+    fn status(app: &mut App, ts: u64, status: SessionStatus) {
+        let session = "ses_test".into();
+        apply(app, ts, Event::SessionStatus { session, status });
+    }
+
+    /// A turn started by `text` at `sent` that has run for `took` ms, if it ended.
+    fn turn(text: &str, sent: u64, took: Option<u64>, width: u16) -> App {
+        let mut app = drawn(&[], width);
+        prompt(&mut app, sent, text);
+        status(&mut app, sent, SessionStatus::Busy);
+        if let Some(took) = took {
+            status(&mut app, sent + took, SessionStatus::Idle);
+        }
+        app
+    }
+
+    fn draw(app: &mut App, width: u16) -> String {
+        let (term, _) = render_size(app, width, 40);
+        let buf = term.backend().buffer();
+        let rows = (0..buf.area.height).map(|y| {
+            let cells = (0..buf.area.width).map(|x| buf[(x, y)].symbol());
+            cells.collect::<String>()
+        });
+        rows.collect::<Vec<_>>().join("\n")
+    }
+
+    fn screen(app: &mut App, width: u16) -> String {
+        app.md_cache = None;
+        app.grid_cache.clear();
+        draw(app, width)
+    }
+
+    /// The row of the screen that holds `needle`.
+    fn row(screen: &str, needle: &str) -> String {
+        let row = screen.lines().find(|row| row.contains(needle));
+        row.expect(needle).to_string()
+    }
+
+    fn formatted(ms: u64, format: &str) -> String {
+        let at = Timestamp::from_millisecond(i64::try_from(ms).unwrap()).unwrap();
+        at.to_zoned_datetime(TimeZone::system())
+            .strftime(format)
+            .to_string()
+    }
+
+    fn now() -> u64 {
+        ertangle_core::now_millis()
+    }
+
+    #[test]
+    fn a_running_turn_shows_the_time_and_a_finished_one_the_duration() {
+        let sent = now();
+        let clock = formatted(sent, "%H:%M");
+        let mut app = turn("fix it", sent, None, 120);
+        let shown = row(&screen(&mut app, 120), "fix it");
+        assert!(shown.contains(&clock) && !shown.contains('·'), "{shown}");
+
+        let cached = app.md_cache.as_ref().unwrap().lines.clone();
+        status(&mut app, sent + 192_000, SessionStatus::Idle);
+        // Painted over the cached rows: no rebuild is needed.
+        let shown = row(&draw(&mut app, 120), "fix it");
+        assert!(shown.contains(&format!("{clock} · 3m12s")), "{shown}");
+        assert_eq!(app.md_cache.as_ref().unwrap().lines, cached);
+    }
+
+    #[test]
+    fn under_a_second_has_no_duration_and_another_day_has_its_date() {
+        let sent = now() - 2 * 86_400_000;
+        let mut app = turn("old one", sent, Some(400), 120);
+        let shown = row(&screen(&mut app, 120), "old one");
+        assert!(shown.contains(&formatted(sent, "%m/%d %H:%M")), "{shown}");
+        assert!(!shown.contains('·'), "{shown}");
+    }
+
+    #[test]
+    fn a_new_day_lays_the_cached_rows_out_again() {
+        let mut app = turn("hello", now(), None, 120);
+        let _ = screen(&mut app, 120);
+        let cache = app.md_cache.as_mut().unwrap();
+        let today = cache.day.expect("day");
+        cache.day = Some(today.yesterday().expect("date"));
+        cache.lines.clear();
+        let _ = draw(&mut app, 120);
+        let cache = app.md_cache.as_ref().unwrap();
+        assert_eq!(cache.day, Some(today));
+        assert!(!cache.lines.is_empty());
+    }
+
+    #[test]
+    fn a_prompt_in_the_cached_prefix_gets_its_duration() {
+        let sent = now();
+        let mut app = turn("first", sent, None, 120);
+        for i in 0..80 {
+            let event = Event::Output {
+                session: "ses_test".into(),
+                text: format!("reply {i}\n\n"),
+            };
+            apply(&mut app, sent, event);
+        }
+        let _ = screen(&mut app, 120);
+        assert!(app.md_cache.as_ref().unwrap().prefix_raw_len > 1);
+        status(&mut app, sent + 48_000, SessionStatus::Idle);
+        app.transcript_scroll = Some(0);
+        let shown = row(&draw(&mut app, 120), "first");
+        assert!(shown.contains("· 48s"), "{shown}");
+    }
+
+    #[test]
+    fn wrapped_and_wide_prompts_never_reach_the_time() {
+        let sent = now();
+        let clock = formatted(sent, "%H:%M");
+        for text in ["word ".repeat(60), "中文提示詞".repeat(30)] {
+            for width in [100, 120] {
+                let mut app = turn(&text, sent, Some(3_900_000), width);
+                let _ = screen(&mut app, width);
+                let cache = app.md_cache.as_ref().unwrap();
+                let first = crate::logical::plain_text(&cache.lines[0]);
+                let stamp = cache.row_meta[0].stamp.expect("stamp");
+                let inner = usize::from(cache.width) - 2;
+                assert!(
+                    crate::columns::width(&first) + stamp.reserve <= inner,
+                    "{first}"
+                );
+                let painted = crate::draw::paint_stamp(
+                    &app,
+                    Some("ses_test"),
+                    cache.lines[0].clone(),
+                    cache.row_meta.first(),
+                    inner,
+                );
+                assert_eq!(painted.width(), inner);
+                let painted = crate::logical::plain_text(&painted);
+                assert!(
+                    painted.ends_with(&format!("  {clock} · 1h05m")),
+                    "{painted}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_pane_drops_the_duration_first_and_then_the_time() {
+        let sent = now();
+        let mut shown = Vec::new();
+        for room in [80, 36, 20] {
+            let app = turn("hi", sent, Some(48_000), 120);
+            let buf = &app.state.transcripts["ses_test"];
+            let log = app.state.prompt_logs.get("ses_test");
+            let stamps = crate::prompt_time::Stamps::new(buf, 0, log, room, now());
+            shown.push(stamps.of(&buf[0]).map(|s| s.reserve));
+        }
+        assert_eq!(shown, [Some(16), Some(7), None]);
+    }
+
+    #[test]
+    fn the_switch_and_the_raw_view_leave_times_out() {
+        let sent = now();
+        let clock = formatted(sent, "%H:%M");
+        let mut app = turn("plain", sent, Some(48_000), 120);
+        app.prompt_times = false;
+        assert!(!row(&screen(&mut app, 120), "plain").contains(&clock));
+        assert!(app.md_cache.as_ref().unwrap().row_meta[0].stamp.is_none());
+        app.prompt_times = true;
+        app.raw_md = true;
+        assert!(!row(&screen(&mut app, 120), "plain").contains(&clock));
+    }
+
+    #[test]
+    fn the_time_is_never_copied_and_the_whole_prompt_stays_whole() {
+        let sent = now();
+        let mut app = turn("ask **this**", sent, Some(48_000), 120);
+        let _ = screen(&mut app, 120);
+        assert_eq!(copy_all(&mut app), "ask **this**");
+    }
+
+    #[test]
+    fn links_in_a_prompt_with_a_time_keep_their_place() {
+        let sent = now();
+        let text = format!("{}see [end](https://example.com/x)", "word ".repeat(30));
+        let mut app = turn(&text, sent, Some(48_000), 100);
+        let _ = screen(&mut app, 100);
+        let (row, col) = at(&app, "end");
+        let links = &app.md_cache.as_ref().unwrap().links;
+        assert!(links.iter().any(|l| l.line == row && l.col_start == col));
+    }
+
+    #[test]
+    fn commands_and_other_agents_have_times_too() {
+        let sent = now();
+        let clock = formatted(sent, "%H:%M");
+        let mut app = drawn(&[], 120);
+        app.state
+            .sessions
+            .get_mut("ses_test")
+            .unwrap()
+            .slash_commands = vec!["compact".into()];
+        prompt(&mut app, sent, "/compact");
+        let event = Event::UserPrompt {
+            session: "ses_test".into(),
+            text: "look".into(),
+            from: Some("reviewer".into()),
+            pending: false,
+        };
+        apply(&mut app, sent, event);
+        assert!(app.state.transcripts["ses_test"][0].starts_with(COMMAND_PROMPT_MARK));
+        let shown = screen(&mut app, 120);
+        assert!(row(&shown, "/compact").contains(&clock), "{shown}");
+        assert!(row(&shown, "look").contains(&clock), "{shown}");
+    }
 }

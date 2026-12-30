@@ -41,6 +41,7 @@ mod passthrough;
 mod paths;
 mod preview;
 mod project;
+mod prompt_time;
 mod ps;
 mod quota;
 mod quota_note;

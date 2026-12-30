@@ -118,6 +118,7 @@ impl PendingInputs {
                 || ertangle_core::PendingPrompt {
                     text: t.clone(),
                     from: None,
+                    sent_ms: None,
                 }
                 .matches(echoed)
         }) {
@@ -300,6 +301,8 @@ struct Conn {
     last_error: Mutex<Option<String>>,
     /// Unread prompts and `send_now` state across `turn/interrupt`.
     pending_inputs: Mutex<PendingInputs>,
+    /// A turn ended and its unread prompts were sent again: the next one taken starts a turn.
+    next_opens_turn: std::sync::atomic::AtomicBool,
     /// Runtime switched model/effort; included in every `turn/start`.
     overrides: Mutex<(Option<String>, Option<String>)>,
     tx: Sender<AgentEvent>,
@@ -536,6 +539,8 @@ impl Conn {
                     .unwrap_or_else(|e| e.into_inner())
                     .on_turn_completed(failed);
                 if !to_resend.is_empty() {
+                    self.next_opens_turn
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                     let conn = Arc::clone(self);
                     std::thread::spawn(move || {
                         for (text, atts) in to_resend {
@@ -648,7 +653,14 @@ impl Conn {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .on_echo(&text);
-                self.emit(AgentEvent::PromptTaken(text));
+                let opens_turn = self
+                    .next_opens_turn
+                    .swap(false, std::sync::atomic::Ordering::SeqCst);
+                self.emit(if opens_turn {
+                    AgentEvent::TurnPromptTaken(text)
+                } else {
+                    AgentEvent::PromptTaken(text)
+                });
             }
             "commandExecution" => {
                 self.flush_stream();
@@ -1182,6 +1194,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         stream: Mutex::new(StreamBuf::default()),
         last_error: Mutex::new(None),
         pending_inputs: Mutex::new(PendingInputs::default()),
+        next_opens_turn: std::sync::atomic::AtomicBool::new(false),
         overrides: Mutex::new((None, None)),
         tx: tx.clone(),
     });

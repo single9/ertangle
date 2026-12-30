@@ -320,6 +320,8 @@ pub(crate) struct MdCache {
     pub(crate) filter: TranscriptFilter,
     /// Sender names it was rendered with.
     pub(crate) names: crate::draw::SenderNames,
+    /// The date the room for prompt times was laid out on; `None` without them.
+    pub(crate) day: Option<jiff::civil::Date>,
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) links: Vec<crate::markdown::LinkTarget>,
     pub(crate) row_meta: Vec<crate::markdown::WrapRowMeta>,
@@ -407,7 +409,9 @@ pub(crate) struct GridCellCache {
     pub(crate) raw: bool,
     pub(crate) filter: TranscriptFilter,
     pub(crate) active_tools_len: usize,
+    pub(crate) day: Option<jiff::civil::Date>,
     pub(crate) lines: Vec<ratatui::text::Line<'static>>,
+    pub(crate) row_meta: Vec<crate::markdown::WrapRowMeta>,
 }
 
 /// Default question picker arm delay: long enough to swallow an IME commit burst,
@@ -518,6 +522,8 @@ pub(crate) struct App {
     pub(crate) transcript_total: usize,
     /// Whether to show transcript as raw text (without Markdown rendering).
     pub(crate) raw_md: bool,
+    /// `[tui].prompt_times`: show when each prompt was sent and how long its turn took.
+    pub(crate) prompt_times: bool,
     /// Whether to show agent thought lines (`💭`). Hidden by default to avoid long thoughts slowing rendering.
     pub(crate) show_thoughts: bool,
     /// Expand every tool call; by default consecutive tool lines are collapsed into one.
@@ -853,6 +859,7 @@ impl App {
             transcript_viewport: 0,
             transcript_total: 0,
             raw_md: false,
+            prompt_times: cfg.tui.prompt_times.unwrap_or(true),
             show_thoughts: false,
             show_tools: false,
             show_long: false,

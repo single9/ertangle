@@ -72,6 +72,8 @@ pub enum AgentEvent {
     /// The agent took a user message it was sent (its own echo of the text). Lets a prompt sent
     /// while the agent was busy stop showing as pending exactly when the agent reads it.
     PromptTaken(String),
+    /// Like [`Self::PromptTaken`], when the agent finished its earlier turn first and stayed busy.
+    TurnPromptTaken(String),
     /// Process exited.
     Exited(Option<i32>),
 }

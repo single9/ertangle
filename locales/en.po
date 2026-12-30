@@ -8385,6 +8385,10 @@ msgid "完成通知的最短回合秒數"
 msgstr "Min. turn seconds to notify"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "顯示 prompt 時間"
+msgstr "Show prompt times"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "隱藏的專案"
 msgstr "Hidden projects"
 
@@ -8583,6 +8587,10 @@ msgstr "tui.notify_command: shell command run when tui.notify includes command; 
 #: crates/ertangle-tui/src/settings.rs
 msgid "tui.notify_min_turn_secs：回合短於此秒數時不發出完成通知。下次啟動 TUI 生效。"
 msgstr "tui.notify_min_turn_secs: turns shorter than this many seconds send no done notification. Applies at the next TUI start."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "tui.prompt_times：在每則 prompt 第一列右側顯示送出時間與該回合花費的時間。立即生效。"
+msgstr "tui.prompt_times: show at the right of the first row of each prompt when it was sent and how long its turn took. Applies at once."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "tui.hidden_projects：不顯示在專案選擇器的專案路徑。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除即可重新顯示。僅限全域。"

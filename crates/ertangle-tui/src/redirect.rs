@@ -162,7 +162,7 @@ fn without_agent_lines(app: &App, shown: &str) -> Option<String> {
 /// Keep `joined` up to date with an event that is about to be applied to `state`.
 pub(crate) fn track_joined_turns(joined: &mut HashSet<SessionId>, state: &State, event: &Event) {
     match event {
-        Event::PromptDelivered { session, text } => {
+        Event::PromptDelivered { session, text, .. } => {
             let is_pending = state
                 .pending_prompts
                 .get(session)
@@ -646,6 +646,7 @@ mod tests {
         let pending = |text: &str, from: Option<&str>| PendingPrompt {
             text: text.into(),
             from: from.map(str::to_string),
+            sent_ms: None,
         };
         app.state.pending_prompts.insert(
             "ses_test".into(),
@@ -726,6 +727,7 @@ mod tests {
             vec![PendingPrompt {
                 text: "wrong".into(),
                 from: None,
+                sent_ms: None,
             }],
         );
         apply(
@@ -733,6 +735,7 @@ mod tests {
             Event::PromptDelivered {
                 session: "ses_test".into(),
                 text: "wrong".into(),
+                new_turn: false,
             },
         );
         assert!(move_to_first(&mut app).is_empty());

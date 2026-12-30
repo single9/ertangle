@@ -109,6 +109,8 @@ enum AfterTurn {
 enum LineStep {
     /// This prompt's `session/prompt` is going out now.
     Taken(String),
+    /// The same for a prompt that waited for the turn before it to end.
+    NextTurn(String),
     /// Every prompt has finished: the session is idle.
     Idle,
     /// The last turn hit a usage limit.
@@ -182,7 +184,7 @@ fn drive_prompt_line(
         let mut guard = line.lock().unwrap_or_else(|e| e.into_inner());
         match guard.finish(&end) {
             AfterTurn::Next(next) => {
-                out(LineStep::Taken(next.0.clone()));
+                out(LineStep::NextTurn(next.0.clone()));
                 drop(guard);
                 current = next;
             }
@@ -1660,6 +1662,7 @@ fn run_prompt(conn: &Arc<Conn>, text: &str, atts: &[ertangle_core::Attachment]) 
 fn line_step(conn: &Conn, step: LineStep) {
     match step {
         LineStep::Taken(text) => conn.emit(AgentEvent::PromptTaken(text)),
+        LineStep::NextTurn(text) => conn.emit(AgentEvent::TurnPromptTaken(text)),
         LineStep::Idle => conn.emit(AgentEvent::Status(SessionStatus::Idle)),
         LineStep::Limited(detail) => conn.emit(AgentEvent::Limited(detail)),
         LineStep::Dropped(n) => {
@@ -4109,12 +4112,16 @@ mod prompt_line_tests {
         LineStep::Taken(t.into())
     }
 
+    fn next(t: &str) -> LineStep {
+        LineStep::NextTurn(t.into())
+    }
+
     #[test]
     fn queued_prompts_drain_with_one_idle_at_the_end() {
         let (sent, steps) = drive(&[], &["b", "c"], None);
         assert_eq!(sent, ["a", "b", "c"]);
         // No Idle between the turns; each prompt is reported as taken when it goes out.
-        assert_eq!(steps, [taken("a"), taken("b"), taken("c"), LineStep::Idle]);
+        assert_eq!(steps, [taken("a"), next("b"), next("c"), LineStep::Idle]);
     }
 
     #[test]
@@ -4128,7 +4135,7 @@ mod prompt_line_tests {
     fn a_plain_failure_goes_on_with_the_next_prompt() {
         let (sent, steps) = drive(&[TurnEnd::Failed], &["b"], None);
         assert_eq!(sent, ["a", "b"]);
-        assert_eq!(steps, [taken("a"), taken("b"), LineStep::Idle]);
+        assert_eq!(steps, [taken("a"), next("b"), LineStep::Idle]);
     }
 
     #[test]
@@ -4157,7 +4164,7 @@ mod prompt_line_tests {
         // Interrupting without `PromptLine::cancel()` (i.e. `send_now`) lets waiting prompts run in order.
         let (sent, steps) = drive(&[TurnEnd::Done], &["b", "c"], None);
         assert_eq!(sent, ["a", "b", "c"]);
-        assert_eq!(steps, [taken("a"), taken("b"), taken("c"), LineStep::Idle]);
+        assert_eq!(steps, [taken("a"), next("b"), next("c"), LineStep::Idle]);
     }
 
     #[test]

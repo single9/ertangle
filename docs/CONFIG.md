@@ -18,6 +18,7 @@ theme = "mint"                    # Global only: TUI theme preset or custom them
 notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # Turns shorter than this threshold do not notify
+prompt_times = true               # Show when each prompt was sent and how long its turn took
 hidden_projects = []              # Global only: project paths hidden from the TUI project picker (managed via Ctrl-D / Delete)
 
 # [tui.theme_colors]              # Global only: per-token color overrides (applied after preset/file)

@@ -429,6 +429,7 @@ mod tests {
             .push(ertangle_core::PendingPrompt {
                 text: "also add tests".into(),
                 from: None,
+                sent_ms: None,
             });
         let s = sess();
         let b = build_handoff_brief(&st, &s, "", None, &[], &s.role, s.parent.as_deref(), &[]);
