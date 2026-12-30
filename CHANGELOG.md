@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - Show what each agent `/` command does, with its argument hint, for Claude and ACP agents
 - *(tui)* Show the projects as tabs of equal width, with the current one raised and the state marks at a fixed place. Tall screens get a blank row above them
 - *(tui)* Draw tree lines from each session to its workers in the sidebar, with a little more room around the trees and before the text
+- *(tui)* Name the sender of a prompt in the transcript as the sidebar does, by its title when it has no label of its own
 - *(tui)* Pick an agent `/` command with the keyboard. The list scrolls, matches anywhere in the name and ignores case, and `Enter` on a half-typed name completes it instead of sending it
 - *(tui)* Move a prompt typed in the wrong session to another one with `Ctrl-T`, `:move` or `Space m v`. A prompt that was already sent is taken back when possible: removed from the queue, or its turn interrupted (T235)
 - *(tui)* Show the project and session that will receive the text at the start of the input box title (T235)
@@ -26,6 +27,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- *(tui)* Line up the input box, the status line and the command line with the project tabs and the sidebar, and show project names in the sidebar as coloured text instead of a fill that looked like a waiting project
 - *(tui)* Colour the context usage in the transcript title yellow from 80% and red from 92%, as the help says
 - *(xhost)* Retry a host that refuses the connection, for example because it disabled this one, every 10 minutes at most instead of every 30 seconds, and say so in the error. The refusing host now records which host it was, once per hour
 - *(bus)* Remind a session of messages that arrived while it was starting, waiting for its user, over its budget, out of quota or had queued prompts, or just before a failed turn or a quota wait. They were never announced before (T236)

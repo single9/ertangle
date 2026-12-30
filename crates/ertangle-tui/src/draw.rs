@@ -1,5 +1,7 @@
 //! All rendering functions (layout, header, sessions, transcript, diff, bus, input box).
 
+use std::borrow::Cow;
+
 use super::*;
 use tr::tr;
 
@@ -2509,7 +2511,6 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     // In the host-grouped sidebar the host header replaces the per-row `[host]` tag; only
     // ended sessions (listed below the shared fold header, outside their host group) keep it.
     let live_count = app.live_visible_count();
-    let mut chips: Vec<Option<ProjectChip>> = Vec::with_capacity(sessions.len());
     let session_items: Vec<ListItem> = sessions
         .iter()
         .enumerate()
@@ -2532,9 +2533,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 ));
                 push_span(&mut spans, &mut used, "│", Style::default().fg(guide_color));
             }
-            // A row's chip is that of the top of its tree: the children leave the same room, so
-            // the tree line runs under the parent's state glyph.
-            let chip_text = sessions.get(node.root).and_then(|(_, root)| {
+            // The project is named at the top of a tree: the children leave the same room, so the
+            // tree line runs under the parent's state glyph.
+            let project = sessions.get(node.root).and_then(|(_, root)| {
                 let ungrouped = !(multi_host && node.root < live_count);
                 (show_project && ungrouped).then(|| {
                     let name = project_name(root.project_root(), &roots);
@@ -2544,20 +2545,10 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     )
                 })
             });
-            let mut chip = None;
-            match chip_text {
-                Some((text, fill)) if node.depth == 0 => {
-                    let start = used;
-                    push_span(
-                        &mut spans,
-                        &mut used,
-                        text,
-                        Style::default().fg(theme.badge_fg(fill)).bg(fill),
-                    );
-                    chip = Some(ProjectChip {
-                        columns: start..used,
-                        fill,
-                    });
+            match project {
+                // Text only: a fill would read as a project waiting for the user.
+                Some((text, color)) if node.depth == 0 => {
+                    push_span(&mut spans, &mut used, text, Style::default().fg(color));
                 }
                 Some((text, _)) => {
                     let blank = " ".repeat(text.width());
@@ -2566,7 +2557,6 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 None => {}
             }
             push_span(&mut spans, &mut used, node.prefix, dim);
-            chips.push(chip);
             let glyph = if s.status == SessionStatus::Busy {
                 spinner_frame()
             } else {
@@ -2646,45 +2636,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         })
         .collect();
 
-    draw_session_rows(f, area, app, &rows, session_items, &chips);
-}
-
-/// The filled project name of a Sessions row, as columns from the start of the row.
-struct ProjectChip {
-    columns: std::ops::Range<usize>,
-    fill: Color,
-}
-
-/// The selection style covers the whole row, so put the colours of the selected row's chip back:
-/// its text colour is chosen for its fill and can be invisible on the selection tint.
-fn restore_selected_chip(
-    f: &mut TuiFrame,
-    inner: Rect,
-    list_state: &ListState,
-    chip: Option<&ProjectChip>,
-    theme: &crate::theme::Theme,
-) {
-    let Some(chip) = chip else {
-        return;
-    };
-    let Some(row) = list_state
-        .selected()
-        .and_then(|row| row.checked_sub(list_state.offset()))
-        .and_then(|row| u16::try_from(row).ok())
-        .filter(|row| *row < inner.height)
-    else {
-        return;
-    };
-    let y = inner.y.saturating_add(row);
-    for column in chip.columns.clone() {
-        let Some(x) = u16::try_from(column).ok().filter(|x| *x < inner.width) else {
-            break;
-        };
-        if let Some(cell) = f.buffer_mut().cell_mut((inner.x.saturating_add(x), y)) {
-            cell.set_fg(theme.badge_fg(chip.fill)).set_bg(chip.fill);
-            cell.modifier.remove(Modifier::REVERSED);
-        }
-    }
+    draw_session_rows(f, area, app, &rows, session_items);
 }
 
 /// Accent bar in the padding column of the selected Sessions row.
@@ -2789,7 +2741,7 @@ fn sidebar_width(app: &App, max: u16) -> u16 {
                 lead = lead.saturating_add(1);
             }
             if all_projects && (ended || !multi_host) {
-                // Children leave the room of their tree's chip.
+                // Children leave the room of their tree's project name.
                 let root = sessions
                     .get(node.root)
                     .and_then(|(h, i)| app.row_session(h, i));
@@ -2798,10 +2750,14 @@ fn sidebar_width(app: &App, max: u16) -> u16 {
                 lead = lead.saturating_add(name).saturating_add(1);
             }
             let tag = host_tag(app, host, &s).map_or(0, |(tag, _)| tag.width() + 1);
-            Some(
-                lead.saturating_add(s.display_name().width())
-                    .saturating_add(tag),
-            )
+            // A title arrives while the session runs and must not push the transcript aside.
+            let name = s.display_name().width();
+            let name = if s.has_title() {
+                name.min(crate::ui::TITLE_WIDTH)
+            } else {
+                name
+            };
+            Some(lead.saturating_add(name).saturating_add(tag))
         })
         .max()
         .unwrap_or(0);
@@ -2920,7 +2876,6 @@ fn draw_session_rows(
     app: &mut App,
     rows: &[crate::app::SidebarRow],
     session_items: Vec<ListItem<'static>>,
-    chips: &[Option<ProjectChip>],
 ) {
     let theme = app.theme.clone();
     // Without the padding column.
@@ -2950,15 +2905,10 @@ fn draw_session_rows(
     );
     let block = panel_block(&theme, false);
     let list_area = sessions_list_area(area);
-    let inner = block.inner(list_area);
     let list = List::new(items)
         .block(block)
         .highlight_style(theme.selection());
     f.render_stateful_widget(list, list_area, &mut list_state);
-    if let Some(crate::app::SidebarRow::Session(i)) = current {
-        let chip = chips.get(i).and_then(Option::as_ref);
-        restore_selected_chip(f, inner, &list_state, chip, &theme);
-    }
     draw_selection_bar(f, area, &list_state, &theme);
     app.sessions_offset = list_state.offset();
 }
@@ -3203,14 +3153,52 @@ impl Rendered {
     }
 }
 
+/// Names shown instead of the labels that the transcript stores for the senders of prompts.
+pub(crate) type SenderNames = std::collections::BTreeMap<String, String>;
+
+/// The sessions whose title is shown elsewhere, so that a sender has the same name everywhere.
+pub(crate) fn sender_names(app: &App) -> SenderNames {
+    let state = &app.state;
+    state
+        .archived_sessions
+        .values()
+        .chain(state.sessions.values())
+        .filter(|s| s.has_title())
+        .map(|s| (s.label.clone(), sender_name(s)))
+        .collect()
+}
+
+/// A session as the sender of a prompt, without the brackets that enclose the name.
+fn sender_name(s: &ertangle_core::Session) -> String {
+    if !s.has_title() {
+        return s.label.clone();
+    }
+    let title = crate::sanitize_display_text(s.display_name())
+        .replace('[', "(")
+        .replace(']', ")");
+    truncate_width(&title, crate::ui::TITLE_WIDTH)
+}
+
+/// `line` with the sender's label replaced by the name in `names`, if it is such a prompt.
+fn with_sender_name<'a>(line: Cow<'a, str>, names: &SenderNames) -> Cow<'a, str> {
+    let renamed = match ertangle_core::parse_prompt_line(&line) {
+        Some((Some(label), text)) => names
+            .get(label)
+            .map(|name| format!("{}[{name}] {text}", ertangle_core::OTHER_PROMPT_MARK)),
+        _ => None,
+    };
+    renamed.map_or(line, Cow::Owned)
+}
+
 /// How a slice of the transcript is laid out.
 #[derive(Clone, Copy)]
-pub(crate) struct SliceLayout {
+pub(crate) struct SliceLayout<'a> {
     pub(crate) width: usize,
     /// Blank rows around prompts: one before the reply, two between turns, none before the output
     /// of a command.
     pub(crate) airy: bool,
     pub(crate) above: Above,
+    pub(crate) names: &'a SenderNames,
 }
 
 pub(crate) fn render_transcript_slice<'a>(
@@ -3218,15 +3206,24 @@ pub(crate) fn render_transcript_slice<'a>(
     raw_md: bool,
     filter: &TranscriptFilter,
     active_tools: &[ertangle_core::ActiveTool],
-    layout: SliceLayout,
+    layout: SliceLayout<'_>,
     theme: &crate::theme::Theme,
 ) -> (
     Vec<Line<'static>>,
     Vec<markdown::LinkTarget>,
     Vec<markdown::WrapRowMeta>,
 ) {
-    let SliceLayout { width, airy, above } = layout;
+    let SliceLayout {
+        width,
+        airy,
+        above,
+        names,
+    } = layout;
     let src = crate::app::visible_transcript(lines_iter, filter, active_tools);
+    let src: Vec<Cow<'_, str>> = src
+        .into_iter()
+        .map(|line| with_sender_name(line, names))
+        .collect();
     if raw_md {
         let lines: Vec<Line<'static>> = src
             .iter()
@@ -3311,6 +3308,7 @@ pub(crate) fn build_transcript_lines(
             width,
             airy: app.airy && app.view != CenterView::Grid,
             above: Above::default(),
+            names: &sender_names(app),
         },
         &theme,
     );
@@ -3340,7 +3338,13 @@ pub(crate) fn update_transcript_cache(
     let curr_stamp = transcript_stamp(app, id);
     let filter = app.transcript_filter();
     let airy = app.airy;
-    let layout = |above: Above| SliceLayout { width, airy, above };
+    let names = sender_names(app);
+    let layout = |above: Above| SliceLayout {
+        width,
+        airy,
+        above,
+        names: &names,
+    };
 
     let can_incremental = if let Some(c) = &app.md_cache {
         c.session == *id
@@ -3348,6 +3352,7 @@ pub(crate) fn update_transcript_cache(
             && c.width == area_width
             && c.airy == airy
             && c.filter == filter
+            && c.names == names
             && buf.len() >= c.prefix_raw_len
             && (c.prefix_raw_len == 0 || {
                 let front_ok = buf.front().map_or(0, String::len) == c.prefix_front_len
@@ -3473,6 +3478,7 @@ pub(crate) fn update_transcript_cache(
             width: area_width,
             airy,
             filter,
+            names,
             lines,
             links,
             row_meta,
@@ -3505,7 +3511,11 @@ pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Ve
             let head = match p.from.as_deref() {
                 None => ertangle_core::USER_PROMPT_MARK.to_string(),
                 Some(f) => {
-                    let name = app.state.sessions.get(f).map_or(f, |s| s.label.as_str());
+                    let name = app
+                        .state
+                        .sessions
+                        .get(f)
+                        .map_or_else(|| f.to_string(), sender_name);
                     format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK)
                 }
             };
@@ -3577,6 +3587,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 || c.width != area.width
                 || c.airy != app.airy
                 || c.filter != app.transcript_filter()
+                || c.names != sender_names(app)
                 || (c.stamp != transcript_stamp(app, id) && {
                     // Append-only update: throttle to avoid recomputing the entire cache on every streaming delta.
                     let due = app.last_rebuild.elapsed() >= MD_REBUILD_INTERVAL;
@@ -4529,7 +4540,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let prompt_color = state_color.unwrap_or(theme.muted);
     f.render_widget(
         Paragraph::new(Line::styled(
-            " › ",
+            "  › ",
             Style::default()
                 .fg(prompt_color)
                 .add_modifier(Modifier::BOLD),
@@ -4590,19 +4601,20 @@ fn draw_input_separator(
 fn draw_command_line(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     let (label, keys) = match app.mode {
-        Mode::Search => (tr!(" 搜尋："), tr!("Enter／↓ 下一個 · ↑ 上一個 · Esc 離開")),
-        Mode::Jump => (tr!(" 跳轉 session："), tr!("Enter 前往 · Esc 取消")),
+        Mode::Search => (tr!("搜尋："), tr!("Enter／↓ 下一個 · ↑ 上一個 · Esc 離開")),
+        Mode::Jump => (tr!("跳轉 session："), tr!("Enter 前往 · Esc 取消")),
         Mode::PairCode => (
-            format!(" {} ", crate::xhost::prompt_title(app)),
+            format!("{} ", crate::xhost::prompt_title(app)),
             tr!("Enter 送出 · Esc 取消"),
         ),
-        _ => (" :".to_string(), tr!("Tab 自動完成 · Esc 取消")),
+        _ => (":".to_string(), tr!("Tab 自動完成 · Esc 取消")),
     };
     let status = match app.mode {
         Mode::Search => crate::search::status_text(app).unwrap_or_default(),
         _ => app.status.clone(),
     };
     let total = usize::from(area.width);
+    let label = format!("  {label}");
     let label = truncate_width(&label, total.saturating_sub(8).max(2));
     let label_w = label.width();
     // The cursor may stand behind the text.
@@ -4664,7 +4676,7 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
     let theme = app.theme.clone();
     let notice = crate::notice::current(app).map(|n| {
         Span::styled(
-            format!(" {} ", n.text()),
+            format!("  {}  ", n.text()),
             Style::default()
                 .fg(theme.badge_fg(theme.surface))
                 .bg(theme.surface)
@@ -4675,11 +4687,11 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
     let mut spans: Vec<Span> = notice.into_iter().collect();
     let status = app.status.clone();
     if !status.is_empty() {
-        spans.push(Span::raw(format!(" {status} ")));
+        spans.push(Span::raw(format!("  {status}")));
     }
-    // One column of padding, two between the status and the keys, one after them. A notice and
-    // the status keep their room; the keys take what is left.
-    let lead = if spans.is_empty() { 1 } else { 2 };
+    // Two columns before each part, one after the last. A notice and the status keep their room;
+    // the keys take what is left.
+    let lead = 2;
     let used: usize = spans.iter().map(Span::width).sum();
     let room = usize::from(area.width).saturating_sub(used + lead + 1);
     let keys = crate::hints::fit(&crate::hints::current(app), room);

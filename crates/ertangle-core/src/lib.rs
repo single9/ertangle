@@ -686,12 +686,18 @@ impl Session {
         }
     }
 
+    fn shown_title(&self) -> Option<&str> {
+        self.title.as_deref().filter(|_| self.has_generated_label())
+    }
+
+    /// Whether [`Self::display_name`] is a title instead of the label.
+    pub fn has_title(&self) -> bool {
+        self.shown_title().is_some()
+    }
+
     /// The name to show to people. Commands, mentions and the agent bus use `label`.
     pub fn display_name(&self) -> &str {
-        match &self.title {
-            Some(title) if self.has_generated_label() => title,
-            _ => &self.label,
-        }
+        self.shown_title().unwrap_or(&self.label)
     }
 }
 

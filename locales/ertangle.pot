@@ -5600,7 +5600,7 @@ msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 搜尋："
+msgid "搜尋："
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5608,7 +5608,7 @@ msgid "Enter／↓ 下一個 · ↑ 上一個 · Esc 離開"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 跳轉 session："
+msgid "跳轉 session："
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

@@ -11,7 +11,7 @@ use crate::remote_tree::Row;
 const MAX_DRAWN_DEPTH: usize = 3;
 
 /// Columns of one tree level.
-pub(crate) const TREE_STEP: usize = 3;
+pub(crate) const TREE_STEP: usize = 2;
 
 /// Where a session sits in the tree of the rows that are shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -84,14 +84,10 @@ fn place_block(shown: &[usize], sessions: &[Row], parents: &[Option<Row>], nodes
         let continues = |level: usize| later.iter().find(|&&d| d <= level) == Some(&level);
         let mut prefix = String::new();
         for level in 1..depth {
-            prefix.push_str(if continues(level) { "│  " } else { "   " });
+            prefix.push_str(if continues(level) { "│ " } else { "  " });
         }
         if depth > 0 {
-            prefix.push_str(if continues(depth) {
-                "├─ "
-            } else {
-                "└─ "
-            });
+            prefix.push_str(if continues(depth) { "├─" } else { "└─" });
         }
         if let Some(node) = nodes.get_mut(i) {
             node.prefix = prefix;
@@ -181,7 +177,7 @@ mod tests {
     #[test]
     fn the_last_child_closes_the_line_and_nested_levels_continue_it() {
         let (_, nodes) = layout(&[("a", ""), ("b", "a"), ("c", "b"), ("d", "a"), ("e", "")]);
-        assert_eq!(prefixes(&nodes), ["", "├─ ", "│  └─ ", "└─ ", ""]);
+        assert_eq!(prefixes(&nodes), ["", "├─", "│ └─", "└─", ""]);
     }
 
     #[test]
@@ -203,7 +199,7 @@ mod tests {
             SidebarRow::Session(2),
         ];
         let nodes = tree_nodes(&rows, &sessions, &parents);
-        assert_eq!(prefixes(&nodes), ["", "└─ ", ""]);
+        assert_eq!(prefixes(&nodes), ["", "└─", ""]);
     }
 
     #[test]

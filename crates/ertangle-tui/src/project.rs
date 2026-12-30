@@ -94,11 +94,12 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
     let participates =
         |id: &str| has_parent.contains(id) || children.contains_key(id) || held.contains_key(id);
     let mut collab: Vec<Line<'static>> = Vec::new();
+    // `lead` is drawn before the row itself, `below` before the rows under it.
     fn walk(
         app: &App,
         sessions: &HashMap<&str, &Cow<'_, Session>>,
         id: &str,
-        depth: usize,
+        (lead, below): (&str, &str),
         children: &HashMap<&str, Vec<&str>>,
         held: &HashMap<&str, Vec<&ertangle_core::Task>>,
         out: &mut Vec<Line<'static>>,
@@ -106,19 +107,16 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
         let Some(s) = sessions.get(id) else {
             return;
         };
-        let indent = "  ".repeat(depth);
+        let is_child = !lead.is_empty();
         let mut spans = vec![
+            Span::styled(lead.to_string(), dim(&app.theme)),
             Span::styled(
-                format!(
-                    "{indent}{}{} ",
-                    if depth > 0 { "↳ " } else { "" },
-                    s.glyph()
-                ),
+                format!("{} ", s.glyph()),
                 Style::default().fg(session_color(s, &app.theme)),
             ),
             Span::raw(truncate(s.display_name(), 22)),
         ];
-        if s.role != Role::Worker || depth > 0 {
+        if s.role != Role::Worker || is_child {
             spans.push(Span::styled(
                 format!(" [{}]", s.role.id()),
                 Style::default().fg(app.theme.accent_secondary),
@@ -131,9 +129,11 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             ));
         }
         out.push(Line::from(spans));
+        let kids = children.get(id).map_or(&[][..], Vec::as_slice);
+        let stroke = if kids.is_empty() { "  " } else { "│ " };
         for t in held.get(id).into_iter().flatten() {
             out.push(Line::from(vec![
-                Span::raw(format!("{indent}   ")),
+                Span::styled(format!("{below}{stroke}"), dim(&app.theme)),
                 Span::styled(
                     format!("● {}: ", t.status.id()),
                     Style::default().fg(crate::tasks::status_color(t.status, &app.theme)),
@@ -141,14 +141,20 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                 Span::raw(truncate(&t.title, 28)),
             ]));
         }
-        for c in children.get(id).into_iter().flatten() {
-            walk(app, sessions, c, depth + 1, children, held, out);
+        for (i, c) in kids.iter().enumerate() {
+            let (branch, line) = if i.saturating_add(1) < kids.len() {
+                ("├─", "│ ")
+            } else {
+                ("└─", "  ")
+            };
+            let (lead, below) = (format!("{below}{branch}"), format!("{below}{line}"));
+            walk(app, sessions, c, (&lead, &below), children, held, out);
         }
     }
     for (s, _) in &tree {
         let id = s.id.as_str();
         if !has_parent.contains(id) && participates(id) {
-            walk(app, &sessions, id, 0, &children, &held, &mut collab);
+            walk(app, &sessions, id, ("", ""), &children, &held, &mut collab);
         }
     }
     if !collab.is_empty() {

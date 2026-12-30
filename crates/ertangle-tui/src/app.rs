@@ -315,6 +315,8 @@ pub(crate) struct MdCache {
     /// Rendered with blank rows around the prompts.
     pub(crate) airy: bool,
     pub(crate) filter: TranscriptFilter,
+    /// Sender names it was rendered with.
+    pub(crate) names: crate::draw::SenderNames,
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) links: Vec<crate::markdown::LinkTarget>,
     pub(crate) row_meta: Vec<crate::markdown::WrapRowMeta>,

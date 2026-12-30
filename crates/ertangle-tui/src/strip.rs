@@ -273,7 +273,8 @@ fn keep_rank(e: &Entry) -> u8 {
 /// Narrowest and widest a tab gets while every name fits.
 const CELL_MIN: usize = 16;
 const CELL_MAX: usize = 28;
-/// Padding on each side of a tab at full width, and once tabs have to shrink.
+/// Padding on each side of a tab, and on the right once tabs have to shrink. The left keeps its
+/// width, so that the first tab stays in line with the text below it.
 const PAD: usize = 2;
 const PAD_TIGHT: usize = 1;
 /// Name columns a tab keeps before tabs are hidden instead of shrunk further.
@@ -337,20 +338,20 @@ fn natural_width(entries: &[Entry]) -> usize {
         .clamp(CELL_MIN, CELL_MAX)
 }
 
-/// The narrowest shared width: tight padding and short names.
+/// The narrowest shared width: tight right padding and short names.
 fn shrunk_width(entries: &[Entry]) -> usize {
     entries
         .iter()
-        .map(|e| content_width(e, NAME_MIN).saturating_add(2 * PAD_TIGHT))
+        .map(|e| content_width(e, NAME_MIN).saturating_add(PAD + PAD_TIGHT))
         .max()
         .unwrap_or(0)
         .min(natural_width(entries))
 }
 
-fn cell(e: &Entry, width: usize, pad: usize) -> Cell {
+fn cell(e: &Entry, width: usize, tail: usize) -> Cell {
     let key = key_text(e);
     let badges = e.counts.badges().trim_start().to_string();
-    let inner = width.saturating_sub(2 * pad);
+    let inner = width.saturating_sub(PAD.saturating_add(tail));
     let taken = content_width(e, 0);
     let name = truncate_width(&e.name, inner.saturating_sub(taken));
     let used = key
@@ -359,12 +360,12 @@ fn cell(e: &Entry, width: usize, pad: usize) -> Cell {
         .saturating_add(badges.width());
     Cell {
         target: e.target.clone(),
-        lead: " ".repeat(pad),
+        lead: " ".repeat(PAD),
         key,
         name,
         fill: " ".repeat(inner.saturating_sub(used)),
         badges,
-        tail: " ".repeat(pad),
+        tail: " ".repeat(tail),
         counts: e.counts,
         current: e.current,
     }
@@ -382,10 +383,10 @@ pub(crate) fn fit(entries: &[Entry], width: usize) -> Vec<Cell> {
     let natural = natural_width(entries);
     let shrunk = shrunk_width(entries).max(1);
     let sized = |room: usize, n: usize| room.checked_div(n).unwrap_or(0).min(natural);
-    let pad = |w: usize| if w >= natural { PAD } else { PAD_TIGHT };
+    let tail = |w: usize| if w >= natural { PAD } else { PAD_TIGHT };
     if min_width(entries) <= width {
         let w = sized(width, entries.len());
-        return entries.iter().map(|e| cell(e, w, pad(w))).collect();
+        return entries.iter().map(|e| cell(e, w, tail(w))).collect();
     }
     // Room for the widest possible "+N ⏸" marker.
     let room = width.saturating_sub(format!(" +{} ⏸ ", entries.len()).width());
@@ -399,7 +400,7 @@ pub(crate) fn fit(entries: &[Entry], width: usize) -> Vec<Cell> {
     let mut hidden_n = 0usize;
     for (i, e) in entries.iter().enumerate() {
         if order.contains(&i) {
-            out.push(cell(e, w, pad(w)));
+            out.push(cell(e, w, tail(w)));
         } else {
             hidden_n = hidden_n.saturating_add(1);
             hidden.waiting = hidden.waiting.saturating_add(e.counts.waiting);

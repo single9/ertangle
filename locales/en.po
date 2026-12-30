@@ -5653,16 +5653,16 @@ msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session"
 msgstr "Idle for a while, the next message uses more quota. Consider a new session"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 搜尋："
-msgstr " Search: "
+msgid "搜尋："
+msgstr "Search: "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "Enter／↓ 下一個 · ↑ 上一個 · Esc 離開"
 msgstr "Enter/↓ next · ↑ previous · Esc exit"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 跳轉 session："
-msgstr " Jump to session: "
+msgid "跳轉 session："
+msgstr "Jump to session: "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "Enter 前往 · Esc 取消"
@@ -9421,6 +9421,12 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid " 搜尋："
+#~ msgstr " Search: "
+
+#~ msgid " 跳轉 session："
+#~ msgstr " Jump to session: "
 
 #~ msgid "{agent} 指令"
 #~ msgstr "{agent} command"
