@@ -208,8 +208,8 @@ fn transcript_title_keeps_the_most_useful_parts_first() {
         "details are in the quota panel: {title}"
     );
 
-    // At 100 columns the exceptions go before context and model.
-    let (term, _) = render_size(&mut app, 100, 40);
+    // At 84 columns the exceptions go before context and model.
+    let (term, _) = render_size(&mut app, 84, 40);
     let title = row_text(&term, app.transcript_area.y);
     for part in ["worker · ", "ctx 36k/1M 4%", "opencode:opus-4.5"] {
         assert!(title.contains(part), "{part}: {title}");
@@ -734,6 +734,7 @@ fn live_thinking_indicator_shows_thought_preview_below_prompt() {
 fn cache_lines(lines: Vec<Line<'static>>) -> MdCache {
     let row_meta = vec![crate::markdown::WrapRowMeta::default(); lines.len()];
     MdCache {
+        airy: false,
         session: "ses_test".into(),
         stamp: TranscriptStamp::default(),
         raw: false,
@@ -1032,7 +1033,8 @@ fn approval_prompt_shows_the_whole_request_and_why() {
     let request = app.state.pending_permissions.get_mut("r1").unwrap();
     request.risks = vec![risk];
     let (_, text) = render_size(&mut app, 120, 40);
-    let text = squash(&text);
+    // Without the box edges, as the command wraps.
+    let text = squash(&text).replace('│', "");
     assert!(text.contains("gitpush-forigintopic"), "{text}");
     assert!(text.contains("agent的說明：Publishthebranch"), "{text}");
     assert!(
@@ -1481,8 +1483,11 @@ fn tool_like_lines_inside_code_fence_do_not_break_fence_state() {
         false,
         &crate::app::TranscriptFilter::default(),
         &[],
-        80,
-        0,
+        crate::draw::SliceLayout {
+            width: 80,
+            airy: false,
+            above: crate::draw::Above::default(),
+        },
         &crate::theme::Theme::default(),
     );
     let plain: Vec<String> = rendered
@@ -2809,7 +2814,7 @@ fn search_jumps_to_first_match_and_shows_count() {
     let (term, _) = render_size(&mut app, 120, 30);
     let buf = term.backend().buffer();
     let x = app.transcript_area.x + 1;
-    let y = app.transcript_area.y + 1;
+    let y = app.transcript_area.y + crate::draw::transcript_head(&app);
     assert_eq!(buf[(x, y)].bg, app.theme.warn);
     assert_eq!(buf[(x, y + 1)].bg, app.theme.bg);
     assert_eq!(buf[(x, y + 15)].bg, app.theme.surface);
@@ -8389,20 +8394,16 @@ fn project_strip_summarizes_every_project_state() {
             term.backend().buffer()[(area.x + 1, area.y)].bg,
             app.theme.warn
         );
-        // The current project is a pill in the accent colour, set apart from its neighbour.
+        // The current project is bold accent text, not a pill: only waiting projects are filled.
         let (current, _) = app
             .strip_areas
             .iter()
             .find(|(_, t)| *t == crate::strip::Target::Root("/work/p01".into()))
             .unwrap();
-        let cell = |x| term.backend().buffer()[(x, current.y)].bg;
-        assert_eq!(cell(current.x), app.theme.accent);
-        assert_eq!(cell(current.right() - 1), app.theme.accent);
-        assert_ne!(
-            cell(current.right()),
-            app.theme.accent,
-            "gap after the pill"
-        );
+        let cell = &term.backend().buffer()[(current.x + 1, current.y)];
+        assert_eq!(cell.fg, app.theme.accent);
+        assert!(cell.modifier.contains(Modifier::BOLD));
+        assert_ne!(cell.bg, app.theme.accent);
     }
 
     // A single project has no strip.
@@ -14012,9 +14013,8 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     let area = app.input_area;
     assert_eq!(area.height, 2, "separator plus one text row");
     let sep = row_text(&term, area.y);
-    // Plain line, joined to the column divider above it.
-    assert!(sep.chars().all(|c| c == '─' || c == '┴'), "{sep}");
-    assert_eq!(sep.matches('┴').count(), 1, "{sep}");
+    // Plain line: no column divider joins it.
+    assert!(sep.chars().all(|c| c == '─'), "{sep}");
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
     let text = row_text(&term, area.y + 1);
     assert!(text.starts_with(" › "), "{text}");
@@ -14066,12 +14066,12 @@ fn borderless_panels_gain_rows_at_100x24() {
     let list = crate::draw::sessions_list_area(app.sessions_area);
     assert_eq!(list.bottom(), app.input_area.y);
     assert!(row_text(&term, list.y).contains("worker-01"));
-    // One vertical line between the columns, joined to the input separator.
-    let x = app.sessions_area.right() - 1;
-    for y in app.sessions_area.y..app.sessions_area.bottom() {
-        assert_eq!(term.backend().buffer()[(x, y)].symbol(), "│", "row {y}");
+    // Blank columns between the panels.
+    for x in list.right()..=app.transcript_area.x {
+        for y in app.sessions_area.y..app.sessions_area.bottom() {
+            assert_eq!(term.backend().buffer()[(x, y)].symbol(), " ", "row {y}");
+        }
     }
-    assert_eq!(term.backend().buffer()[(x, app.input_area.y)].symbol(), "┴");
     let main_rows: String = (2..app.input_area.y).map(|y| row_text(&term, y)).collect();
     assert!(
         !main_rows.contains(['┌', '┐', '└', '┘']),
@@ -14102,20 +14102,20 @@ fn borderless_panels_show_focus_on_the_title() {
 }
 
 #[test]
-fn borderless_sessions_clicks_skip_the_title_and_the_separator() {
+fn borderless_sessions_clicks_skip_the_title_and_the_gap() {
     let mut app = borderless_app();
     let (mut w, _peer) = pair_writer();
     let _ = render_size(&mut app, 100, 24);
     let list = crate::draw::sessions_list_area(app.sessions_area);
-    let separator = app.sessions_area.right() - 1;
-    assert_eq!(list.right(), separator);
+    let gap = app.sessions_area.right() - 1;
+    assert!(list.right() <= gap);
 
     // The second row selects the second session.
     handle_mouse(&mut app, &mut w, click_at(list.x + 2, list.y + 1)).unwrap();
     assert_eq!(app.selected, 1);
-    // The title row and the separator column select nothing.
+    // The title row and the gap select nothing.
     handle_mouse(&mut app, &mut w, click_at(list.x + 2, list.y - 1)).unwrap();
-    handle_mouse(&mut app, &mut w, click_at(separator, list.y)).unwrap();
+    handle_mouse(&mut app, &mut w, click_at(gap, list.y)).unwrap();
     assert_eq!(app.selected, 1);
 }
 
@@ -14147,53 +14147,51 @@ fn borderless_transcript_selection_excludes_the_separator() {
 }
 
 #[test]
-fn borderless_separator_never_cuts_wide_characters() {
+fn borderless_gap_never_cuts_wide_characters() {
     let mut app = borderless_app();
     app.state.sessions.get_mut("ses_p02").unwrap().label =
         "中文標籤很長很長很長很長很長很長很長很長很長".into();
-    // Odd widths put the separator on either side of a wide character.
-    for width in [99u16, 100, 101] {
+    // The sidebar is as wide as the screen allows; the name is shortened before the gap.
+    for width in [70u16, 100, 120] {
         let (term, _) = render_size(&mut app, width, 24);
-        let x = app.sessions_area.right() - 1;
+        let list = crate::draw::sessions_list_area(app.sessions_area);
         let buf = term.backend().buffer();
-        for y in app.sessions_area.y..app.sessions_area.bottom() {
-            assert_eq!(buf[(x, y)].symbol(), "│", "width {width} row {y}");
+        for x in list.right()..app.sessions_area.right() {
+            for y in app.sessions_area.y..app.sessions_area.bottom() {
+                assert_eq!(buf[(x, y)].symbol(), " ", "width {width} row {y}");
+            }
         }
     }
 }
 
 #[test]
-fn borderless_three_layout_divides_the_right_column_with_lines() {
+fn borderless_three_layout_divides_the_right_column_with_space() {
     let mut app = borderless_app();
     app.set_layout(LayoutMode::Three);
     app.right_bus = true;
     let (term, _) = render_size(&mut app, 140, 40);
     let buf = term.backend().buffer();
     let input_y = app.input_area.y;
-    assert_eq!(app.panel_dividers.len(), 2, "{:?}", app.panel_dividers);
-    for &x in &app.panel_dividers {
-        assert_eq!(buf[(x, input_y)].symbol(), "┴", "x {x}");
-    }
-    // The right column: one vertical line, joined to the line above the Bus.
-    let right = app.panel_dividers[1];
-    let column: String = (2..input_y).map(|y| buf[(right, y)].symbol()).collect();
-    assert_eq!(column.matches('├').count(), 1, "{column}");
-    assert_eq!(
-        column.matches('│').count(),
-        usize::from(input_y - 3),
-        "{column}"
-    );
+    assert!(app.panel_dividers.is_empty(), "{:?}", app.panel_dividers);
+    // Blank columns before the right column, and a blank row above the Bus title.
+    let right = app.transcript_area.right();
+    assert!(row_text(&term, 2).contains(" Flow"));
     let bus_y = (2..input_y)
-        .find(|&y| buf[(right, y)].symbol() == "├")
+        .find(|&y| row_text(&term, y).contains(" Bus / Tasks"))
         .unwrap();
-    assert!(row_text(&term, bus_y).contains("├ Bus / Tasks ─"));
-    assert!(
-        row_text(&term, 2).contains("│ Flow"),
-        "{}",
-        row_text(&term, 2)
-    );
+    for x in right..buf.area.width {
+        assert_eq!(buf[(x, bus_y - 1)].symbol(), " ", "column {x}");
+    }
+    for y in 2..input_y {
+        for x in right..=right + crate::ui::PANEL_GAP {
+            assert_eq!(buf[(x, y)].symbol(), " ", "row {y}");
+        }
+    }
     let main_rows: String = (2..input_y).map(|y| row_text(&term, y)).collect();
-    assert!(!main_rows.contains(['┌', '┐', '└', '┘']), "{main_rows}");
+    assert!(
+        !main_rows.contains(['┌', '┐', '└', '┘', '├']),
+        "{main_rows}"
+    );
 
     // Clicks in the Sessions column still select.
     let (mut w, _peer) = pair_writer();
@@ -14484,7 +14482,8 @@ fn selected_rows_are_tinted_and_marked_with_an_accent_bar() {
     app.view = CenterView::Tasks;
     let (term, _) = render_size(&mut app, 140, 38);
     let buf = term.backend().buffer();
-    for area in [app.sessions_area, app.tasks_area] {
+    let list = crate::draw::sessions_list_area(app.sessions_area);
+    for area in [list, app.tasks_area] {
         let bars: Vec<(u16, u16)> = (area.y..area.bottom())
             .flat_map(|y| (area.x..area.x + 2).map(move |x| (x, y)))
             .filter(|&pos| buf[pos].symbol() == "▌")
@@ -15812,4 +15811,128 @@ fn status_row_lists_view_keys_only_while_they_work() {
     app.mode = Mode::Prompt;
     let (term, _) = render_size(&mut app, 100, 24);
     assert_eq!(row_text(&term, 23).trim(), "");
+}
+
+/// Transcript rows below the title, trailing spaces removed.
+fn transcript_rows(app: &App, term: &Terminal<TestBackend>) -> Vec<String> {
+    let area = app.transcript_area;
+    (area.y + 1..area.bottom())
+        .map(|y| {
+            let row: String = (area.x + 1..area.right() - 1)
+                .map(|x| term.backend().buffer()[(x, y)].symbol())
+                .collect();
+            row.trim_end().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_tall_screen_sets_prompts_and_replies_apart() {
+    let mut app = sample_app(&["❯ one", "reply one", "", "❯ two", "❯ three", "reply two"]);
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
+    let (term, _) = render_size(&mut app, 120, crate::ui::AIRY_MIN_HEIGHT);
+    let rows = transcript_rows(&app, &term);
+    assert_eq!(
+        rows[..11],
+        [
+            "",
+            "❯ one",
+            "",
+            "reply one",
+            "",
+            "",
+            "❯ two",
+            "",
+            "❯ three",
+            "",
+            "reply two"
+        ]
+    );
+
+    // A click lands on the text it points at, not on the gap below the title.
+    let area = app.transcript_area;
+    assert_eq!(transcript_pos(&app, area.x + 1, area.y + 1, false), None);
+    assert_eq!(
+        transcript_pos(&app, area.x + 1, area.y + 2, false),
+        Some((0, 0))
+    );
+    // Blank rows added for spacing are not copied.
+    app.selection = Some(((0, 0), (9, 20)));
+    assert_eq!(
+        crate::mouse::selection_text(&app),
+        "❯ one\nreply one\n\n❯ two\n❯ three\nreply two"
+    );
+
+    // A short screen keeps every row for text.
+    let (term, _) = render_size(&mut app, 120, crate::ui::AIRY_MIN_HEIGHT - 1);
+    let rows = transcript_rows(&app, &term);
+    assert_eq!(
+        rows[..6],
+        ["❯ one", "reply one", "", "❯ two", "❯ three", "reply two"]
+    );
+}
+
+#[test]
+fn spacing_is_the_same_streamed_or_at_once() {
+    let mut app = sample_app(&[]);
+    app.airy = true;
+    let id: SessionId = "ses_test".into();
+    for i in 0..120 {
+        let line = match i % 7 {
+            0 => format!("❯ prompt {i}"),
+            1 => "  more of it".to_string(),
+            4 if i % 2 == 0 => String::new(),
+            _ => format!("reply {i}"),
+        };
+        app.state
+            .transcripts
+            .entry(id.clone())
+            .or_default()
+            .push_back(line);
+        crate::draw::update_transcript_cache(&mut app, &id, 80, 80);
+        let (at_once, _) = crate::draw::build_transcript_lines(&app, &id, 80);
+        assert_eq!(app.md_cache.as_ref().unwrap().lines, at_once, "line {i}");
+    }
+}
+
+#[test]
+fn prose_is_narrower_than_tables_and_code_on_a_wide_screen() {
+    let words = "word ".repeat(60);
+    let cell = "x".repeat(130);
+    let code = "y".repeat(130);
+    let table = format!("| a |\n|---|\n| {cell} |");
+    let mut lines = vec![words.trim_end(), "", "```", &code, "```", ""];
+    lines.extend(table.lines());
+    let mut app = sample_app(&lines);
+    let _ = render_size(&mut app, 200, 40);
+    let cache = app.md_cache.as_ref().unwrap();
+    let width = |needle: &str| {
+        let rows = cache
+            .lines
+            .iter()
+            .filter(|l| l.to_string().contains(needle));
+        rows.map(Line::width).max().unwrap()
+    };
+    assert_eq!(width("word"), crate::ui::MEASURE);
+    assert!(width(&cell) >= 130);
+    assert!(width(&code) >= 130);
+
+    // Copying a wrapped paragraph gives the original line.
+    app.selection = Some(((0, 0), (2, 199)));
+    assert_eq!(crate::mouse::selection_text(&app), words.trim_end());
+}
+
+#[test]
+fn sidebar_is_as_wide_as_the_longest_name() {
+    let mut app = sample_app(&["hi"]);
+    let width = |app: &mut App, label: &str, screen: u16| {
+        app.state.sessions.get_mut("ses_test").unwrap().label = label.into();
+        let _ = render_size(app, screen, 40);
+        app.sessions_area.width
+    };
+    assert_eq!(width(&mut app, "ui", 160), 20);
+    let medium = width(&mut app, "a-longer-name", 160);
+    assert!((21..37).contains(&medium), "{medium}");
+    assert_eq!(width(&mut app, &"long".repeat(20), 160), 37);
+    assert_eq!(width(&mut app, &"long".repeat(20), 80), 23);
 }

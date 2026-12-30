@@ -98,15 +98,17 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     let header_chunk = chunks.first().copied().unwrap_or(f.area());
     draw_header(f, header_chunk, app, &strip);
 
-    let (side_l, side_r) = if w >= 140 {
-        (36, 46)
+    app.airy = f.area().height >= crate::ui::AIRY_MIN_HEIGHT;
+    let (max_l, side_r) = if w >= 140 {
+        (37, 46)
     } else if w >= 110 {
-        (32, 40)
+        (33, 40)
     } else if w >= 84 {
-        (26, 32)
+        (27, 32)
     } else {
-        (22, 24)
+        (23, 24)
     };
+    let side_l = sidebar_width(app, max_l);
     let main = chunks.get(1).copied().unwrap_or(f.area());
     let mut bus_area = None;
     let center = match layout {
@@ -201,7 +203,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         crate::approval::draw(f, app, &p, pane);
     }
     if let Some(a) = bus_area {
-        let a = right_column(f, a, app);
+        let a = right_column(a);
         if right_bus {
             draw_right_flow_and_bus(f, a, app);
         } else {
@@ -211,7 +213,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         let ow = (main.width * 2 / 5).max(30).min(main.width);
         let r = Rect::new(main.x + main.width - ow, main.y, ow, main.height);
         clear_overlay(f, r, &app.theme);
-        let r = right_column(f, r, app);
+        let r = overlay_column(f, r, app);
         draw_right_flow_and_bus(f, r, app);
     }
     let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
@@ -2493,10 +2495,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     } else {
         multi_project || !app.scope_here
     };
-    let show_remote_host_badge = multi_host && app.host_filter.is_none();
     let show_project_guide = multi_host && app.effective_project_scope().is_none();
-    // The padding column and the separator take 2 columns.
-    let inner_w = area.width.saturating_sub(2) as usize;
+    // Without the padding column.
+    let inner_w = usize::from(sessions_list_area(area).width.saturating_sub(1));
 
     // Single row per session: status + label + a few alert markers.
     // Model, branch, context, cost, etc. are shown in the transcript footer below, not repeated in the sidebar.
@@ -2583,11 +2584,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     },
                 ));
             }
-            let nested_remote = app.is_nested_remote(host_name, &s.id);
-            if !placeholder && (nested_remote || show_remote_host_badge && host_name != "local") {
-                right.push((format!("@{host_name}"), theme.accent));
-            } else if let Some(from) = s.remote_parent.as_ref().filter(|_| !nested_remote) {
-                right.push((format!("@{}", from.host), theme.muted));
+            if let Some((tag, own_host)) = host_tag(app, host_name, s) {
+                let color = if own_host { theme.accent } else { theme.muted };
+                right.push((tag, color));
             }
             let right_w: usize = right
                 .iter()
@@ -2665,12 +2664,13 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         list_state.select(Some(app.session_list_row(selected, ended > 0)));
     }
 
-    let block = sessions_block(app);
-    let inner = block.inner(area);
+    let block = panel_block(&theme, false);
+    let list_area = sessions_list_area(area);
+    let inner = block.inner(list_area);
     let list = List::new(items)
         .block(block)
         .highlight_style(theme.selection());
-    f.render_stateful_widget(list, area, &mut list_state);
+    f.render_stateful_widget(list, list_area, &mut list_state);
     if app.sidebar_focus.is_none() {
         let chip = chips.get(app.selected).and_then(Option::as_ref);
         restore_selected_chip(f, inner, &list_state, chip, &theme);
@@ -2763,19 +2763,74 @@ pub(crate) fn panel_block(theme: &crate::theme::Theme, separator: bool) -> Block
         .padding(ratatui::widgets::Padding::left(1))
 }
 
-/// Rows of the Sessions list on screen: left of the separator. The list needs no title.
+/// Rows of the Sessions list on screen, without the blank columns dividing it from the next
+/// panel. The list needs no title.
 pub(crate) fn sessions_list_area(area: Rect) -> Rect {
     Rect {
-        width: area.width.saturating_sub(1),
+        width: area.width.saturating_sub(crate::ui::PANEL_GAP),
         ..area
     }
 }
 
-/// Sidebar block shared by the flat and the grouped session lists.
-fn sessions_block(app: &mut App) -> Block<'static> {
-    app.panel_dividers
-        .push(app.sessions_area.right().saturating_sub(1));
-    panel_block(&app.theme, true)
+/// Host named at the end of a Sessions row, and whether the session itself runs there (`true`) or
+/// was started from there.
+fn host_tag(app: &App, host: &str, s: &ertangle_core::Session) -> Option<(String, bool)> {
+    let nested = app.is_nested_remote(host, &s.id);
+    let named = app.has_multiple_hosts() && app.host_filter.is_none() && host != "local";
+    if (nested || named) && !app.is_remote_placeholder(host, &s.id) {
+        return Some((format!("@{host}"), true));
+    }
+    let from = s.remote_parent.as_ref().filter(|_| !nested)?;
+    Some((format!("@{}", from.host), false))
+}
+
+/// Narrowest sidebar, and the step it grows by so that it does not move with every new session.
+const SIDEBAR_MIN: usize = 20;
+const SIDEBAR_STEP: usize = 4;
+/// Room for a marker after the name, such as ` 85%`.
+const SIDEBAR_MARKER: usize = 4;
+
+/// Width of the sidebar: as wide as its longest name needs, at most `max`.
+fn sidebar_width(app: &App, max: u16) -> u16 {
+    let roots = all_roots(app);
+    let multi_host = app.has_multiple_hosts();
+    let all_projects = app.effective_project_scope().is_none();
+    let sessions = app.visible_sessions();
+    let longest = sessions
+        .iter()
+        .filter_map(|(host, id)| {
+            let s = app.row_session(host, id)?;
+            let depth = app.session_tree_depth(host, &s.id);
+            let ended = !s.status.is_live();
+            // Before the name: tree indent, state glyph and space, then what tells the project.
+            let mut lead = depth.min(3).saturating_mul(2).saturating_add(2);
+            if ended {
+                lead = lead.saturating_add(2);
+            } else if multi_host && all_projects {
+                lead = lead.saturating_add(1);
+            }
+            if all_projects && depth == 0 && (ended || !multi_host) {
+                let name = project_name(s.project_root(), &roots).width().min(8);
+                lead = lead.saturating_add(name).saturating_add(1);
+            }
+            let tag = host_tag(app, host, &s).map_or(0, |(tag, _)| tag.width() + 1);
+            Some(lead.saturating_add(s.label.width()).saturating_add(tag))
+        })
+        .max()
+        .unwrap_or(0);
+    // `▾ ■ name (3)`
+    let headers = app.sidebar_rows().into_iter().filter_map(|row| match row {
+        crate::app::SidebarRow::LogicalProject(name) => Some(name.width().saturating_add(8)),
+        _ => None,
+    });
+    let wanted = headers
+        .fold(longest, usize::max)
+        .saturating_add(1)
+        .saturating_add(SIDEBAR_MARKER)
+        .saturating_add(usize::from(crate::ui::PANEL_GAP))
+        .max(SIDEBAR_MIN)
+        .next_multiple_of(SIDEBAR_STEP);
+    u16::try_from(wanted).unwrap_or(max).min(max)
 }
 
 /// The fold row of ended sessions. It names its own key, so the hint is where it applies.
@@ -2865,8 +2920,8 @@ fn draw_grouped_sessions(
     chips: &[Option<ProjectChip>],
 ) {
     let theme = app.theme.clone();
-    // The padding column and the separator take 2 columns.
-    let inner_w = area.width.saturating_sub(2) as usize;
+    // Without the padding column.
+    let inner_w = usize::from(sessions_list_area(area).width.saturating_sub(1));
     let ended = app.ended_count();
     let rows = app.sidebar_rows();
     let current = app.current_sidebar_row();
@@ -2888,12 +2943,13 @@ fn draw_grouped_sessions(
             .as_ref()
             .and_then(|cur| rows.iter().position(|r| r == cur)),
     );
-    let block = sessions_block(app);
-    let inner = block.inner(area);
+    let block = panel_block(&theme, false);
+    let list_area = sessions_list_area(area);
+    let inner = block.inner(list_area);
     let list = List::new(items)
         .block(block)
         .highlight_style(theme.selection());
-    f.render_stateful_widget(list, area, &mut list_state);
+    f.render_stateful_widget(list, list_area, &mut list_state);
     if let Some(crate::app::SidebarRow::Session(i)) = current {
         let chip = chips.get(i).and_then(Option::as_ref);
         restore_selected_chip(f, inner, &list_state, chip, &theme);
@@ -2986,8 +3042,8 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
     for rel in (1..=search_end).rev() {
         let abs = start.saturating_add(rel);
         let in_f = fence_after.get(rel - 1).copied().unwrap_or(false);
-        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false)
-            && buf.get(abs).is_some_and(|l| l.starts_with("  "));
+        // The row after a prompt depends on it: a reply is set apart by a blank row.
+        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false);
         if !in_f
             && !in_p
             && buf.get(abs - 1).is_some_and(|l| l.trim().is_empty())
@@ -3001,8 +3057,8 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
     for rel in (1..=search_end).rev() {
         let abs = start.saturating_add(rel);
         let in_f = fence_after.get(rel - 1).copied().unwrap_or(false);
-        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false)
-            && buf.get(abs).is_some_and(|l| l.starts_with("  "));
+        // The row after a prompt depends on it: a reply is set apart by a blank row.
+        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false);
         if in_f || in_p {
             continue;
         }
@@ -3047,19 +3103,105 @@ fn tool_line(l: &str, theme: &crate::theme::Theme) -> Option<Line<'static>> {
     Some(Line::from(Span::styled(l.to_string(), style)))
 }
 
+/// Rows of the transcript above its text: the title, and a blank row on a tall screen.
+pub(crate) fn transcript_head(app: &App) -> u16 {
+    1 + u16::from(app.airy)
+}
+
+/// What is above a slice of the transcript: how many rows, and how many blank ones at the end.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Above {
+    rows: usize,
+    blanks: usize,
+}
+
+impl Above {
+    pub(crate) fn of(lines: &[Line<'_>]) -> Self {
+        Self {
+            rows: lines.len(),
+            blanks: trailing_blanks(lines),
+        }
+    }
+}
+
+fn is_blank(line: &Line<'_>) -> bool {
+    line.spans.iter().all(|s| s.content.trim().is_empty())
+}
+
+fn trailing_blanks(lines: &[Line<'_>]) -> usize {
+    lines.iter().rev().take_while(|l| is_blank(l)).count()
+}
+
+/// Rendered rows of the transcript with their links and metadata.
+#[derive(Default)]
+struct Rendered {
+    lines: Vec<Line<'static>>,
+    links: Vec<markdown::LinkTarget>,
+    meta: Vec<markdown::WrapRowMeta>,
+}
+
+impl Rendered {
+    /// Render the collected Markdown lines and empty `batch`.
+    fn flush(
+        &mut self,
+        batch: &mut Vec<&str>,
+        width: usize,
+        above: Above,
+        theme: &crate::theme::Theme,
+    ) {
+        if batch.is_empty() {
+            return;
+        }
+        let (lines, links, meta) = markdown::Renderer::with_theme(theme)
+            .with_measure(crate::ui::MEASURE)
+            .render_and_wrap_with_meta(batch, width, above.rows.saturating_add(self.lines.len()));
+        self.lines.extend(lines);
+        self.links.extend(links);
+        self.meta.extend(meta);
+        batch.clear();
+    }
+
+    /// Add blank rows until at least `n` of them end the transcript. The first row needs none.
+    fn space(&mut self, n: usize, above: Above) {
+        if above.rows == 0 && self.lines.is_empty() {
+            return;
+        }
+        let mut blanks = trailing_blanks(&self.lines);
+        if blanks == self.lines.len() {
+            blanks = blanks.saturating_add(above.blanks);
+        }
+        for _ in blanks..n {
+            self.lines.push(Line::default());
+            self.meta.push(markdown::WrapRowMeta {
+                spacer: true,
+                ..markdown::WrapRowMeta::default()
+            });
+        }
+    }
+}
+
+/// How a slice of the transcript is laid out.
+#[derive(Clone, Copy)]
+pub(crate) struct SliceLayout {
+    pub(crate) width: usize,
+    /// Blank rows around prompts: one before the reply, two between turns.
+    pub(crate) airy: bool,
+    pub(crate) above: Above,
+}
+
 pub(crate) fn render_transcript_slice<'a>(
     lines_iter: impl Iterator<Item = &'a String>,
     raw_md: bool,
     filter: &TranscriptFilter,
     active_tools: &[ertangle_core::ActiveTool],
-    width: usize,
-    base_line_idx: usize,
+    layout: SliceLayout,
     theme: &crate::theme::Theme,
 ) -> (
     Vec<Line<'static>>,
     Vec<markdown::LinkTarget>,
     Vec<markdown::WrapRowMeta>,
 ) {
+    let SliceLayout { width, airy, above } = layout;
     let src = crate::app::visible_transcript(lines_iter, filter, active_tools);
     if raw_md {
         let lines: Vec<Line<'static>> = src
@@ -3069,20 +3211,21 @@ pub(crate) fn render_transcript_slice<'a>(
         let (wrapped, meta) = markdown::wrap_lines_with_meta(lines, width);
         (wrapped, Vec::new(), meta)
     } else {
-        let mut out: Vec<Line<'static>> = Vec::with_capacity(src.len());
-        let mut links: Vec<markdown::LinkTarget> = Vec::new();
-        let mut row_meta: Vec<markdown::WrapRowMeta> = Vec::with_capacity(src.len());
+        let prose = width.min(crate::ui::MEASURE);
+        let mut out = Rendered::default();
         let mut batch: Vec<&str> = Vec::new();
         let mut fence: Option<markdown::FenceOpen> = None;
         let mut in_prompt = false;
         for l in &src {
             let s: &str = l.as_ref();
+            let mut after_prompt = false;
             if in_prompt {
                 if s.starts_with("  ") {
                     batch.push(s);
                     continue;
                 }
                 in_prompt = false;
+                after_prompt = true;
             }
             if let Some(open) = fence {
                 if markdown::is_closing_fence(s, open) {
@@ -3091,21 +3234,20 @@ pub(crate) fn render_transcript_slice<'a>(
                 batch.push(s);
                 continue;
             }
-            if ertangle_core::parse_prompt_line(s).is_some() {
+            let is_prompt = ertangle_core::parse_prompt_line(s).is_some();
+            if airy && (after_prompt || is_prompt) && !s.trim().is_empty() {
+                out.flush(&mut batch, width, above, theme);
+                // Prompts sent one after another belong to the same turn.
+                out.space(if after_prompt { 1 } else { 2 }, above);
+            }
+            if is_prompt {
                 in_prompt = true;
                 batch.push(s);
             } else if let Some(line) = tool_line(crate::sanitize_display_text(s).as_ref(), theme) {
-                if !batch.is_empty() {
-                    let (b_lines, b_links, b_meta) = markdown::Renderer::with_theme(theme)
-                        .render_and_wrap_with_meta(&batch, width, base_line_idx + out.len());
-                    out.extend(b_lines);
-                    links.extend(b_links);
-                    row_meta.extend(b_meta);
-                    batch.clear();
-                }
-                let (wl, wm) = markdown::wrap_line_with_meta(line, width);
-                out.extend(wl);
-                row_meta.extend(wm);
+                out.flush(&mut batch, width, above, theme);
+                let (lines, meta) = markdown::wrap_line_with_meta(line, prose);
+                out.lines.extend(lines);
+                out.meta.extend(meta);
             } else {
                 if let Some((open, _)) = markdown::open_fence(s) {
                     fence = Some(open);
@@ -3113,14 +3255,8 @@ pub(crate) fn render_transcript_slice<'a>(
                 batch.push(s);
             }
         }
-        if !batch.is_empty() {
-            let (b_lines, b_links, b_meta) = markdown::Renderer::with_theme(theme)
-                .render_and_wrap_with_meta(&batch, width, base_line_idx + out.len());
-            out.extend(b_lines);
-            links.extend(b_links);
-            row_meta.extend(b_meta);
-        }
-        (out, links, row_meta)
+        out.flush(&mut batch, width, above, theme);
+        (out.lines, out.links, out.meta)
     }
 }
 
@@ -3145,8 +3281,11 @@ pub(crate) fn build_transcript_lines(
         app.raw_md,
         &app.transcript_filter(),
         active,
-        width,
-        0,
+        SliceLayout {
+            width,
+            airy: app.airy && app.view != CenterView::Grid,
+            above: Above::default(),
+        },
         &theme,
     );
     (lines, links)
@@ -3174,11 +3313,14 @@ pub(crate) fn update_transcript_cache(
         .unwrap_or(&[]);
     let curr_stamp = transcript_stamp(app, id);
     let filter = app.transcript_filter();
+    let airy = app.airy;
+    let layout = |above: Above| SliceLayout { width, airy, above };
 
     let can_incremental = if let Some(c) = &app.md_cache {
         c.session == *id
             && c.raw == app.raw_md
             && c.width == area_width
+            && c.airy == airy
             && c.filter == filter
             && buf.len() >= c.prefix_raw_len
             && (c.prefix_raw_len == 0 || {
@@ -3209,8 +3351,7 @@ pub(crate) fn update_transcript_cache(
                         app.raw_md,
                         &filter,
                         &[],
-                        width,
-                        c.prefix_lines_count,
+                        layout(Above::of(&c.lines)),
                         &theme,
                     );
                     c.prefix_lines_count += mid_lines.len();
@@ -3236,8 +3377,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 &filter,
                 active,
-                width,
-                c.prefix_lines_count,
+                layout(Above::of(&c.lines)),
                 &theme,
             );
             c.lines.extend(tail_lines);
@@ -3256,8 +3396,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 &filter,
                 &[],
-                width,
-                0,
+                layout(Above::default()),
                 &theme,
             );
             let p_len = p_lines.len();
@@ -3268,8 +3407,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 &filter,
                 active,
-                width,
-                p_len,
+                layout(Above::of(&p_lines)),
                 &theme,
             );
 
@@ -3278,8 +3416,14 @@ pub(crate) fn update_transcript_cache(
             p_meta.extend(t_meta);
             (p_lines, p_links, p_meta, p_len, p_links_len)
         } else {
-            let (all_lines, all_links, all_meta) =
-                render_transcript_slice(buf.iter(), app.raw_md, &filter, active, width, 0, &theme);
+            let (all_lines, all_links, all_meta) = render_transcript_slice(
+                buf.iter(),
+                app.raw_md,
+                &filter,
+                active,
+                layout(Above::default()),
+                &theme,
+            );
             (all_lines, all_links, all_meta, 0, 0)
         };
 
@@ -3301,6 +3445,7 @@ pub(crate) fn update_transcript_cache(
             stamp: curr_stamp,
             raw: app.raw_md,
             width: area_width,
+            airy,
             filter,
             lines,
             links,
@@ -3379,7 +3524,7 @@ fn dim_prompt_rows<'a>(
             Span::styled(preview, dim),
             Span::styled(tag.clone(), dim),
         ]);
-        out.extend(markdown::wrap_line(line, width));
+        out.extend(markdown::wrap_line(line, width.min(crate::ui::MEASURE)));
     }
     out
 }
@@ -3404,6 +3549,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             c.session != *id
                 || c.raw != app.raw_md
                 || c.width != area.width
+                || c.airy != app.airy
                 || c.filter != app.transcript_filter()
                 || (c.stamp != transcript_stamp(app, id) && {
                     // Append-only update: throttle to avoid recomputing the entire cache on every streaming delta.
@@ -3438,8 +3584,8 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .unwrap_or_default();
     let md_len = app.md_cache.as_ref().map_or(0, |c| c.lines.len());
 
-    // The title takes the first row.
-    let viewport = area.height.saturating_sub(1) as usize;
+    let head = transcript_head(app);
+    let viewport = usize::from(area.height.saturating_sub(head));
     let total = md_len.saturating_add(queued_lines.len());
     app.transcript_viewport = viewport;
     app.transcript_total = total;
@@ -3477,11 +3623,19 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             }
         });
 
-    let content_viewport = if live_text.is_some() {
-        viewport.saturating_sub(1)
-    } else {
-        viewport
-    };
+    // The indicator is set apart from the text above it, like a reply.
+    let live_gap = app.airy
+        && live_text.is_some()
+        && match queued_lines.last() {
+            Some(_) => true,
+            None => app
+                .md_cache
+                .as_ref()
+                .and_then(|c| c.lines.last())
+                .is_some_and(|l| !is_blank(l)),
+        };
+    let live_rows = usize::from(live_text.is_some()).saturating_add(usize::from(live_gap));
+    let content_viewport = viewport.saturating_sub(live_rows);
     let max_off = total.saturating_sub(content_viewport);
     let off = match app.transcript_scroll {
         Some(o) => {
@@ -3546,6 +3700,9 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 
     if let Some(text) = live_text {
+        if live_gap && !visible.is_empty() {
+            visible.push(Line::default());
+        }
         if visible.len() < viewport {
             let live = Line::styled(
                 text,
@@ -3557,17 +3714,23 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         }
     }
 
-    let para = Paragraph::new(visible).block(panel_block(&theme, false).title(title));
-    f.render_widget(para, area);
+    f.render_widget(panel_block(&theme, false).title(title), area);
     app.transcript_offset = off;
-    // Below the title row, after the padding column and before the scrollbar.
-    let body = Rect::new(
-        area.x.saturating_add(1),
-        area.y.saturating_add(1),
-        area.width.saturating_sub(2),
-        u16::try_from(content_viewport).unwrap_or(u16::MAX),
-    )
+    // Below the title and its gap, after the padding column and before the scrollbar.
+    let text_area = Rect {
+        x: area.x.saturating_add(1),
+        y: area.y.saturating_add(head),
+        width: area.width.saturating_sub(2),
+        height: area.height.saturating_sub(head),
+    }
     .intersection(area);
+    f.render_widget(Paragraph::new(visible), text_area);
+    let body = Rect {
+        height: u16::try_from(content_viewport)
+            .unwrap_or(u16::MAX)
+            .min(text_area.height),
+        ..text_area
+    };
     crate::hover::paint_transcript(app, f.buffer_mut(), body, off);
     if let (Some(osc8), Some(c)) = (transcript_osc8(app, selected.as_deref()), &app.md_cache) {
         let cwd = selected_session
@@ -3589,9 +3752,9 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let mut sb_state = ScrollbarState::new(max_off).position(off);
         let sb_area = Rect {
             x: area.x + area.width.saturating_sub(1),
-            y: area.y + 1,
+            y: text_area.y,
             width: 1,
-            height: area.height.saturating_sub(1),
+            height: text_area.height,
         };
         f.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
@@ -3896,7 +4059,7 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
 
 pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     let theme = app.theme.clone();
-    // A line on top carrying the title, one column of padding on the left.
+    // The title on top, one column of padding on the left.
     let inner_w = area.width.saturating_sub(1) as usize;
     let inner_h = area.height.saturating_sub(1) as usize;
     let mut lines: Vec<Line> = Vec::new();
@@ -4044,21 +4207,27 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     } else {
         " Bus / Tasks ".to_string()
     };
-    // Below the Flow pane: the line dividing the two panels carries the title.
-    let block = Block::default()
-        .borders(Borders::TOP)
-        .border_style(Style::default().fg(theme.border))
-        .padding(ratatui::widgets::Padding::left(1))
-        .title(Line::styled(title, panel_title_style(&theme, false)));
+    let block =
+        panel_block(&theme, false).title(Line::styled(title, panel_title_style(&theme, false)));
     let para = Paragraph::new(lines)
         .block(block)
         .wrap(Wrap { trim: false });
     f.render_widget(para, area);
 }
 
-/// Draw the vertical line on the left edge of a right-hand column and return the area right of
-/// it.
-fn right_column(f: &mut TuiFrame, area: Rect, app: &mut App) -> Rect {
+/// The docked right column inside `area`: blank columns divide it from the transcript.
+fn right_column(area: Rect) -> Rect {
+    let gap = crate::ui::PANEL_GAP.min(area.width);
+    Rect {
+        x: area.x.saturating_add(gap),
+        width: area.width.saturating_sub(gap),
+        ..area
+    }
+}
+
+/// The right column when it covers the transcript: draw a vertical line where it starts and return
+/// the area right of it.
+fn overlay_column(f: &mut TuiFrame, area: Rect, app: &mut App) -> Rect {
     if area.width == 0 {
         return area;
     }
@@ -4083,16 +4252,13 @@ fn draw_right_flow_and_bus(f: &mut TuiFrame, area: Rect, app: &App) {
             crate::flow::draw_flow_pane(f, top, app);
         }
         if let Some(&bottom) = chunks.get(1) {
-            draw_bus(f, bottom, app);
-            // Join the dividing line to the column's vertical line.
-            let x = bottom.x.saturating_sub(1);
-            if let Some(cell) = f
-                .buffer_mut()
-                .cell_mut((x, bottom.y))
-                .filter(|c| c.symbol() == "│")
-            {
-                cell.set_symbol("├");
-            }
+            // A blank row divides the two panels.
+            let bus = Rect {
+                y: bottom.y.saturating_add(1),
+                height: bottom.height.saturating_sub(1),
+                ..bottom
+            };
+            draw_bus(f, bus, app);
         }
     } else {
         crate::flow::draw_flow_pane(f, area, app);

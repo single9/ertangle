@@ -43,6 +43,10 @@ pub struct WrapRowMeta {
     pub content_col_end: Option<usize>,
     /// Cells of a Markdown table row. Empty for every other row.
     pub cells: Vec<TableCell>,
+    /// Laid out for the whole pane (code, tables, command output): not wrapped at the measure.
+    pub(crate) full_width: bool,
+    /// Blank row added for spacing. It is not part of the transcript and is never copied.
+    pub(crate) spacer: bool,
 }
 
 /// The part of one table cell that is shown on a visual row, with the whole cell text so a link
@@ -78,6 +82,8 @@ pub struct Renderer {
     code: Option<(Arc<Source>, usize)>,
     /// Display column the source starts at (command output is indented).
     start_col: usize,
+    /// Widest row of prose. Unlimited unless set with [`Self::with_measure`].
+    measure: Option<usize>,
     theme: Theme,
 }
 
@@ -88,6 +94,7 @@ impl Renderer {
             fence: None,
             code: None,
             start_col: 0,
+            measure: None,
             theme: Theme::default(),
         }
     }
@@ -98,8 +105,15 @@ impl Renderer {
             fence: None,
             code: None,
             start_col: 0,
+            measure: None,
             theme: theme.clone(),
         }
+    }
+
+    /// Wrap prose at `measure` columns even when there is more room.
+    pub fn with_measure(mut self, measure: usize) -> Self {
+        self.measure = Some(measure);
+        self
     }
 
     /// Render and wrap lines, returning all column-aligned link targets.
@@ -122,7 +136,8 @@ impl Renderer {
         base_line_idx: usize,
     ) -> (Vec<Line<'static>>, Vec<LinkTarget>, Vec<WrapRowMeta>) {
         let lines_with_meta = self.render_with_links_and_meta(src, width);
-        wrap_lines_with_meta_and_links(lines_with_meta, width, base_line_idx)
+        let prose = self.measure.map_or(width, |m| m.min(width));
+        wrap_lines_with_meta_and_links(lines_with_meta, width, prose, base_line_idx)
     }
 
     /// Render including per-line internal link column spans.
@@ -162,6 +177,7 @@ impl Renderer {
     ) -> Vec<LineWithLinksAndMeta> {
         self.fence = None;
         let theme = &self.theme;
+        let prose = self.measure.map_or(width, |m| m.min(width));
         let mut prompt_color: Option<Color> = None;
         let mut out = Vec::with_capacity(sanitized.len());
         let mut i = 0usize;
@@ -254,8 +270,9 @@ impl Renderer {
                                 soft_wrap: idx > 0,
                                 content_col_start: 4,
                                 content_col_end: Some(4 + content_w),
-                                cells: Vec::new(),
                                 code,
+                                full_width: true,
+                                ..WrapRowMeta::default()
                             },
                         ));
                     }
@@ -302,7 +319,7 @@ impl Renderer {
                 continue;
             }
 
-            let (l, links) = render_line_with_links(line, width, theme);
+            let (l, links) = render_line_with_links(line, prose, theme);
             out.push((l, links, WrapRowMeta::default()));
             i += 1;
         }
@@ -380,6 +397,7 @@ fn command_output_lines(
             for cell in &mut meta.cells {
                 cell.col = cell.col.saturating_add(indent);
             }
+            meta.full_width = true;
             (line, links, meta)
         })
         .collect()
@@ -912,6 +930,7 @@ fn render_table<S: AsRef<str>>(
         let (line, links) = clip_with_links((line, links), width, theme);
         let meta = WrapRowMeta {
             cells,
+            full_width: true,
             ..WrapRowMeta::default()
         };
         (line, links, meta)
@@ -920,7 +939,10 @@ fn render_table<S: AsRef<str>>(
         (
             clip(table_sep(&widths, theme), width, theme),
             Vec::new(),
-            WrapRowMeta::default(),
+            WrapRowMeta {
+                full_width: true,
+                ..WrapRowMeta::default()
+            },
         )
     };
     let mut out: Vec<LineWithLinksAndMeta> = head_lines.into_iter().map(row).collect();
@@ -1469,6 +1491,51 @@ pub fn inline(text: &str, base: Style, theme: &Theme) -> Vec<Span<'static>> {
 // Line wrapping (hard-wrap rendered lines by display width)
 // ---------------------------------------------------------------------------
 
+/// Characters that may not start a row, and those that may not end one.
+const NO_ROW_START: &str = "，。、：；！？）」』》〉】…,.:;!?)]}";
+const NO_ROW_END: &str = "（「『《〈【([{";
+
+/// Whether a row may end between two neighbouring graphemes given as `(text, columns)`: after a
+/// space, and next to a CJK character unless that would strand its punctuation.
+fn can_break((prev, prev_w): (&str, usize), (next, next_w): (&str, usize)) -> bool {
+    if next.trim().is_empty() {
+        return false;
+    }
+    if prev.trim().is_empty() {
+        return true;
+    }
+    (prev_w == 2 || next_w == 2) && !NO_ROW_START.contains(next) && !NO_ROW_END.contains(prev)
+}
+
+/// Indices of the graphemes that start a new row when `spans` wrap at `width` columns. Words stay
+/// whole, except where that would leave a row less than half full (long paths and URLs).
+fn row_starts(spans: &[Span<'_>], width: usize) -> Vec<usize> {
+    let mut starts = Vec::new();
+    // Columns before the current grapheme, before its row, and at the last place to break.
+    let (mut col, mut row_col) = (0usize, 0usize);
+    let mut candidate: Option<(usize, usize)> = None;
+    let mut prev: Option<(&str, usize)> = None;
+    let graphemes = spans
+        .iter()
+        .flat_map(|s| crate::columns::graphemes(&s.content));
+    for (idx, (_, g, w)) in graphemes.enumerate() {
+        if prev.is_some_and(|p| can_break(p, (g, w))) {
+            candidate = Some((idx, col));
+        }
+        if col > row_col && col.saturating_sub(row_col).saturating_add(w) > width {
+            let (start, start_col) = candidate
+                .filter(|(_, c)| c.saturating_sub(row_col).saturating_mul(2) >= width)
+                .unwrap_or((idx, col));
+            starts.push(start);
+            row_col = start_col;
+            candidate = None;
+        }
+        col = col.saturating_add(w);
+        prev = Some((g, w));
+    }
+    starts
+}
+
 /// Wrap a single styled line by display width, preserving styles and mapping link column positions.
 pub fn wrap_line_with_links(
     line: Line<'static>,
@@ -1495,6 +1562,8 @@ pub fn wrap_line_with_links(
     let mut orig_col = 0usize;
 
     let mut active_link: Option<(usize, usize)> = None;
+    let mut starts = row_starts(&line.spans, width).into_iter().peekable();
+    let mut index = 0usize;
 
     for span in line.spans {
         let style = span.style;
@@ -1533,7 +1602,9 @@ pub fn wrap_line_with_links(
                 });
             }
 
-            if cur_w > 0 && cur_w + cw > width {
+            let starts_row = starts.next_if_eq(&index).is_some();
+            index = index.saturating_add(1);
+            if starts_row {
                 if let Some((l_idx, w_start)) = active_link.take() {
                     targets.push(LinkTarget {
                         line: start_line_idx + out.len(),
@@ -1578,16 +1649,23 @@ pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
     wrap_line_with_links(line, &[], 0, width).0
 }
 
-/// Wrap all rendered lines with metadata, collecting links and per-row wrap metadata.
+/// Wrap all rendered lines with metadata, collecting links and per-row wrap metadata. Rows laid
+/// out for the whole pane wrap at `width`, all others at `prose` columns.
 pub fn wrap_lines_with_meta_and_links(
     lines_with_meta: Vec<LineWithLinksAndMeta>,
     width: usize,
+    prose: usize,
     base_line_idx: usize,
 ) -> (Vec<Line<'static>>, Vec<LinkTarget>, Vec<WrapRowMeta>) {
     let mut out_lines = Vec::new();
     let mut out_targets = Vec::new();
     let mut out_meta = Vec::new();
     for (line, links, initial_meta) in lines_with_meta {
+        let width = if initial_meta.full_width {
+            width
+        } else {
+            prose
+        };
         let (wl, wt) = wrap_line_with_links(line, &links, base_line_idx + out_lines.len(), width);
         // The wrapper adds no indent, so continuation rows are content from column 0.
         let continuation = WrapRowMeta {
@@ -2043,6 +2121,29 @@ after",
         let row = contents(&out[2]).join("");
         assert!(row.contains("x|y"), "code cell split wrongly: {row}");
         assert!(row.contains('z'));
+    }
+
+    #[test]
+    fn wrap_keeps_words_whole_and_loses_nothing() {
+        let rows = |src: &str, width: usize| -> Vec<String> {
+            wrap_line(Line::raw(src.to_string()), width)
+                .iter()
+                .map(|l| l.to_string())
+                .collect()
+        };
+        assert_eq!(rows("one two three", 9), ["one two ", "three"]);
+        // The space does not fit either: the row ends one word earlier.
+        assert_eq!(rows("aaa bbb ccc", 7), ["aaa ", "bbb ccc"]);
+        // CJK breaks anywhere, but punctuation does not start a row and brackets do not end one.
+        assert_eq!(rows("你好世界，再見", 8), ["你好世", "界，再見"]);
+        assert_eq!(rows("你好世「再見」", 8), ["你好世", "「再見」"]);
+        // A word longer than half a row fills the row instead of leaving it almost empty.
+        assert_eq!(rows("• /a/long/path", 8), ["• /a/lon", "g/path"]);
+        for width in 1..20 {
+            let src = "• see 中文，與 (words) https://example.com/x 結束。";
+            assert_eq!(rows(src, width).concat(), src, "{width}");
+            assert!(rows(src, width).iter().all(|r| r.width() <= width.max(2)));
+        }
     }
 
     #[test]

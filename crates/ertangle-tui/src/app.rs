@@ -291,6 +291,8 @@ pub(crate) struct MdCache {
     pub(crate) stamp: TranscriptStamp,
     pub(crate) raw: bool,
     pub(crate) width: u16,
+    /// Rendered with blank rows around the prompts.
+    pub(crate) airy: bool,
     pub(crate) filter: TranscriptFilter,
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) links: Vec<crate::markdown::LinkTarget>,
@@ -568,6 +570,8 @@ pub(crate) struct App {
     pub(crate) sessions_offset: usize,
     /// Transcript rect, scroll offset, and inner width from the last draw (for mouse selection).
     pub(crate) transcript_area: Rect,
+    /// The screen is tall enough for blank rows between the title, prompts and replies.
+    pub(crate) airy: bool,
     /// The approval prompt of the selected session.
     pub(crate) approval: crate::approval::ApprovalView,
     pub(crate) transcript_offset: usize,
@@ -862,6 +866,7 @@ impl App {
             sessions_area: Rect::default(),
             sessions_offset: 0,
             transcript_area: Rect::default(),
+            airy: false,
             approval: crate::approval::ApprovalView::default(),
             transcript_offset: 0,
             transcript_inner_w: 0,

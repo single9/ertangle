@@ -351,25 +351,24 @@ pub(crate) fn draw(f: &mut TuiFrame, area: Rect, app: &mut App, entries: &[Entry
             areas.push((Rect::new(x, area.y, visible, 1), target.clone()));
         }
         x = x.saturating_add(w).saturating_add(GAP as u16);
-        // The current project and a project waiting for the user are pills: filled with the
-        // accent and the warning colour. Everything else is quiet text.
-        let fill = if current {
-            Some(theme.accent)
-        } else if counts.waiting > 0 {
-            Some(theme.warn)
-        } else {
-            None
-        };
-        if let Some(fill) = fill {
+        // Only a project waiting for the user is a filled pill. The current one is bold accent
+        // text, everything else is quiet.
+        if counts.waiting > 0 && !current {
             let style = Style::default()
-                .fg(theme.badge_fg(fill))
-                .bg(fill)
+                .fg(theme.badge_fg(theme.warn))
+                .bg(theme.warn)
                 .add_modifier(Modifier::BOLD);
             spans.push(Span::styled(text, style));
             spans.push(Span::raw(" ".repeat(GAP)));
             continue;
         }
-        let style = Style::default().fg(theme.muted);
+        let style = if current {
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme.muted)
+        };
         // Colour the failed and running badges on their own.
         let mut rest = text.as_str();
         for (glyph, count, color) in [

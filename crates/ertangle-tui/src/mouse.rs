@@ -446,11 +446,12 @@ pub(crate) fn transcript_pos(
     if area.width < 4 || area.height < 4 || app.transcript_total == 0 {
         return None;
     }
-    // Below the title row, after the padding column.
+    // Below the title and its gap, after the padding column.
     let x0 = area.x + 1;
-    let y0 = area.y + 1;
+    let head = crate::draw::transcript_head(app);
+    let y0 = area.y.saturating_add(head);
     let w = app.transcript_inner_w.max(1) as u16;
-    let h = area.height.saturating_sub(1);
+    let h = area.height.saturating_sub(head);
     let inside = column >= x0 && column < x0 + w && row >= y0 && row < y0 + h;
     if !inside && !clamp {
         return None;
@@ -551,7 +552,9 @@ pub(crate) fn slice_display(s: &str, from: usize, to: usize) -> String {
     out
 }
 
-/// Plain text of the current mouse selection (center transcript only, excluding sidebars and borders).
+/// Plain text of the current mouse selection (center transcript only, excluding sidebars and
+/// borders). Rows of one wrapped line are joined again, and rows that only add spacing
+/// are left out.
 pub(crate) fn selection_text(app: &App) -> String {
     let Some(sel) = app.selection else {
         return String::new();
@@ -569,7 +572,26 @@ pub(crate) fn selection_text(app: &App) -> String {
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         let from = if i == l0 { c0 } else { 0 };
         let to = if i == l1 { c1 + 1 } else { usize::MAX };
-        out.push(slice_display(&text, from, to).trim_end().to_string());
+        let meta = cache.row_meta.get(i);
+        if meta.is_some_and(|m| m.spacer) {
+            continue;
+        }
+        // Without the padding after the code of a code row.
+        let to = to.min(meta.and_then(|m| m.content_col_end).unwrap_or(usize::MAX));
+        let continued = out
+            .last_mut()
+            .filter(|_| i > l0 && meta.is_some_and(|m| m.soft_wrap));
+        match continued {
+            Some(line) => {
+                // Without the gutter of a code row, which the first row already has.
+                let gutter = meta.map_or(0, |m| m.content_col_start);
+                line.push_str(&slice_display(&text, from.max(gutter), to));
+            }
+            None => out.push(slice_display(&text, from, to)),
+        }
+    }
+    for line in &mut out {
+        line.truncate(line.trim_end().len());
     }
     while out.last().is_some_and(|l| l.is_empty()) {
         out.pop();
@@ -1352,6 +1374,7 @@ mod tests {
             .render_and_wrap_with_meta(&url_src, 24, 0);
         assert!(lines.len() >= 2);
         app.md_cache = Some(crate::app::MdCache {
+            airy: false,
             session: "ses_test".into(),
             stamp: Default::default(),
             raw: false,
@@ -1459,6 +1482,7 @@ mod tests {
         let lines = vec![Line::raw("open src/main.rs or missing/nope.rs")];
         let meta = vec![crate::markdown::WrapRowMeta::default()];
         app.md_cache = Some(crate::app::MdCache {
+            airy: false,
             session: "ses_test".into(),
             stamp: Default::default(),
             raw: false,
