@@ -178,12 +178,11 @@ impl Settings {
         }
     }
 
-    /// Title of the open two-step picker, with its keys.
+    /// Title of the open two-step picker.
     pub(crate) fn picker_title(&self) -> Option<String> {
         let item = self.item().filter(|item| item.has_picker())?;
         let is_colors = item == Item::List(ListKey::ThemeColors);
         Some(match self.step() {
-            None if is_colors => tr!(" {item} ", item = item.label(self)),
             None => tr!(" {item} ", item = item.label(self)),
             Some(token) if is_colors => {
                 tr!(" {item} ", item = token_label(token))

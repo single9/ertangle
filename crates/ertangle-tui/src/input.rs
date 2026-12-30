@@ -1101,7 +1101,7 @@ pub(crate) fn handle_paste_with(
     // input box and look unresponsive.
     if app.mode == Mode::Normal && !text.trim().is_empty() {
         crate::drafts::open_at_end(app, Mode::Prompt);
-        app.status = tr!("已切換到輸入模式 (Enter 送出 · Esc 離開並保留草稿)");
+        app.status = tr!("已切換到輸入模式");
     }
     // Dropping a file into the terminal pastes its path: convert to an `@path` attachment reference.
     if matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) {

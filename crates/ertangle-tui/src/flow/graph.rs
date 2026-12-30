@@ -189,7 +189,8 @@ pub(crate) fn draw_flow_graph_titled(
         crate::draw::panel_title_style(theme, head.focused),
     ));
     let inner = block.inner(area);
-    if inner.height < 2 || inner.width == 0 {
+    let empty = model.nodes.is_empty() && model.ended_folded == 0;
+    if empty || inner.height < 2 || inner.width == 0 {
         return false;
     }
     let body = inner;

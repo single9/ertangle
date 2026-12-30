@@ -65,6 +65,11 @@ pub(crate) fn in_scope(app: &App, t: &Task) -> bool {
     t.assignee.is_none() && t.created_by.is_none()
 }
 
+/// Whether the project scope leaves some tasks out of the list.
+pub(crate) fn scope_hides_tasks(app: &App) -> bool {
+    app.state.tasks.values().any(|t| !in_scope(app, t))
+}
+
 fn sorted_task_ids(app: &App, mut pred: impl FnMut(&Task) -> bool) -> Vec<TaskId> {
     let mut v: Vec<&Task> = app
         .state
@@ -406,7 +411,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     // Scroll so the cursor is visible; when on the first row of a group, also keep the group header visible.
     // The title and its gap take the first rows.
-    let head = crate::draw::transcript_head(app);
+    let head = crate::draw::view_head(app);
     let viewport = usize::from(list_area.height.saturating_sub(head));
     let cursor_row = rows
         .iter()
@@ -532,7 +537,7 @@ pub(crate) fn click_task(app: &mut App, column: u16, row: u16) -> bool {
     if area.width == 0 || !area.contains(ratatui::layout::Position::new(column, row)) {
         return false;
     }
-    let top = area.y.saturating_add(crate::draw::transcript_head(app));
+    let top = area.y.saturating_add(crate::draw::view_head(app));
     let rel = usize::from(row.saturating_sub(top));
     if row >= top {
         if let Some(Some(idx)) = app.task_rows.get(rel) {

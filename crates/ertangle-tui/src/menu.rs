@@ -324,7 +324,7 @@ pub(crate) fn handle_menu_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 return Ok(());
             };
             let Some(item) = items.iter().find(|i| i.key == c).copied() else {
-                app.status = tr!("選單沒有 `{c}` (Backspace 返回、Esc 關閉)", c = c);
+                app.status = tr!("選單沒有 `{c}`", c = c);
                 return Ok(());
             };
             match item.act {
@@ -737,7 +737,14 @@ impl Picker {
     pub(crate) fn hints(&self) -> Vec<String> {
         let esc = || tr!("Esc 取消");
         match &self.stage {
-            PickStage::Directory { .. } => vec![tr!("Enter 開啟"), esc(), tr!("Tab 進入")],
+            PickStage::Directory { .. } => {
+                let back = if self.filter.is_empty() {
+                    esc()
+                } else {
+                    tr!("Esc 清除過濾")
+                };
+                vec![tr!("Enter 開啟"), back, tr!("Tab 進入")]
+            }
             PickStage::Project => vec![
                 tr!("Enter 開啟"),
                 esc(),
@@ -763,8 +770,15 @@ impl Picker {
                 custom_mode,
                 ..
             } => {
+                let free_text = questions.get(*index).is_some_and(|q| q.options.is_empty());
                 let mut hints = if *custom_mode {
-                    vec![tr!("Enter 送出"), tr!("Esc 返回選項")]
+                    // Without options there is nothing to return to: Esc leaves the question.
+                    let back = if free_text {
+                        tr!("Esc 稍後回答")
+                    } else {
+                        tr!("Esc 返回選項")
+                    };
+                    vec![tr!("Enter 送出"), back]
                 } else if *multi_select {
                     vec![
                         tr!("Enter 送出"),
@@ -780,7 +794,6 @@ impl Picker {
                         tr!("↑↓ 移動"),
                     ]
                 };
-                let free_text = questions.get(*index).is_some_and(|q| q.options.is_empty());
                 if questions.len() > 1 && !*custom_mode {
                     hints.push(tr!("Ctrl+S 跳過此題"));
                 } else if questions.len() > 1 && free_text {
@@ -788,6 +801,7 @@ impl Picker {
                 }
                 hints
             }
+            PickStage::Model(_) => vec![tr!("Enter 確認"), esc(), tr!("打字過濾")],
             _ => vec![tr!("Enter 確認"), esc()],
         }
     }
@@ -2917,21 +2931,8 @@ pub(crate) fn finish_picker(
         app.spawn_variants.clear();
         return Ok(());
     }
-    app.status = tr!(
-        "spawn → {target}：輸入 prompt 後 Enter (可留空)，Ctrl-R 切換角色，Shift-Tab 切換權限，Ctrl-F 切換 effort",
-        target = format!(
-            "{}{}{}",
-            kind.id(),
-            model
-                .as_deref()
-                .map(|m| format!(":{m}"))
-                .unwrap_or_default(),
-            effort
-                .as_deref()
-                .map(|e| format!(" effort={e}"))
-                .unwrap_or_default(),
-        )
-    );
+    // The box names the target and the status line lists the keys.
+    app.status.clear();
     app.spawn_target = Some((kind, model));
     app.spawn_effort = effort;
     app.mode = Mode::Spawn;
@@ -3154,10 +3155,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         app.status = tr!("沒有符合的 agent");
                         return Ok(());
                     };
-                    p.title = tr!(
-                        "{agent} 的 model (輸入可過濾；無符合時 Enter 使用輸入值)",
-                        agent = kind.id()
-                    );
+                    p.title = tr!("{agent} 的 model", agent = kind.id());
                     p.items = model_choices(&kind);
                     p.filter.clear();
                     p.filter_cursor = 0;

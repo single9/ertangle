@@ -106,6 +106,60 @@ impl HostsPanel {
             .collect()
     }
 
+    /// Keys for the status line. Keys that would do nothing on the selected row are left out.
+    pub(crate) fn hints(&self, app: &App) -> Vec<String> {
+        if self.confirm_forget.is_some() {
+            return vec![tr!("y 確認"), tr!("其他鍵取消")];
+        }
+        if self.form.is_some() {
+            return vec![
+                tr!("Enter 開始配對"),
+                tr!("Esc 取消"),
+                tr!("Tab/↑↓ 切換欄位"),
+            ];
+        }
+        let selected = self.selected();
+        let mut hints = vec![tr!("Esc 關閉")];
+        if let Some(peer) = selected.as_ref().filter(|_| !self.devices) {
+            match app.hosts.get(&peer.host).map(|h| &h.status) {
+                Some(HostStatus::Connected) => hints.push(tr!("d 中斷")),
+                Some(HostStatus::Reconnecting(_)) => {
+                    hints.extend([tr!("r 重試"), tr!("d 中斷")]);
+                }
+                Some(HostStatus::Disconnected) => hints.push(tr!("c 連線")),
+                None => {}
+            }
+        }
+        if !self.devices {
+            hints.push(tr!("a 配對"));
+        }
+        hints.push(if self.devices {
+            tr!("Tab 主機")
+        } else {
+            tr!("Tab Web")
+        });
+        if let Some(peer) = selected {
+            hints.push(match (self.devices, peer.disabled) {
+                (true, false) => tr!("v 撤銷"),
+                (true, true) => tr!("v 解除"),
+                (false, false) => tr!("v 停用"),
+                (false, true) => tr!("v 啟用"),
+            });
+            if !self.devices {
+                hints.push(tr!("n 改名"));
+            }
+            hints.push(tr!("x 忘記"));
+        }
+        if self.devices {
+            hints.push(tr!("R 重新整理"));
+        }
+        // Last, as the arrows go without saying.
+        if self.visible().len() > 1 {
+            hints.push(tr!("↑↓ 選"));
+        }
+        hints
+    }
+
     fn selected(&self) -> Option<PeerInfo> {
         self.visible().get(self.cursor).map(|p| (*p).clone())
     }
@@ -618,7 +672,10 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     });
     crate::draw::clear_overlay(f, area, &app.theme);
     f.render_widget(
-        Paragraph::new(lines).block(crate::ui::overlay_block(&app.theme, tr!(" 主機 "))),
+        Paragraph::new(lines).block(crate::ui::overlay_block(
+            &app.theme,
+            format!(" {} ", tr!("連線")),
+        )),
         area,
     );
     if let Some(panel) = app.hosts_panel.as_mut() {

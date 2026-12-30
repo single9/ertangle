@@ -2814,7 +2814,7 @@ fn search_jumps_to_first_match_and_shows_count() {
     let (term, _) = render_size(&mut app, 120, 30);
     let buf = term.backend().buffer();
     let x = app.transcript_area.x + 1;
-    let y = app.transcript_area.y + crate::draw::transcript_head(&app);
+    let y = app.transcript_area.y + crate::draw::view_head(&app);
     assert_eq!(buf[(x, y)].bg, app.theme.warn);
     assert_eq!(buf[(x, y + 1)].bg, app.theme.bg);
     assert_eq!(buf[(x, y + 15)].bg, app.theme.surface);
@@ -7992,7 +7992,7 @@ fn picker_filter_is_a_text_input_with_cursor_and_placeholder() {
 }
 
 #[test]
-fn folder_browser_hides_home_row_in_home_and_shows_hint_bottom_right() {
+fn folder_browser_hides_home_row_in_home_and_lists_keys_on_status_line() {
     let mut app = test_app();
     let (mut w, _rx) = pair_writer();
     let tmp = ertangle_test_support::temp_dir("dir_hint");
@@ -10188,21 +10188,21 @@ fn question_picker_custom_typing_never_triggers_shortcuts() {
 fn question_layout_caps_height_and_keeps_question_rows() {
     use crate::draw::question_layout;
     // Everything fits: popup is exactly as tall as its content.
-    let l = question_layout(40, 35, 2, 4, 1);
-    assert_eq!(l.height, 9);
+    let l = question_layout(40, 35, 2, 4);
+    assert_eq!(l.height, 8);
     assert!(!l.indicator);
     // Long question on a tall screen: capped at 18 rows, never half the screen more.
-    let l = question_layout(60, 55, 40, 10, 2);
+    let l = question_layout(60, 55, 40, 10);
     assert_eq!(l.height, 18);
     assert!(l.indicator);
-    assert_eq!(l.question_rows + l.body_rows + l.hint_rows, 16);
+    assert_eq!(l.question_rows + l.body_rows, 16);
     assert!(l.question_text_rows() >= 4, "{l:?}");
     assert!(l.body_rows >= 5, "{l:?}");
     // Small screen: at most half of it (but at least the minimum).
-    let l = question_layout(20, 15, 40, 10, 2);
+    let l = question_layout(20, 15, 40, 10);
     assert_eq!(l.height, 10);
     // Never taller than the room above the input box.
-    let l = question_layout(40, 5, 40, 10, 2);
+    let l = question_layout(40, 5, 40, 10);
     assert_eq!(l.height, 5);
 }
 
@@ -16173,11 +16173,18 @@ fn an_overlay_leaves_the_input_box_as_it_was() {
         Mode::Settings,
         Mode::Quota,
         Mode::Hosts,
+        Mode::Pick,
+        Mode::Qr,
+        Mode::Ps,
     ] {
         app.mode = mode;
         // The overlays cover the middle of the screen, never the input box of this size.
         let after = box_rows(&mut app);
         assert_eq!(after[1], before[1], "{mode:?}");
+        // A tall overlay may cover the line above the box.
+        if !after[0].0.contains('╰') {
+            assert_eq!(after[0], before[0], "{mode:?}");
+        }
     }
     app.mode = Mode::Prompt;
     assert_eq!(box_rows(&mut app)[1].1, app.theme.accent);
@@ -16218,13 +16225,18 @@ fn hints_are_on_the_status_line_and_never_cut() {
         }
         let (_, text) = render_size(&mut app, 80, 24);
         let body: String = text.chars().take(80 * 23).collect();
-        assert!(!squash(&body).contains("Esc/q關閉"), "{text}");
+        for leftover in ["Esc/q關閉", "Esc關閉", "↑↓移動", "x忘記"] {
+            assert!(!squash(&body).contains(leftover), "{leftover}: {text}");
+        }
     }
     // Help and settings keep the status line free too.
     app.hosts_panel = None;
     app.mode = Mode::Help;
     let row = status_line_at(&mut app, 80, 12);
     assert!(squash(&row).starts_with("Esc關閉·Tab/1-9分類"), "{row}");
+    let (_, text) = render_size(&mut app, 100, 30);
+    let body: String = text.chars().take(100 * 29).collect();
+    assert!(!squash(&body).contains("Esc關閉·"), "{text}");
 }
 
 #[test]
@@ -16342,4 +16354,291 @@ fn task_rows_and_details_state_the_status_once() {
         "{text}"
     );
     assert!(text.contains("⧗aaaaaa"), "{text}");
+}
+
+#[test]
+fn choosing_a_model_leaves_the_spawn_keys_visible() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    app.status = "stale".into();
+    crate::menu::finish_picker(&mut app, &mut w, AgentKind::ClaudeCode, None, None).unwrap();
+    assert!(app.status.is_empty(), "{}", app.status);
+    let row = squash(&status_line_at(&mut app, 80, 24));
+    assert!(row.contains("Ctrl-Tworktree"), "{row}");
+}
+
+#[test]
+fn opening_an_overlay_drops_a_stale_status_but_keeps_its_own() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    let press = |app: &mut App, w: &mut HostRouter, c| {
+        let ev = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        crate::handle_event(app, w, CtEvent::Key(ev));
+    };
+    app.status = "stale".into();
+    press(&mut app, &mut w, '?');
+    assert_eq!(app.mode, Mode::Help);
+    assert!(app.status.is_empty(), "{}", app.status);
+    // A message that arrives while the overlay is open stays.
+    app.status = "new".into();
+    press(&mut app, &mut w, 'j');
+    assert_eq!(app.status, "new");
+}
+
+#[test]
+fn hints_match_what_the_keys_do() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    let has = |app: &App, hint: &str| crate::hints::current(app).iter().any(|h| h == hint);
+    app.mode = Mode::Help;
+    assert!(has(&app, "Esc 關閉"));
+    app.help_search = "x".into();
+    assert!(has(&app, "Esc 清除搜尋") && !has(&app, "Esc 關閉"));
+
+    let tmp = ertangle_test_support::temp_dir("hint_filter");
+    open_browser_at(&mut app, &mut w, &tmp);
+    assert!(has(&app, "Esc 取消"));
+    app.picker.as_mut().unwrap().filter = "a".into();
+    assert!(has(&app, "Esc 清除過濾") && !has(&app, "Esc 取消"));
+
+    let mut q = qpick_q("qst_free", false, true, None);
+    q.options.clear();
+    crate::menu::start_question_picker(&mut app, &q);
+    assert!(has(&app, "Esc 稍後回答") && !has(&app, "Esc 返回選項"));
+}
+
+#[test]
+fn hosts_hints_follow_the_selected_row() {
+    let (mut app, _dir) = t147_app();
+    crate::host_panel::open(&mut app);
+    let hints = |app: &App| crate::hints::current(app).join(" · ");
+    crate::host_panel::on_peers(&mut app, Vec::new());
+    assert_eq!(hints(&app), "Esc 關閉 · a 配對 · Tab Web");
+
+    let peer = |host: &str, disabled| ertangle_protocol::PeerInfo {
+        host: host.into(),
+        disabled,
+        connected: false,
+        last_seen_ms: None,
+        paired_at: None,
+        addr: None,
+        source: None,
+        name: None,
+        fingerprint: None,
+    };
+    crate::host_panel::on_peers(&mut app, vec![peer("nas", true)]);
+    assert_eq!(
+        hints(&app),
+        "Esc 關閉 · a 配對 · Tab Web · v 啟用 · n 改名 · x 忘記"
+    );
+    // The longest list, a reconnecting host among several: every row key fits 80 columns.
+    crate::host_panel::on_peers(&mut app, vec![peer("nas", false), peer("pi", false)]);
+    app.add_remote_host("nas", "nas:7000");
+    app.hosts.get_mut("nas").unwrap().status =
+        crate::hosts::HostStatus::Reconnecting("refused".into());
+    let row = squash(&status_line_at(&mut app, 80, 24));
+    for hint in ["r重試", "d中斷", "v停用", "n改名", "x忘記"] {
+        assert!(row.contains(hint), "{hint}: {row}");
+    }
+    let (mut w, _rx) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    assert_eq!(hints(&app), "y 確認 · 其他鍵取消");
+}
+
+#[test]
+fn every_picker_stage_lists_its_keys() {
+    use crate::menu::PickStage;
+    let mut app = test_app();
+    crate::menu::start_spawn_picker(&mut app);
+    let mut picker = app.picker.take().unwrap();
+    let session: SessionId = "ses_1".into();
+    let cases = [
+        (PickStage::Project, "Ctrl-B 瀏覽資料夾"),
+        (
+            PickStage::ConfirmStartupProject {
+                root: "/a".into(),
+                warn: false,
+                others: 1,
+            },
+            "Esc 全部專案",
+        ),
+        (
+            PickStage::SwitchModel {
+                session: session.clone(),
+                kind: AgentKind::ClaudeCode,
+            },
+            "Enter 切換",
+        ),
+        (
+            PickStage::LimitReached {
+                session: session.clone(),
+            },
+            "Enter 選擇",
+        ),
+        (PickStage::Resume, "Tab 切換專案範圍"),
+        (PickStage::Model(AgentKind::ClaudeCode), "打字過濾"),
+        (PickStage::Agent, "Enter 確認"),
+        (
+            PickStage::SkillTarget {
+                base: "/a".into(),
+                global: false,
+                action: crate::commands::SkillAction::Install,
+            },
+            "Esc 取消",
+        ),
+        (
+            PickStage::NoSessionPrompt {
+                text: String::new(),
+                attachments: Vec::new(),
+                can_resume: true,
+            },
+            "Enter 選擇",
+        ),
+        (
+            PickStage::ConfirmResumePrompt {
+                session: session.clone(),
+                label: String::new(),
+                status: SessionStatus::Exited,
+                resumable: true,
+                text: String::new(),
+                attachments: Vec::new(),
+            },
+            "Enter 選擇",
+        ),
+    ];
+    for (stage, want) in cases {
+        picker.stage = stage;
+        assert!(picker.hints().iter().any(|h| h == want), "{want}");
+    }
+}
+
+#[test]
+fn every_settings_picker_lists_its_keys() {
+    use crate::settings::{Item, ListKey};
+    let mut app = test_app();
+    crate::settings::open(&mut app);
+    let s = app.settings.as_mut().unwrap();
+    let cases = [
+        (Item::List(ListKey::ThemeColors), None, "Enter 選顏色"),
+        (
+            Item::List(ListKey::ThemeColors),
+            Some("accent"),
+            "Esc 上一步",
+        ),
+        (Item::List(ListKey::HandoffFallback), None, "Enter 選模型"),
+        (Item::List(ListKey::SymlinkPaths), None, "Enter 新增"),
+        (Item::DefaultAgent, None, "Enter 選定"),
+    ];
+    for (item, step, want) in cases {
+        s.cursor = s.items().iter().position(|i| *i == item).unwrap();
+        s.sub = Some(crate::settings::Sub {
+            step: step.map(String::from),
+            ..Default::default()
+        });
+        let hints = s.sub_hints();
+        assert!(hints.iter().any(|h| h == want), "{want}: {hints:?}");
+    }
+}
+
+#[test]
+fn the_move_picker_keeps_the_draft_in_the_box() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    let mut other = app.state.sessions.values().next().unwrap().clone();
+    other.id = "ses_other".into();
+    app.state.sessions.insert(other.id.clone(), other);
+    app.start_prompt();
+    app.input = "first\nsecond".into();
+    app.input_cursor = 0;
+    render_size(&mut app, 100, 30);
+    let before = app.input_area;
+    handle_key(
+        &mut app,
+        &mut w,
+        KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+    )
+    .unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert_eq!(app.input_area, before);
+    assert!(squash(&text).contains("second"), "{text}");
+    assert!(app.picker.as_ref().unwrap().hints()[0].contains("移過去"));
+}
+
+#[test]
+fn nudge_colour_is_only_for_the_plain_view() {
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char('Z'));
+    assert!(app.input_nudging());
+    let colour = |app: &mut App| {
+        let (term, _) = render_size(app, 100, 30);
+        term.backend().buffer()[(1, app.input_area.y + 1)].fg
+    };
+    assert_eq!(colour(&mut app), app.theme.warn);
+    app.mode = Mode::Help;
+    assert_ne!(colour(&mut app), app.theme.warn);
+}
+
+#[test]
+fn tasks_offer_show_all_only_when_the_scope_hides_some() {
+    let mut app = sample_app(&[]);
+    app.view = CenterView::Tasks;
+    app.scope_here = true;
+    let shows_all = |app: &App| crate::hints::current(app).iter().any(|h| h == "P 顯示全部");
+    assert!(!shows_all(&app));
+    let mut hidden = task("task_1", "t", ertangle_core::TaskStatus::Todo, "ses_x");
+    hidden.project_root = Some("/elsewhere".into());
+    app.state.tasks.insert(hidden.id.clone(), hidden);
+    assert!(shows_all(&app));
+}
+
+#[test]
+fn an_empty_flow_view_says_what_to_do_next() {
+    let mut app = test_app();
+    app.view = CenterView::Flow;
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert!(squash(&text).contains("尚無session。按n建立"), "{text}");
+}
+
+#[test]
+fn the_first_tab_sits_under_the_overlay_title_whether_or_not_the_tabs_scroll() {
+    let theme = test_app().theme.clone();
+    let labels: Vec<String> = ["aaaa", "bbbb"].map(String::from).to_vec();
+    for width in [40, 12] {
+        let mut areas = Vec::new();
+        let (tabs, _) = crate::draw::underline_tab_rows(
+            &labels,
+            0,
+            Rect::new(0, 0, width, 2),
+            0,
+            &theme,
+            Some(&mut areas),
+        );
+        let text = lines_text(&[tabs]);
+        assert!(text.starts_with(" 1 aaaa"), "width {width}: {text:?}");
+        assert_eq!(areas.first().map(|(r, _)| r.x), Some(1), "width {width}");
+    }
+}
+
+#[test]
+fn question_hints_follow_the_kind_of_question() {
+    let has = |app: &App, hint: &str| {
+        let hints = app.picker.as_ref().map(|p| p.hints()).unwrap_or_default();
+        hints.iter().any(|h| h == hint)
+    };
+    let mut app = test_app();
+    crate::menu::start_question_picker(&mut app, &qpick_q("qst_one", false, false, None));
+    assert!(has(&app, "1-9 直接選擇") && !has(&app, "Ctrl+S 跳過此題"));
+    let mut app = test_app();
+    crate::menu::start_question_picker(&mut app, &qpick_q("qst_many", true, false, None));
+    assert!(has(&app, "1-9/Space 勾選"));
+    let mut app = test_app();
+    for id in ["qst_a", "qst_b"] {
+        let q = qpick_q(id, false, false, Some("g"));
+        app.state.pending_questions.insert(q.id.clone(), q);
+    }
+    let first = qpick_q("qst_a", false, false, Some("g"));
+    crate::menu::start_question_picker(&mut app, &first);
+    assert!(has(&app, "Ctrl+S 跳過此題"));
 }

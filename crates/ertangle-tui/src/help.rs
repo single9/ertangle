@@ -194,6 +194,10 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 ":update",
                 tr_noop!("依安裝方式把本機的 ertangle 更新到最新版本，不會重啟 daemon (Space d U)"),
             ),
+            (
+                ":hosts",
+                tr_noop!("開啟連線面板 (主機與 Web 裝置)：Tab／←→／1 2 換分頁，↑↓ 選，c 或 Enter 連線，d 中斷，r 重試，a 配對，v 停用或啟用 (Web 裝置為撤銷或解除)，n 改名，x 忘記 (按 y 確認)，R 重新整理"),
+            ),
             (":quota", tr_noop!("各 agent 帳號額度與重置時間")),
             (
                 ":budget",

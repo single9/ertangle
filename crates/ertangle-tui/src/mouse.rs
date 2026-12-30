@@ -158,7 +158,6 @@ pub(crate) fn handle_mouse(
             if app.input_area.contains(pos) {
                 if app.mode == Mode::Normal {
                     app.start_prompt();
-                    app.status = tr!("輸入模式：Enter 送出 · Esc 離開並保留草稿 · 可拖曳選取複製");
                     return Ok(());
                 }
                 if is_input_mode(app.mode) {
@@ -473,7 +472,7 @@ pub(crate) fn transcript_pos(
     }
     // Below the title and its gap, after the padding column.
     let x0 = area.x + 1;
-    let head = crate::draw::transcript_head(app);
+    let head = crate::draw::view_head(app);
     let y0 = area.y.saturating_add(head);
     let w = app.transcript_inner_w.max(1) as u16;
     let h = area.height.saturating_sub(head);

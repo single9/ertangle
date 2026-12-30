@@ -9,9 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame as TuiFrame;
 use ratatui_image::picker::ProtocolType;
 use ratatui_image::protocol::halfblocks::Halfblocks;
@@ -1207,11 +1205,6 @@ fn draw_binary_body(
             "  {} {}",
             tr!("大小："),
             format_size(preview.file_size)
-        )),
-        Line::raw(""),
-        Line::from(Span::styled(
-            format!("  {}", tr!("按 y 複製路徑，或按 o 嘗試以外部程式開啟")),
-            Style::default().fg(theme.muted),
         )),
     ];
     f.render_widget(Paragraph::new(info), body);

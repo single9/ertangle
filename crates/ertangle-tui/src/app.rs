@@ -1959,6 +1959,14 @@ impl App {
             && !self.xhost.pairing_in_progress()
     }
 
+    /// Text and cursor the input box draws. A picker that took the draft aside still shows it.
+    pub(crate) fn box_text(&self) -> (&str, usize) {
+        match &self.pending_prompt_draft {
+            Some((text, _)) if self.mode == Mode::Pick => (text, text.chars().count()),
+            _ => (&self.input, self.input_cursor),
+        }
+    }
+
     /// What to show instead of an old daemon's parse error.
     fn outdated_daemon_hint(&self, host: &str, message: &str) -> Option<String> {
         let daemon = self.hosts.get(host)?.daemon_version.as_deref()?;

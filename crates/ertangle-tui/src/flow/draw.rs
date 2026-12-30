@@ -60,6 +60,10 @@ pub(crate) fn draw_flow_titled(
     if inner.width == 0 || inner.height == 0 {
         return;
     }
+    if model.nodes.is_empty() && model.ended_folded == 0 {
+        draw_empty(f, inner, theme);
+        return;
+    }
     let w = inner.width as usize;
     let narrow = inner.width < NARROW_COLS;
 
@@ -93,6 +97,14 @@ pub(crate) fn draw_flow_titled(
         Paragraph::new(edge_lines(model, ribbon_h as usize, w, narrow, theme)),
         ribbon,
     );
+}
+
+/// One paragraph saying what to do next, like the other empty views.
+fn draw_empty(f: &mut TuiFrame, area: Rect, theme: &crate::theme::Theme) {
+    let text = Paragraph::new(tr!("尚無 session。按 n 建立，或按 i 直接輸入 prompt。"))
+        .style(Style::default().fg(theme.muted))
+        .wrap(ratatui::widgets::Wrap { trim: false });
+    f.render_widget(text, area);
 }
 
 pub(super) fn status_style(status: SessionStatus, theme: &crate::theme::Theme) -> Style {
@@ -179,12 +191,6 @@ fn node_lines(
 ) -> Vec<Line<'static>> {
     if rows == 0 {
         return Vec::new();
-    }
-    if model.nodes.is_empty() && model.ended_folded == 0 {
-        return vec![Line::styled(
-            truncate(&tr!("(沒有 session)"), w),
-            Style::default().fg(theme.muted),
-        )];
     }
     let fold = model.ended_folded > 0;
     let visible = rows.saturating_sub(usize::from(fold)).max(1);

@@ -814,6 +814,8 @@ fn handle_batch(app: &mut App, writer: &mut HostRouter, events: Vec<CtEvent>) ->
 /// Handle a single crossterm event. A failed action is reported and leaves the TUI running, as
 /// quitting would lose the drafts.
 fn handle_event(app: &mut App, writer: &mut HostRouter, ev: CtEvent) {
+    let opened = overlay_in_use(app);
+    let status = app.status.clone();
     let result = match ev {
         CtEvent::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
             handle_key(app, writer, key)
@@ -840,7 +842,28 @@ fn handle_event(app: &mut App, writer: &mut HostRouter, ev: CtEvent) {
             tr!("操作失敗：{e}", e = e)
         };
     }
+    clear_stale_status(app, opened, &status);
     drafts::sync(app);
+}
+
+/// The overlay or typing mode in use, `None` in the plain view.
+fn overlay_in_use(app: &App) -> Option<(std::mem::Discriminant<app::Mode>, bool)> {
+    let previewing = app.file_preview.is_some();
+    (app.mode != app::Mode::Normal || previewing)
+        .then(|| (std::mem::discriminant(&app.mode), previewing))
+}
+
+/// A message left over from before would hide the keys of what was just opened. One that the
+/// opening itself set stays.
+fn clear_stale_status(
+    app: &mut App,
+    before: Option<(std::mem::Discriminant<app::Mode>, bool)>,
+    status: &str,
+) {
+    let now = overlay_in_use(app);
+    if now.is_some() && now != before && app.status == status {
+        app.status.clear();
+    }
 }
 
 pub(crate) fn request_selected_diff(app: &mut App, writer: &mut HostRouter) -> Result<()> {

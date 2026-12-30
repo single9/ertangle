@@ -1194,7 +1194,7 @@ msgstr "The pairing code is 6 digits"
 msgid "{sid}  (非受管 session)"
 msgstr "{sid}  (unmanaged session)"
 
-#: src/cmd/session.rs crates/ertangle-tui/src/flow/draw.rs
+#: src/cmd/session.rs
 msgid "(沒有 session)"
 msgstr "(no sessions)"
 
@@ -5460,10 +5460,6 @@ msgid "全部專案"
 msgstr "All projects"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " (Tab 切換)"
-msgstr " (Tab toggles)"
-
-#: crates/ertangle-tui/src/draw.rs
 msgid "  載入可用 model 中…"
 msgstr "  Loading available models…"
 
@@ -5571,7 +5567,8 @@ msgstr "Thinking..."
 msgid "這裡會顯示 agent 的輸出。"
 msgstr "Agent output appears here."
 
-#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/project.rs
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/flow/draw.rs
+#: crates/ertangle-tui/src/project.rs
 msgid "尚無 session。按 n 建立，或按 i 直接輸入 prompt。"
 msgstr "No sessions yet. Press n to create one, or i to type a prompt."
 
@@ -6068,6 +6065,10 @@ msgid "依安裝方式把本機的 ertangle 更新到最新版本，不會重啟
 msgstr "Update this machine's ertangle to the latest version the way it was installed. The daemon is not restarted (Space d U)"
 
 #: crates/ertangle-tui/src/help.rs
+msgid "開啟連線面板 (主機與 Web 裝置)：Tab／←→／1 2 換分頁，↑↓ 選，c 或 Enter 連線，d 中斷，r 重試，a 配對，v 停用或啟用 (Web 裝置為撤銷或解除)，n 改名，x 忘記 (按 y 確認)，R 重新整理"
+msgstr "Open the Connections panel (hosts and Web devices): Tab/←→/1 2 switch tabs, ↑↓ select, c or Enter connect, d disconnect, r retry, a pair, v disable or enable (revoke or restore a Web device), n rename, x forget (y to confirm), R refresh"
+
+#: crates/ertangle-tui/src/help.rs
 msgid "各 agent 帳號額度與重置時間"
 msgstr "Quota and reset time for each agent account"
 
@@ -6156,11 +6157,12 @@ msgstr "Esc leave"
 msgid "Enter 送回 agent"
 msgstr "Enter send back to agent"
 
-#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/menu.rs
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/host_panel.rs
+#: crates/ertangle-tui/src/menu.rs
 msgid "Esc 取消"
 msgstr "Esc cancel"
 
-#: crates/ertangle-tui/src/hints.rs
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/host_panel.rs
 msgid "Esc 關閉"
 msgstr "Esc close"
 
@@ -6356,7 +6358,7 @@ msgstr "Tab/1-9 category"
 msgid "/ 搜尋"
 msgstr "/ search"
 
-#: crates/ertangle-tui/src/hints.rs
+#: crates/ertangle-tui/src/hints.rs crates/ertangle-tui/src/host_panel.rs
 msgid "↑↓ 選"
 msgstr "↑↓ select"
 
@@ -6396,57 +6398,73 @@ msgstr "c copy URL"
 msgid "r 更新"
 msgstr "r renew"
 
-#: crates/ertangle-tui/src/hints.rs
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "y 確認"
+msgstr "y confirm"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "其他鍵取消"
+msgstr "other keys cancel"
+
+#: crates/ertangle-tui/src/host_panel.rs
 msgid "Enter 開始配對"
 msgstr "Enter pair"
 
-#: crates/ertangle-tui/src/hints.rs
+#: crates/ertangle-tui/src/host_panel.rs
 msgid "Tab/↑↓ 切換欄位"
 msgstr "Tab/↑↓ field"
 
-#: crates/ertangle-tui/src/hints.rs
-msgid "Tab 主機"
-msgstr "Tab hosts"
-
-#: crates/ertangle-tui/src/hints.rs
-msgid "v 撤銷/解除"
-msgstr "v revoke/restore"
-
-#: crates/ertangle-tui/src/hints.rs
-msgid "x 忘記"
-msgstr "x forget"
-
-#: crates/ertangle-tui/src/hints.rs
-msgid "R 重新整理"
-msgstr "R refresh"
-
-#: crates/ertangle-tui/src/hints.rs
-msgid "c 連線"
-msgstr "c connect"
-
-#: crates/ertangle-tui/src/hints.rs
-msgid "a 配對"
-msgstr "a pair"
-
-#: crates/ertangle-tui/src/hints.rs
-msgid "Tab Web 裝置"
-msgstr "Tab web devices"
-
-#: crates/ertangle-tui/src/hints.rs
+#: crates/ertangle-tui/src/host_panel.rs
 msgid "d 中斷"
 msgstr "d disconnect"
 
-#: crates/ertangle-tui/src/hints.rs
+#: crates/ertangle-tui/src/host_panel.rs
 msgid "r 重試"
 msgstr "r retry"
 
-#: crates/ertangle-tui/src/hints.rs
-msgid "v 停用/啟用"
-msgstr "v disable/enable"
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "c 連線"
+msgstr "c connect"
 
-#: crates/ertangle-tui/src/hints.rs
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "a 配對"
+msgstr "a pair"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "Tab 主機"
+msgstr "Tab hosts"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "Tab Web"
+msgstr "Tab Web"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "v 撤銷"
+msgstr "v revoke"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "v 解除"
+msgstr "v restore"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "v 停用"
+msgstr "v disable"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "v 啟用"
+msgstr "v enable"
+
+#: crates/ertangle-tui/src/host_panel.rs
 msgid "n 改名"
 msgstr "n rename"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "x 忘記"
+msgstr "x forget"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "R 重新整理"
+msgstr "R refresh"
 
 #: crates/ertangle-tui/src/host_panel.rs
 msgid "主機 {host} 沒有可連線的位址，或已停用"
@@ -6549,8 +6567,8 @@ msgid "忘記「{host}」？它的金鑰會被刪除，必須重新配對。按 
 msgstr "Forget \"{host}\"? Its key is deleted and it must be paired again. Press y to confirm, any other key cancels"
 
 #: crates/ertangle-tui/src/host_panel.rs
-msgid " 主機 "
-msgstr " Hosts "
+msgid "連線"
+msgstr "Connections"
 
 #: crates/ertangle-tui/src/host_table.rs
 msgid "類型"
@@ -6665,8 +6683,8 @@ msgid "候選：{list}"
 msgstr "Candidates: {list}"
 
 #: crates/ertangle-tui/src/input.rs
-msgid "已切換到輸入模式 (Enter 送出 · Esc 離開並保留草稿)"
-msgstr "Switched to input mode (Enter to send · Esc to leave and keep the draft)"
+msgid "已切換到輸入模式"
+msgstr "Switched to input mode"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "權限 = {permission}"
@@ -6877,8 +6895,8 @@ msgid "專案列沒有編號 {c} 的專案"
 msgstr "No project has number {c} on the project strip"
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "選單沒有 `{c}` (Backspace 返回、Esc 關閉)"
-msgstr "No `{c}` in this menu (Backspace back, Esc close)"
+msgid "選單沒有 `{c}`"
+msgstr "No `{c}` in this menu"
 
 #. Place "Use this folder" at the top so users don't have to scroll to the bottom; follow with home and parent dirs.
 #: crates/ertangle-tui/src/menu.rs
@@ -6920,6 +6938,10 @@ msgstr "Select to confirm or cancel"
 #: crates/ertangle-tui/src/menu.rs
 msgid "輸入以過濾"
 msgstr "Type to filter"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "Esc 清除過濾"
+msgstr "Esc clear filter"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "Enter 開啟"
@@ -6966,16 +6988,16 @@ msgid "Tab 切換專案範圍"
 msgstr "Tab project scope"
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "Esc 稍後回答"
+msgstr "Esc answer later"
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "Esc 返回選項"
 msgstr "Esc back to options"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "1-9/Space 勾選"
 msgstr "1-9/Space toggle"
-
-#: crates/ertangle-tui/src/menu.rs
-msgid "Esc 稍後回答"
-msgstr "Esc answer later"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "1-9 直接選擇"
@@ -6988,6 +7010,10 @@ msgstr "Ctrl+S skip this question"
 #: crates/ertangle-tui/src/menu.rs
 msgid "留空 Enter 跳過此題"
 msgstr "Enter on empty input to skip"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "打字過濾"
+msgstr "type to filter"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "交接給哪個 agent"
@@ -7170,10 +7196,6 @@ msgid "已要求交接給 {target} (舊 session 會停止，新 agent 沿用同�
 msgstr "Handoff to {target} requested (the old session stops; the new agent uses the same working directory)"
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "spawn → {target}：輸入 prompt 後 Enter (可留空)，Ctrl-R 切換角色，Shift-Tab 切換權限，Ctrl-F 切換 effort"
-msgstr "spawn → {target}: enter prompt then Enter (optional), Ctrl-R role, Shift-Tab perm, Ctrl-F effort"
-
-#: crates/ertangle-tui/src/menu.rs
 msgid "找不到家目錄"
 msgstr "Home folder not found"
 
@@ -7182,8 +7204,8 @@ msgid "沒有符合的 agent"
 msgstr "No matching agent"
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "{agent} 的 model (輸入可過濾；無符合時 Enter 使用輸入值)"
-msgstr "Model for {agent} (type to filter; Enter uses the typed value if nothing matches)"
+msgid "{agent} 的 model"
+msgstr "Model of {agent}"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "{role} (警告：仍有 {count} 個執行中子 session)"
@@ -7232,10 +7254,6 @@ msgstr "Woken and prompt sent"
 #: crates/ertangle-tui/src/menu.rs
 msgid "找不到資料夾：{path}"
 msgstr "Folder not found: {path}"
-
-#: crates/ertangle-tui/src/mouse.rs
-msgid "輸入模式：Enter 送出 · Esc 離開並保留草稿 · 可拖曳選取複製"
-msgstr "Input mode: Enter to send · Esc to leave and keep the draft · drag to select and copy"
 
 #: crates/ertangle-tui/src/mouse.rs
 msgid "已選取 {n} 個字元 (放開滑鼠複製)"
@@ -7429,10 +7447,6 @@ msgstr "Path:"
 #: crates/ertangle-tui/src/preview.rs
 msgid "大小："
 msgstr "Size:"
-
-#: crates/ertangle-tui/src/preview.rs
-msgid "按 y 複製路徑，或按 o 嘗試以外部程式開啟"
-msgstr "Press y to copy path, or o to open externally"
 
 #: crates/ertangle-tui/src/preview.rs
 msgid "已複製檔案路徑 ({backend})：{path}"
@@ -9399,6 +9413,39 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid " (Tab 切換)"
+#~ msgstr " (Tab toggles)"
+
+#~ msgid "v 撤銷/解除"
+#~ msgstr "v revoke/restore"
+
+#~ msgid "Tab Web 裝置"
+#~ msgstr "Tab web devices"
+
+#~ msgid "v 停用/啟用"
+#~ msgstr "v disable/enable"
+
+#~ msgid " 主機 "
+#~ msgstr " Hosts "
+
+#~ msgid "已切換到輸入模式 (Enter 送出 · Esc 離開並保留草稿)"
+#~ msgstr "Switched to input mode (Enter to send · Esc to leave and keep the draft)"
+
+#~ msgid "選單沒有 `{c}` (Backspace 返回、Esc 關閉)"
+#~ msgstr "No `{c}` in this menu (Backspace back, Esc close)"
+
+#~ msgid "spawn → {target}：輸入 prompt 後 Enter (可留空)，Ctrl-R 切換角色，Shift-Tab 切換權限，Ctrl-F 切換 effort"
+#~ msgstr "spawn → {target}: enter prompt then Enter (optional), Ctrl-R role, Shift-Tab perm, Ctrl-F effort"
+
+#~ msgid "{agent} 的 model (輸入可過濾；無符合時 Enter 使用輸入值)"
+#~ msgstr "Model for {agent} (type to filter; Enter uses the typed value if nothing matches)"
+
+#~ msgid "輸入模式：Enter 送出 · Esc 離開並保留草稿 · 可拖曳選取複製"
+#~ msgstr "Input mode: Enter to send · Esc to leave and keep the draft · drag to select and copy"
+
+#~ msgid "按 y 複製路徑，或按 o 嘗試以外部程式開啟"
+#~ msgstr "Press y to copy path, or o to open externally"
 
 #~ msgid " (尚無 session，按 n 建立或輸入 prompt)"
 #~ msgstr " (no sessions; press n or type a prompt)"

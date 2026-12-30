@@ -46,7 +46,10 @@ pub(crate) fn current(app: &App) -> Vec<String> {
             tr!("x 終止 (連按強制)"),
             tr!("X 清理全部"),
         ],
-        Mode::Hosts => host_hints(app),
+        Mode::Hosts => app
+            .hosts_panel
+            .as_ref()
+            .map_or_else(Vec::new, |panel| panel.hints(app)),
         // The command line states its keys next to the text.
         Mode::Command | Mode::Jump | Mode::Search | Mode::PairCode => Vec::new(),
     }
@@ -77,7 +80,7 @@ fn view_hints(app: &App) -> Vec<String> {
                 tr!("x 刪除"),
                 tr!(":task-status <狀態>"),
             ];
-            if app.scope_here {
+            if crate::tasks::scope_hides_tasks(app) {
                 hints.push(tr!("P 顯示全部"));
             }
             hints
@@ -100,6 +103,8 @@ fn view_hints(app: &App) -> Vec<String> {
 /// While the `@` file list is open, its keys come first.
 fn with_files(app: &App, mut hints: Vec<String>) -> Vec<String> {
     if crate::input::at_candidates(app).is_some() {
+        // Enter takes a candidate while the list is open, it does not send.
+        hints.retain(|h| *h != tr!("Enter 送出"));
         hints.insert(0, tr!("Enter/Tab 進入/採用"));
     }
     hints
@@ -166,12 +171,12 @@ fn help_hints(app: &App) -> Vec<String> {
     if app.help_searching {
         return vec![tr!("Enter 套用搜尋"), tr!("Esc 清除搜尋")];
     }
-    vec![
-        tr!("Esc 關閉"),
-        tr!("Tab/1-9 分類"),
-        tr!("/ 搜尋"),
-        tr!("j/k 捲動"),
-    ]
+    let esc = if app.help_search.is_empty() {
+        tr!("Esc 關閉")
+    } else {
+        tr!("Esc 清除搜尋")
+    };
+    vec![esc, tr!("Tab/1-9 分類"), tr!("/ 搜尋"), tr!("j/k 捲動")]
 }
 
 fn settings_hints(app: &App) -> Vec<String> {
@@ -207,41 +212,6 @@ fn qr_hints(app: &App) -> Vec<String> {
         hints.push(tr!("r 更新"));
     }
     hints
-}
-
-fn host_hints(app: &App) -> Vec<String> {
-    let Some(panel) = app.hosts_panel.as_ref() else {
-        return Vec::new();
-    };
-    if panel.form.is_some() {
-        return vec![
-            tr!("Enter 開始配對"),
-            tr!("Esc 取消"),
-            tr!("Tab/↑↓ 切換欄位"),
-        ];
-    }
-    if panel.devices {
-        return vec![
-            tr!("Esc/q 關閉"),
-            tr!("↑↓ 移動"),
-            tr!("Tab 主機"),
-            tr!("v 撤銷/解除"),
-            tr!("x 忘記"),
-            tr!("R 重新整理"),
-        ];
-    }
-    vec![
-        tr!("Esc/q 關閉"),
-        tr!("↑↓ 移動"),
-        tr!("c 連線"),
-        tr!("a 配對"),
-        tr!("Tab Web 裝置"),
-        tr!("d 中斷"),
-        tr!("r 重試"),
-        tr!("v 停用/啟用"),
-        tr!("n 改名"),
-        tr!("x 忘記"),
-    ]
 }
 
 #[cfg(test)]

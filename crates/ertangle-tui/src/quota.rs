@@ -255,6 +255,11 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
     lines.push(total_cost_line(app));
     lines.extend(session_line(app));
 
+    // The tab rows bring their own indent; give the other rows the same one.
+    let tab_rows = if app.quota_agents.is_empty() { 0 } else { 2 };
+    for line in lines.iter_mut().skip(tab_rows) {
+        line.spans.insert(0, Span::raw(" "));
+    }
     let full = crate::draw::overlay_bounds(f.area());
     let w = WIDTH.min(full.width);
     let h = (lines.len() as u16 + 4).min(full.height);
@@ -266,7 +271,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
     );
     crate::draw::clear_overlay(f, area, &app.theme);
     let block = crate::ui::overlay_block(&app.theme, format!(" {} ", tr!("Agent 額度 (剩餘)")))
-        .padding(Padding::new(2, 2, 1, 1));
+        .padding(Padding::new(0, 2, 1, 1));
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
 

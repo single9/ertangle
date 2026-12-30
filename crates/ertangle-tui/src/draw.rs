@@ -48,7 +48,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     let boxed = if app.mode.is_command_line() {
         ""
     } else {
-        app.input.as_str()
+        app.box_text().0
     };
     let input_h = crate::inputbox::height_for(boxed, f.area().width)
         .min(f.area().height.saturating_sub(10).max(3));
@@ -455,6 +455,9 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
     );
 }
 
+/// Puts the first tab under the first character of the overlay title, which has a space before it.
+const TAB_INDENT: u16 = 1;
+
 /// Tab labels shown as `1 Label`, `2 Label`, ... with a `━` underline under the active tab.
 /// Returns the numbered tab row and the underline indicator row. Overflowing tabs scroll
 /// horizontally with `‹` / `›` while keeping `selected` visible.
@@ -466,7 +469,6 @@ pub(crate) fn underline_tab_rows(
     theme: &crate::theme::Theme,
     mut register: Option<&mut Vec<(Rect, usize)>>,
 ) -> (Line<'static>, Line<'static>) {
-    let width = inner.width as usize;
     let item_widths: Vec<usize> = labels
         .iter()
         .enumerate()
@@ -474,7 +476,15 @@ pub(crate) fn underline_tab_rows(
         .collect();
     let total =
         item_widths.iter().sum::<usize>() + item_widths.len().saturating_sub(1).saturating_mul(2);
-    let overflow = total > width;
+    let overflow = total.saturating_add(usize::from(TAB_INDENT)) > usize::from(inner.width);
+    // When the tabs scroll, the column of the `‹` mark is the indent.
+    let indent = if overflow { 0 } else { TAB_INDENT };
+    let inner = Rect {
+        x: inner.x.saturating_add(indent),
+        width: inner.width.saturating_sub(indent),
+        ..inner
+    };
+    let width = inner.width as usize;
     let avail = if overflow {
         width.saturating_sub(2)
     } else {
@@ -509,7 +519,7 @@ pub(crate) fn underline_tab_rows(
         (0, last)
     };
 
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut spans: Vec<Span<'static>> = vec![Span::raw(" ".repeat(usize::from(indent)))];
     let mut x = inner.x;
     if overflow {
         spans.push(Span::styled(
@@ -560,7 +570,10 @@ pub(crate) fn underline_tab_rows(
         ));
     }
 
-    let mut underline: Vec<Span<'static>> = Vec::new();
+    let mut underline: Vec<Span<'static>> = vec![Span::styled(
+        "─".repeat(usize::from(indent)),
+        Style::default().fg(theme.underline),
+    )];
     let before = active
         .map(|(start, _)| start.saturating_sub(inner.x) as usize)
         .unwrap_or(0);
@@ -1314,7 +1327,6 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
             Span::styled(format!(" [ {} ] ", tr!("本專案")), here_style),
             Span::raw(" "),
             Span::styled(format!(" [ {} ] ", tr!("全部專案")), all_style),
-            Span::styled(tr!(" (Tab 切換)"), Style::default().fg(app.theme.muted)),
         ]));
     }
     let cur = p.filter_cursor.min(p.filter.chars().count());
@@ -1698,7 +1710,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
     }
     // Anchored directly above the input box, growing upward up to half the screen height so it never covers the whole transcript.
     let avail = input_area.y.saturating_sub(f.area().y);
-    let layout = question_layout(f.area().height, avail, q_lines.len(), lines.len(), 0);
+    let layout = question_layout(f.area().height, avail, q_lines.len(), lines.len());
     let h = layout.height;
     if h < 3 {
         return;
@@ -1783,8 +1795,6 @@ pub(crate) struct QuestionLayout {
     pub indicator: bool,
     /// Rows for the options/custom answer pane.
     pub body_rows: usize,
-    /// Rows for the key hints.
-    pub hint_rows: usize,
 }
 
 impl QuestionLayout {
@@ -1803,15 +1813,11 @@ pub(crate) fn question_layout(
     avail: u16,
     question_len: usize,
     body_len: usize,
-    hint_len: usize,
 ) -> QuestionLayout {
     let cap = (screen_h / 2)
         .clamp(QUESTION_MIN_H, QUESTION_MAX_H)
         .min(avail);
-    let want = question_len
-        .saturating_add(body_len)
-        .saturating_add(hint_len)
-        .saturating_add(2);
+    let want = question_len.saturating_add(body_len).saturating_add(2);
     let height = to_u16(want).min(cap);
     let room = usize::from(height.saturating_sub(2));
     if want.saturating_sub(2) <= room {
@@ -1820,11 +1826,9 @@ pub(crate) fn question_layout(
             question_rows: question_len,
             indicator: false,
             body_rows: body_len,
-            hint_rows: hint_len,
         };
     }
-    let hint_rows = hint_len.min(2).min(room.saturating_sub(2));
-    let rest = room - hint_rows;
+    let rest = room;
     let body_min = body_len.min(rest / 2);
     let question_rows = question_len.min(rest - body_min);
     let indicator = question_rows < question_len && question_rows >= 2;
@@ -1833,7 +1837,6 @@ pub(crate) fn question_layout(
         question_rows,
         indicator,
         body_rows: rest - question_rows,
-        hint_rows,
     }
 }
 
@@ -3107,9 +3110,9 @@ pub(crate) fn view_block(theme: &crate::theme::Theme, gap: u16) -> Block<'static
     panel_block(theme, false).padding(ratatui::widgets::Padding::new(1, 0, gap, 0))
 }
 
-/// Rows of the transcript above its text: the title, and a blank row on a tall screen.
-pub(crate) fn transcript_head(app: &App) -> u16 {
-    1 + u16::from(app.airy)
+/// Rows of a center view above its content: the title, and a blank row on a tall screen.
+pub(crate) fn view_head(app: &App) -> u16 {
+    1 + view_gap(app)
 }
 
 /// What is above a slice of the transcript: how many rows, and how many blank ones at the end.
@@ -3591,7 +3594,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .unwrap_or_default();
     let md_len = app.md_cache.as_ref().map_or(0, |c| c.lines.len());
 
-    let head = transcript_head(app);
+    let head = view_head(app);
     let viewport = usize::from(area.height.saturating_sub(head));
     let total = md_len.saturating_add(queued_lines.len());
     app.transcript_viewport = viewport;
@@ -4003,7 +4006,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
     f.render_stateful_widget(list, area, &mut list_state);
 
     // The title and its gap take the first rows.
-    let head = transcript_head(app);
+    let head = view_head(app);
     let viewport = usize::from(area.height.saturating_sub(head));
     let total = app.diff_lines.len();
     if total > viewport {
@@ -4372,7 +4375,7 @@ const DRAFT_PREVIEW_WIDTH: usize = 40;
 fn input_state_color(app: &App) -> Option<Color> {
     if app.mode.types_in_box() {
         Some(app.theme.accent)
-    } else if app.input_nudging() {
+    } else if app.mode == Mode::Normal && app.input_nudging() {
         Some(app.theme.warn)
     } else {
         None
@@ -4412,7 +4415,8 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let (input, cursor) = if on_command_line {
         (String::new(), 0)
     } else {
-        (app.input.clone(), app.input_cursor)
+        let (text, cursor) = app.box_text();
+        (text.to_string(), cursor)
     };
 
     // Soft-wrap layout; when exceeding MAX_ROWS, show only the window around the cursor.
