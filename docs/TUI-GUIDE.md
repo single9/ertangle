@@ -43,17 +43,17 @@ The top two rows show where you are and the way back from another view:
 
 ## Project Strip
 
-With two or more projects, the first row of the Header lists `全部` (all projects) and every project, in every layout, so you can see which one needs you without opening the picker.
+With two or more projects, the first row of the Header lists `全部` (all projects) and every project as tabs of equal width, in every layout, so you can see which one needs you without opening the picker. Terminals with at least 30 rows leave a blank row above the tabs.
 
 | Mark | Meaning |
 |---|---|
-| Chip filled with the warning colour, `⏸N` | N sessions are waiting for your answer or approval |
+| Tab filled with the warning colour, `⏸N` | N sessions are waiting for your answer or approval |
 | `✗` | A session failed or ran out of quota and you have not looked at it yet; it goes away once you switch to that project or select that session |
 | `●` | Sessions are running |
-| Bold text in the accent colour | Current project scope |
+| Raised background, bold name | Current project scope |
 | `+N` | N projects do not fit; `+N ⏸` means one of them is waiting |
 
-The digit before each project is its key: press `Space 1`–`Space 9` to switch straight to that project and `Space 0` for `全部`; projects after the ninth have no number. You can also click a project, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, names are shortened first, then idle projects are hidden before those that need attention.
+The digit before each project is its key: press `Space 1`–`Space 9` to switch straight to that project and `Space 0` for `全部`; projects after the ninth have no number. You can also click anywhere on a tab, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, all tabs narrow together (shortening names), and only then are projects hidden, idle ones before those that need attention.
 
 With several hosts connected, the projects registered on each host (`[tui].projects`) are all listed, and a project removed from the list on its host is not listed on the others either, unless it still has live sessions or another host lists a project of the same name. Changes sync in about 2 seconds.
 

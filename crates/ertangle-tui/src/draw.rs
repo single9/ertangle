@@ -54,14 +54,17 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         .min(f.area().height.saturating_sub(10).max(3));
     crate::strip::mark_seen_failures(app);
     let strip = crate::strip::entries(app);
+    app.airy = f.area().height >= crate::ui::AIRY_MIN_HEIGHT;
+    // A tall screen has room for a blank row above the project tabs.
+    let header_h = if app.airy { 3 } else { 2 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),       // projects and quota, then notices or a blank row
-            Constraint::Min(6),          // main area
-            Constraint::Length(input_h), // input
-            Constraint::Length(1),       // blank row between the input and the status
-            Constraint::Length(1),       // status
+            Constraint::Length(header_h), // projects and quota, then notices or a blank row
+            Constraint::Min(6),           // main area
+            Constraint::Length(input_h),  // input
+            Constraint::Length(1),        // blank row between the input and the status
+            Constraint::Length(1),        // status
         ])
         .split(f.area());
 
@@ -101,7 +104,6 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.tasks_area = Rect::default();
     app.task_rows.clear();
 
-    app.airy = f.area().height >= crate::ui::AIRY_MIN_HEIGHT;
     let (max_l, side_r) = if w >= 140 {
         (37, 46)
     } else if w >= 110 {
@@ -2171,7 +2173,7 @@ pub(crate) fn quota_spans(app: &App) -> Vec<Span<'static>> {
 /// Columns kept free between the left of the scope row and its summary.
 const HEADER_GAP: usize = 2;
 
-/// Header, two rows. The first is the scope: the project strip (or, with fewer than two
+/// Header: two rows, under a blank one on a tall screen. The first is the scope: the project strip (or, with fewer than two
 /// projects, the project name) with the agent quotas on the right. The second is blank unless
 /// there is something to say: the way back from another view, host pills, unread bus messages and
 /// non-default toggles.
@@ -2185,12 +2187,14 @@ pub(crate) fn draw_header(
     app.header_host_areas.clear();
     app.view_tab_areas.clear();
     app.quota_area = Rect::default();
+    let top = area.height.saturating_sub(2);
     let scope_row = Rect {
+        y: area.y.saturating_add(top),
         height: area.height.min(1),
         ..area
     };
     let view_row = Rect {
-        y: area.y.saturating_add(1),
+        y: scope_row.y.saturating_add(1),
         height: area.height.saturating_sub(1).min(1),
         ..area
     };
@@ -2247,7 +2251,7 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
     let host_w = host.as_deref().map_or(0, UnicodeWidthStr::width);
     let label = strip
         .is_empty()
-        .then(|| format!(" {}", header_scope_label(app)));
+        .then(|| format!("  {}", header_scope_label(app)));
     let left_need = match &label {
         Some(l) => l.width(),
         // The strip shortens names on its own; it claims at most two thirds of the row before the

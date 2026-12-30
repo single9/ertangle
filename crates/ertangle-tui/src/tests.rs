@@ -942,7 +942,7 @@ fn layout_modes_render_expected_panes() {
     app.home_project = "/tmp".into(); // one project: no strip above the tabs
     let (term, tabs) = render_size(&mut app, 120, 40);
     assert!(!tabs.contains("Project ·"));
-    assert!(row_text(&term, 2).contains("worker"));
+    assert!(row_text(&term, 3).contains("worker"));
     // Center pane occupies the full width.
     assert_eq!(app.transcript_area.width, 120);
     assert_eq!(app.sessions_area, Rect::default());
@@ -8151,12 +8151,12 @@ fn quota_spans_ignores_3p_windows() {
 #[test]
 fn header_shows_the_way_back_only_outside_overview() {
     let mut app = sample_app(&[]);
-    let (term, _) = render_size(&mut app, 120, 40);
+    let (term, _) = render_size(&mut app, 120, 29);
     assert_eq!(row_text(&term, 1).trim(), "");
     assert!(app.view_tab_areas.is_empty());
 
     app.view = CenterView::Flow;
-    let (term, _) = render_size(&mut app, 120, 40);
+    let (term, _) = render_size(&mut app, 120, 29);
     let row = row_text(&term, 1);
     assert_eq!(row.trim(), "‹ Overview", "{row}");
     assert_eq!(app.view_tab_areas.len(), 1);
@@ -8173,9 +8173,9 @@ fn header_is_two_rows_with_and_without_the_strip() {
     app.home_project = "/work/p01".into();
     app.scope_here = true;
     app.set_layout(LayoutMode::Two);
-    let (term, _) = render_size(&mut app, 120, 30);
+    let (term, _) = render_size(&mut app, 120, 29);
     let scope = row_text(&term, 0);
-    assert!(scope.contains(" 1 p01 ● "), "{scope}");
+    assert!(scope.contains("  1 p01 "), "{scope}");
     assert!(!scope.contains("live") && !scope.contains('$'), "{scope}");
     let views = row_text(&term, 1);
     assert_eq!(views.trim(), "", "blank while there is nothing to say");
@@ -8188,15 +8188,22 @@ fn header_is_two_rows_with_and_without_the_strip() {
 
     // One project: no strip, the name as plain text, still two rows.
     app.state.sessions.retain(|id, _| id == "ses_p01");
-    let (term, _) = render_size(&mut app, 120, 30);
+    let (term, _) = render_size(&mut app, 120, 29);
     assert!(app.strip_areas.is_empty());
     let scope = row_text(&term, 0);
-    assert!(scope.starts_with(" p01 "), "{scope}");
+    assert!(scope.starts_with("  p01 "), "{scope}");
     assert!(!scope.contains("live") && !scope.contains('$'), "{scope}");
     let header = header_rows(&term);
     assert_eq!(header.matches("p01").count(), 1, "{header}");
     assert_eq!(row_text(&term, 1).trim(), "");
     assert_eq!(app.sessions_area.y, 2);
+
+    // A tall screen has one blank row above the scope.
+    let (term, _) = render_size(&mut app, 120, 30);
+    assert_eq!(row_text(&term, 0).trim(), "");
+    assert!(row_text(&term, 1).starts_with("  p01 "));
+    assert_eq!(row_text(&term, 2).trim(), "");
+    assert_eq!(app.sessions_area.y, 3);
 }
 
 #[test]
@@ -8223,10 +8230,10 @@ fn header_quota_is_clickable_and_drops_when_it_does_not_fit() {
         );
     }
     let quota = "claude:5h 剩58% · codex:5h 剩5%";
-    // " p01", a two-column gap, then the quotas and its trailing space.
-    let full_w = 4 + 2 + unicode_width::UnicodeWidthStr::width(quota) as u16 + 1;
+    // "  p01", a two-column gap, then the quotas and its trailing space.
+    let full_w = 5 + 2 + unicode_width::UnicodeWidthStr::width(quota) as u16 + 1;
     for (width, want) in [(full_w, quota), (full_w - 1, "p01")] {
-        let (term, _) = render_size(&mut app, width, 30);
+        let (term, _) = render_size(&mut app, width, 29);
         let scope = squash(&row_text(&term, 0));
         assert!(scope.ends_with(&squash(want)), "{width}: {scope}");
         assert!(
@@ -8234,7 +8241,7 @@ fn header_quota_is_clickable_and_drops_when_it_does_not_fit() {
             "{width}: quota left row 2"
         );
     }
-    let (term, _) = render_size(&mut app, full_w, 30);
+    let (term, _) = render_size(&mut app, full_w, 29);
     let cell = |x: u16, y: u16| term.backend().buffer()[(x, y)].clone();
     // The quota is the click target for the panel and keeps its warning colour when low.
     let q = app.quota_area;
@@ -8246,7 +8253,7 @@ fn header_quota_is_clickable_and_drops_when_it_does_not_fit() {
     assert_eq!(cell(low_x, 0).fg, app.theme.error);
     assert_eq!(cell(q.x, 0).fg, app.theme.label);
     // Dropped: nothing to click.
-    let (_term, _) = render_size(&mut app, full_w - 1, 30);
+    let (_term, _) = render_size(&mut app, full_w - 1, 29);
     assert_eq!(app.quota_area.width, 0);
 }
 
@@ -8255,14 +8262,14 @@ fn header_back_label_shortens_before_extras_are_cut() {
     let mut app = sample_app(&[]);
     app.raw_md = true;
     app.view = CenterView::Worktrees;
-    let (term, _) = render_size(&mut app, 120, 30);
+    let (term, _) = render_size(&mut app, 120, 29);
     let row = row_text(&term, 1);
     assert!(
         row.contains(" ‹ Overview ") && row.contains("[raw]"),
         "{row}"
     );
 
-    let (term, _) = render_size(&mut app, 14, 30);
+    let (term, _) = render_size(&mut app, 14, 29);
     let row = row_text(&term, 1);
     assert!(!row.contains("Overview"), "{row}");
     assert!(row.contains('‹') && row.contains("[raw]"), "{row}");
@@ -8290,13 +8297,13 @@ fn header_back_label_click_leaves_the_current_view() {
 fn header_keeps_the_host_filter_visible() {
     let mut app = two_host_app();
     app.host_filter = Some("remote_box".into());
-    let (term, _) = render_size(&mut app, 140, 40);
+    let (term, _) = render_size(&mut app, 140, 29);
     let scope = row_text(&term, 0);
     assert!(scope.contains("@remote_box"), "{scope}");
     assert!(app.header_host_areas.iter().all(|(r, _)| r.y == 1));
 
     app.host_filter = None;
-    let (term, _) = render_size(&mut app, 140, 40);
+    let (term, _) = render_size(&mut app, 140, 29);
     assert!(!row_text(&term, 0).contains('@'));
 }
 
@@ -8365,12 +8372,18 @@ fn project_strip_summarizes_every_project_state() {
     // colour.
     for layout in [LayoutMode::Two, LayoutMode::Tabs, LayoutMode::Three] {
         app.set_layout(layout);
-        let (term, _) = render_size(&mut app, 100, 30);
+        let (term, _) = render_size(&mut app, 100, 29);
         let row = row_text(&term, 0);
-        assert!(row.contains("p01 ● "), "{layout:?}: {row}");
+        assert!(row.contains("1 p01 "), "{layout:?}: {row}");
         assert!(!row.contains('['), "{layout:?}: {row}");
-        assert!(row.contains("p02 ⏸1"), "{layout:?}: {row}");
-        assert!(row.contains("p03 ✗ "), "{layout:?}: {row}");
+        assert!(
+            row.contains("2 p02 ") && row.contains("⏸1"),
+            "{layout:?}: {row}"
+        );
+        assert!(
+            row.contains("3 p03 ") && row.contains('✗'),
+            "{layout:?}: {row}"
+        );
         let (area, _) = app
             .strip_areas
             .iter()
@@ -8380,23 +8393,27 @@ fn project_strip_summarizes_every_project_state() {
             term.backend().buffer()[(area.x + 1, area.y)].bg,
             app.theme.warn
         );
-        // The current project is bold accent text, not a pill: only waiting projects are filled.
+        // The current project is a raised cell with a bold name, not an accent pill.
         let (current, _) = app
             .strip_areas
             .iter()
             .find(|(_, t)| *t == crate::strip::Target::Root("/work/p01".into()))
             .unwrap();
-        let cell = &term.backend().buffer()[(current.x + 1, current.y)];
-        assert_eq!(cell.fg, app.theme.accent);
-        assert!(cell.modifier.contains(Modifier::BOLD));
-        assert_ne!(cell.bg, app.theme.accent);
+        let buf = term.backend().buffer();
+        for x in current.x..current.right() {
+            assert_eq!(buf[(x, current.y)].bg, app.theme.surface, "column {x}");
+        }
+        let name = &buf[(current.x + 4, current.y)];
+        assert_eq!(name.symbol(), "p");
+        assert_eq!(name.fg, app.theme.text);
+        assert!(name.modifier.contains(Modifier::BOLD));
     }
 
     // A single project has no strip.
     app.state.sessions.retain(|id, _| id == "ses_p01");
     app.state.pending_questions.clear();
     assert!(crate::strip::entries(&app).is_empty());
-    let _ = render_size(&mut app, 100, 30);
+    let _ = render_size(&mut app, 100, 29);
     assert!(app.strip_areas.is_empty());
 }
 
@@ -8414,18 +8431,25 @@ fn project_strip_overflow_keeps_projects_needing_attention() {
 
     let text = |width| {
         crate::strip::fit(&entries, width)
-            .into_iter()
-            .map(|(_, t, ..)| t)
+            .iter()
+            .map(crate::strip::Cell::text)
             .collect::<String>()
     };
     // Wide: full names. Narrower: shortened, nothing hidden.
-    assert!(text(400).contains("p11-long-project-name ⏸1"));
-    let short = text(140);
+    let wide = text(400);
+    assert!(
+        wide.contains("p11-long-project-name") && wide.contains("⏸1"),
+        "{wide}"
+    );
+    let short = text(200);
     assert!(short.contains('…') && !short.contains('+'), "{short}");
     // Narrow: waiting and current stay, the rest are counted.
     let narrow = text(36);
-    assert!(narrow.contains("p11-l… ⏸1"), "{narrow}");
-    assert!(narrow.contains(" p07-l… "), "{narrow}");
+    assert!(
+        narrow.contains("p11-lon") && narrow.contains("⏸1"),
+        "{narrow}"
+    );
+    assert!(narrow.contains("p07-lon"), "{narrow}");
     assert!(narrow.contains('+'), "{narrow}");
     assert!(
         unicode_width::UnicodeWidthStr::width(narrow.as_str()) <= 36,
@@ -8433,6 +8457,55 @@ fn project_strip_overflow_keeps_projects_needing_attention() {
     );
     // Too narrow even for the waiting one: the marker still says something waits.
     assert!(text(14).contains('⏸'), "{}", text(14));
+}
+
+#[test]
+fn project_tabs_are_equally_wide_and_shrink_together() {
+    let mut app = many_projects_app(3);
+    app.scope_here = true;
+    app.home_project = "/work/p01".into();
+    let entries = crate::strip::entries(&app);
+    let widths = |width| -> Vec<usize> {
+        crate::strip::fit(&entries, width)
+            .iter()
+            .map(|c| unicode_width::UnicodeWidthStr::width(c.text().as_str()))
+            .collect()
+    };
+    // Short names: every tab has the minimum full width, however wide the terminal.
+    assert_eq!(widths(400), vec![16; 4]);
+    // Less room: all tabs shrink by the same amount before any is hidden.
+    assert_eq!(widths(48), vec![12; 4]);
+    assert!(crate::strip::fit(&entries, 48)
+        .iter()
+        .all(|c| c.text().starts_with(' ') && !c.text().starts_with("  ")));
+
+    // A long name widens every tab, up to the maximum, and is cut beyond it.
+    app.state.sessions.get_mut("ses_p02").unwrap().cwd =
+        "/work/p02-a-very-long-project-directory-name".into();
+    let entries = crate::strip::entries(&app);
+    let cells = crate::strip::fit(&entries, 400);
+    assert!(cells
+        .iter()
+        .all(|c| unicode_width::UnicodeWidthStr::width(c.text().as_str()) == 28));
+    assert!(cells.iter().any(|c| c.text().contains('…')));
+}
+
+#[test]
+fn project_tab_padding_is_part_of_the_click_target() {
+    let mut app = many_projects_app(2);
+    let (mut w, _peer) = pair_writer();
+    app.scope_here = true;
+    app.home_project = "/work/p01".into();
+    let _ = render_size(&mut app, 120, 30);
+    let (area, _) = app
+        .strip_areas
+        .iter()
+        .find(|(_, t)| *t == crate::strip::Target::Root("/work/p02".into()))
+        .cloned()
+        .unwrap();
+    assert_eq!(area.width, 16);
+    handle_mouse(&mut app, &mut w, click_at(area.right() - 1, area.y)).unwrap();
+    assert_eq!(app.home_project, "/work/p02");
 }
 
 #[test]
@@ -8468,9 +8541,9 @@ fn project_strip_digit_keys_jump_to_the_numbered_project() {
         Some(&None),
         "only the first nine are numbered"
     );
-    let (term, _) = render_size(&mut app, 200, 30);
+    let (term, _) = render_size(&mut app, 200, 29);
     let row = row_text(&term, 0);
-    assert!(row.contains(" 2 p02 "), "{row}");
+    assert!(row.contains("  2 p02 "), "{row}");
 
     // Space then the digit, from the which-key menu.
     fn press(app: &mut App, w: &mut HostRouter, c: char) {
@@ -12293,7 +12366,7 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
     key(&mut app, &mut w, KeyCode::Char('j'));
     assert_eq!(app.active_host, "remote_box");
     let (_, text) = render_size(&mut app, 140, 40);
-    assert!(text.contains("common ● "), "{text}");
+    assert!(text.contains("2 common "), "{text}");
     assert!(crate::strip::entries(&app)
         .iter()
         .any(|e| e.name == "common" && e.current));
@@ -14188,14 +14261,14 @@ fn borderless_three_layout_divides_the_columns_with_faint_lines() {
         assert_divided(&term, &app, x);
     }
     // A blank row above the Bus title.
-    assert!(row_text(&term, 2).contains(" Flow"));
-    let bus_y = (2..input_y)
+    assert!(row_text(&term, 3).contains(" Flow"));
+    let bus_y = (3..input_y)
         .find(|&y| row_text(&term, y).contains(" Bus / Tasks"))
         .unwrap();
     for x in right + crate::ui::PANEL_GAP..buf.area.width {
         assert_eq!(buf[(x, bus_y - 1)].symbol(), " ", "column {x}");
     }
-    let main_rows: String = (2..input_y).map(|y| row_text(&term, y)).collect();
+    let main_rows: String = (3..input_y).map(|y| row_text(&term, y)).collect();
     assert!(
         !main_rows.contains(['┌', '┐', '└', '┘', '├']),
         "{main_rows}"
@@ -14309,12 +14382,12 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
         let (term, _) = render_size(&mut app, 100, 30);
         let buf = term.backend().buffer();
         let center_x = app.sessions_area.right();
-        let row = row_text(&term, 2);
+        let row = row_text(&term, 3);
         let at = row.find(title).unwrap_or_else(|| panic!("{view:?}: {row}"));
         let x = row[..at].chars().count() as u16;
         assert!(x > center_x, "{view:?}: title in the center: {row}");
-        assert_eq!(buf[(x, 2)].fg, app.theme.accent, "{view:?}: focused title");
-        let main_rows: String = (2..app.input_area.y).map(|y| row_text(&term, y)).collect();
+        assert_eq!(buf[(x, 3)].fg, app.theme.accent, "{view:?}: focused title");
+        let main_rows: String = (3..app.input_area.y).map(|y| row_text(&term, y)).collect();
         assert!(
             !main_rows.contains(['┌', '┐', '└', '┘']),
             "{view:?}: {main_rows}"
@@ -14325,7 +14398,7 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
     app.view = CenterView::Diff;
     let (term, _) = render_size(&mut app, 100, 30);
     let buf = term.backend().buffer();
-    for y in 4..app.input_area.y {
+    for y in 5..app.input_area.y {
         assert_ne!(buf[(99, y)].symbol(), "x", "row {y}");
         assert_eq!(buf[(98, y)].symbol(), "x", "row {y}");
     }
@@ -14410,9 +14483,12 @@ fn project_strip_counts_only_what_waits() {
     app.state.pending_questions.insert(q.id.clone(), q);
     let (term, _) = render_size(&mut app, 100, 24);
     let row = row_text(&term, 0);
-    assert!(row.contains("p02 ⏸1"), "waiting keeps its count: {row}");
     assert!(
-        row.contains("p01 ● "),
+        row.contains("2 p02     ⏸1"),
+        "waiting keeps its count: {row}"
+    );
+    assert!(
+        row.contains("1 p01      ●  "),
         "running is a mark without a number: {row}"
     );
 }
@@ -16268,13 +16344,13 @@ fn center_views_have_a_blank_row_under_the_title_on_tall_screens() {
                 .skip(usize::from(center))
                 .collect::<String>()
         };
-        assert!(text_of(2).contains(title), "{view:?}");
-        assert_eq!(text_of(3).trim(), "", "{view:?}");
+        assert!(text_of(3).contains(title), "{view:?}");
+        assert_eq!(text_of(4).trim(), "", "{view:?}");
         // The way back is over the title, not against the session list.
-        let back = row_text(&term, 1);
+        let back = row_text(&term, 2);
         let back_x = back.chars().position(|c| c == '‹').unwrap();
-        let title_x = row_text(&term, 2).find(title).unwrap();
-        let title_x = row_text(&term, 2)[..title_x].chars().count();
+        let title_x = row_text(&term, 3).find(title).unwrap();
+        let title_x = row_text(&term, 3)[..title_x].chars().count();
         assert_eq!(back_x, title_x, "{view:?}: {back}");
     }
 }
