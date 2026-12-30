@@ -587,6 +587,14 @@ impl Conn {
                     self.emit(AgentEvent::Quota(q));
                 }
             }
+            "thread/name/updated" => {
+                let ours = p["threadId"]
+                    .as_str()
+                    .is_none_or(|id| id == *self.thread.lock().unwrap_or_else(|e| e.into_inner()));
+                if let Some(name) = p["threadName"].as_str().filter(|n| ours && !n.is_empty()) {
+                    self.emit(AgentEvent::Title(name.to_string()));
+                }
+            }
             "thread/started" => {
                 if let Some(id) = p
                     .get("thread")

@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 pub(crate) fn sample_app(lines: &[&str]) -> App {
     let mut app = test_app();
     let s = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -2303,6 +2304,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
     let mut app = test_app();
     app.home_project = "/work/alpha".into();
     let mk = |id: &str, cwd: &str, root: Option<&str>| ertangle_core::Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -3159,6 +3161,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 1. Live session: should not appear in the list.
     let s_live = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -3199,6 +3202,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 2. Older ended session with native_id (resumable).
     let s_old = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -3239,6 +3243,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 3. Newer failed session without native_id (not resumable).
     let s_new = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -5952,6 +5957,7 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
 
     // Live parent session in /work/alpha
     let s_parent_live = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -6083,6 +6089,7 @@ fn test_resume_picker_tab_toggle_and_project_command() {
 
     let now = ertangle_core::now_millis();
     let s_ended = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -6188,6 +6195,7 @@ fn test_question_picker_single_and_multi_select() {
     let mut app = test_app();
     let (mut w, _rx) = pair_writer();
     let s = Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -6388,6 +6396,7 @@ fn test_multiple_questions_per_session_answered_sequentially() {
 
 fn make_test_session(id: &str) -> Session {
     Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -9178,6 +9187,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
     app.show_ended = true;
     // Add an exited session ("ses_end_1") and another exited session ("ses_end_2") sorted before it.
     let mut s1 = ertangle_core::Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -17052,4 +17062,19 @@ fn the_slash_list_shows_the_agents_descriptions_cut_to_one_row() {
         .collect();
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert!(shown[0].contains('…'), "{shown:?}");
+}
+
+#[test]
+fn the_sidebar_shows_the_title_of_an_unnamed_session() {
+    let mut app = sample_app(&[]);
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.label = ertangle_core::default_label(&s.role, &s.id);
+    s.title = Some("Fix the login flow".into());
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("Fix the login flow"), "{text}");
+
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.label = "backend".into();
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(!text.contains("Fix the login flow"), "{text}");
 }

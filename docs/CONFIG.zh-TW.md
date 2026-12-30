@@ -105,6 +105,7 @@ extra = "Follow guidelines in CONTRIBUTING.md closely"
 [sessions]                        # 僅限全域設定：封存的 session 可用 :resume 找回的保留範圍
 archive_max = 100                 # 最多保留幾個封存的 session
 archive_max_days = 30             # 結束超過這個天數的封存 session 會刪除
+auto_title = true                 # 依第一則提示詞自動命名 session
 
 [playbooks.tdd]
 # 內建劇本：coord-review、tdd-pair、dual-review。同名設定會覆寫內建劇本，

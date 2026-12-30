@@ -327,6 +327,7 @@ mod tests {
 
     fn sess() -> Session {
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,

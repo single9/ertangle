@@ -283,7 +283,11 @@ pub(crate) fn session_title(app: &App, s: &Session) -> String {
         .iter()
         .flat_map(|(_, st)| st.sessions.values().map(Session::project_root))
         .collect();
-    format!("{} · {}", project_name(s.project_root(), &roots), s.label)
+    format!(
+        "{} · {}",
+        project_name(s.project_root(), &roots),
+        s.name_with_label()
+    )
 }
 
 /// `→ project · label` of the session that gets what is typed, or nothing without one.

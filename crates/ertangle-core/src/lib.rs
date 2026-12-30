@@ -561,6 +561,10 @@ pub struct Session {
     pub kind: AgentKind,
     /// Human-readable label, e.g. `worker/eu-zip`.
     pub label: String,
+    /// Summary of what the session is about, shown to people while the label is the generated
+    /// one. Never an address: see [`Session::display_name`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Working directory (may be a worktree path).
     pub cwd: String,
     /// Records branch name if within a worktree.
@@ -649,6 +653,46 @@ pub struct Session {
     /// Kept from the first limit until a turn finishes, across the resumes in between.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_streak: Option<QuotaStreak>,
+}
+
+/// The label a session gets when nobody names it.
+pub fn default_label(role: &Role, id: &str) -> String {
+    format!("{}/{}", role.id(), id.get(4..8).unwrap_or(id))
+}
+
+/// Whether `label` is a generated one carried over by a handoff, e.g. `worker/1a2b→codex`.
+fn is_handed_over_label(label: &str) -> bool {
+    let Some((source, _)) = label.split_once('→') else {
+        return false;
+    };
+    source.split_once('/').is_some_and(|(role, suffix)| {
+        !role.is_empty() && suffix.len() == 4 && suffix.chars().all(|c| c.is_ascii_hexdigit())
+    })
+}
+
+impl Session {
+    /// Whether nobody chose the label, so a title may stand in for it.
+    pub fn has_generated_label(&self) -> bool {
+        self.label == default_label(&self.role, &self.id) || is_handed_over_label(&self.label)
+    }
+
+    /// The display name, followed by the label when they differ so it can still be typed.
+    pub fn name_with_label(&self) -> std::borrow::Cow<'_, str> {
+        let name = self.display_name();
+        if name == self.label {
+            name.into()
+        } else {
+            format!("{name} ({})", self.label).into()
+        }
+    }
+
+    /// The name to show to people. Commands, mentions and the agent bus use `label`.
+    pub fn display_name(&self) -> &str {
+        match &self.title {
+            Some(title) if self.has_generated_label() => title,
+            _ => &self.label,
+        }
+    }
 }
 
 /// A session waiting for its quota to reset.
@@ -1630,6 +1674,10 @@ pub enum Event {
         session: SessionId,
         label: String,
     },
+    SessionTitle {
+        session: SessionId,
+        title: String,
+    },
     /// Short status note updated by agent via `ertangle_status`.
     SessionNote {
         session: SessionId,
@@ -2566,6 +2614,7 @@ impl State {
                 self.transcripts.remove(session);
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.native_id = None;
+                    s.title = None;
                     s.cost = Cost::default();
                     s.context = None;
                     s.status_note = None;
@@ -2585,6 +2634,13 @@ impl State {
                     s.label = label.clone();
                 } else if let Some(s) = self.archived_sessions.get_mut(session) {
                     s.label = label.clone();
+                }
+            }
+            Event::SessionTitle { session, title } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.title = Some(title.clone());
+                } else if let Some(s) = self.archived_sessions.get_mut(session) {
+                    s.title = Some(title.clone());
                 }
             }
             Event::SessionNote { session, note } => {
@@ -4546,6 +4602,57 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_title_stands_in_only_for_a_generated_label() {
+        let mut s = busy_session().sessions.remove("s1").unwrap();
+        s.id = "ses_1a2bcdef".into();
+        s.role = Role::Worker;
+        s.label = default_label(&s.role, &s.id);
+        assert_eq!(s.label, "worker/1a2b");
+        assert_eq!(s.display_name(), "worker/1a2b");
+        assert_eq!(s.name_with_label(), "worker/1a2b");
+
+        s.title = Some("修正登入".into());
+        assert_eq!(s.display_name(), "修正登入");
+        assert_eq!(s.name_with_label(), "修正登入 (worker/1a2b)");
+
+        s.label = "worker/9f9f→codex".into();
+        assert_eq!(s.display_name(), "修正登入", "handed over");
+
+        for explicit in ["reviewer/task_1", "backend", "worker/9f9f", "api→codex"] {
+            s.label = explicit.into();
+            assert_eq!(s.display_name(), explicit);
+        }
+    }
+
+    #[test]
+    fn a_title_is_set_by_its_event_cleared_with_the_conversation_and_absent_in_old_logs() {
+        let mut st = busy_session();
+        let old = serde_json::to_string(&st.sessions["s1"]).unwrap();
+        assert!(!old.contains("title"), "{old}");
+        assert_eq!(serde_json::from_str::<Session>(&old).unwrap().title, None);
+
+        st.apply(&rec(
+            1,
+            Event::SessionTitle {
+                session: "s1".into(),
+                title: "修正登入".into(),
+            },
+        ));
+        assert_eq!(st.sessions["s1"].title.as_deref(), Some("修正登入"));
+        let label = st.sessions["s1"].label.clone();
+        assert_eq!(st.resolve_session_id(&label).as_deref(), Some("s1"));
+        assert_eq!(st.resolve_session_id("修正登入"), None, "not an address");
+
+        st.apply(&rec(
+            2,
+            Event::SessionCleared {
+                session: "s1".into(),
+            },
+        ));
+        assert_eq!(st.sessions["s1"].title, None);
+    }
+
+    #[test]
     fn pending_prompts_survive_a_snapshot_and_old_logs_read_as_sent() {
         let mut st = busy_session();
         st.apply(&rec(10, prompt("second", true)));
@@ -4578,6 +4685,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sample_session(id: &str) -> Session {
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,

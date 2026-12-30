@@ -56,6 +56,8 @@ pub enum AgentEvent {
     Commands(Vec<ertangle_core::CommandInfo>),
     /// Native session ID of the agent (for resumption). Sent only when resumption is possible with this ID.
     NativeId(String),
+    /// A title for the conversation, from the agent.
+    Title(String),
     /// Quota exhausted / rate limited.
     Limited(String),
     /// Sets a status note for the session (e.g. failure reason).
@@ -160,6 +162,12 @@ pub trait AgentControl: Send + Sync {
     /// Sends a prompt with files/images attached. By default inlines attachments into text; adapters supporting image blocks override this.
     fn send_input_with(&self, text: &str, attachments: &[ertangle_core::Attachment]) -> Result<()> {
         self.send_input(&ertangle_core::compose_text(text, attachments, true))
+    }
+    /// Asks the agent for a short title of `description`, answered with [`AgentEvent::Title`].
+    /// Agents that cannot do this without a model turn of their own ignore it.
+    fn request_title(&self, description: &str) -> Result<()> {
+        let _ = description;
+        Ok(())
     }
     /// Interrupts the current turn (without killing the process).
     fn cancel(&self) -> Result<()>;

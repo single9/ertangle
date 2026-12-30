@@ -2036,7 +2036,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
             .values()
             .chain(h.state.archived_sessions.values())
         {
-            parent_map.insert(s.id.clone(), s.label.clone());
+            parent_map.insert(s.id.clone(), s.display_name().to_string());
         }
     }
     for s in app
@@ -2045,7 +2045,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
         .values()
         .chain(app.state.archived_sessions.values())
     {
-        parent_map.insert(s.id.clone(), s.label.clone());
+        parent_map.insert(s.id.clone(), s.display_name().to_string());
     }
 
     // Single-host labels keep path-based disambiguation of identical directory names.
@@ -2111,7 +2111,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
             let label = format!(
                 "{proj_prefix}{} {}{tag_part}  {}  {}  {}{parent_suffix}{summary_suffix}",
                 s.glyph(),
-                s.label,
+                s.name_with_label(),
                 kind_model,
                 age,
                 resumable_glyph
@@ -2245,7 +2245,10 @@ pub(crate) fn start_limit_picker(app: &mut App) -> bool {
         .selected_id()
         .and_then(|id| app.state.sessions.get(&id))
         .filter(|s| s.is_stopped_at_limit())
-        .and_then(|s| s.limit_hit.map(|hit| (s.id.clone(), s.label.clone(), hit)))
+        .and_then(|s| {
+            s.limit_hit
+                .map(|hit| (s.id.clone(), s.display_name().to_string(), hit))
+        })
     else {
         return false;
     };
@@ -3352,7 +3355,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         })
                         .cloned();
                     if let Some(s) = found {
-                        let label = s.label.clone();
+                        let label = s.display_name().to_string();
                         if !s.status.is_live() && s.native_id.is_some() {
                             if let Some((text, attachments)) = app.pending_prompt_draft.take() {
                                 send_resume_with_prompt(app, writer, id, text, attachments)?;

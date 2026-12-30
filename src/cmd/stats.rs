@@ -744,6 +744,7 @@ mod tests {
         created_ms: u64,
     ) -> Session {
         Session {
+            title: None,
             remote_parent: None,
             id: id.into(),
             kind,

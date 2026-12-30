@@ -59,6 +59,14 @@ With several hosts connected, the projects registered on each host (`[tui].proje
 
 ---
 
+## Session Names
+
+A session you did not label is called `<role>/<4 characters>`. After you type its first meaningful prompt, the screen shows a title instead: the first line of the prompt at once, then the agent's own title when it can make one (Claude does). Slash commands, `!` commands and very short prompts (such as `ok`) do not name a session. After `/clear`, the next prompt names it again.
+
+- The label does not change: commands and `@` mentions still use it. Select the session and run `:quota` to see it, and the pickers show it after the title.
+- A label you chose (including with `:rename <label>`) always wins over the title.
+- To turn this off, disable "Name sessions automatically" (`sessions.auto_title`) in `:settings`.
+
 ## Multi-Host Sidebar
 
 When two or more hosts are connected, the left sidebar is filtered with an orthogonal `(Project × Host)` selector, shown by the project strip and the Header:

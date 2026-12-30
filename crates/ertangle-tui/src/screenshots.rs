@@ -52,6 +52,7 @@ const ANSI: [&str; 16] = [
 
 pub(crate) fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: &str) -> Session {
     Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,

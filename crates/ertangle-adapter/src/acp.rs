@@ -738,6 +738,11 @@ impl Conn {
             .unwrap_or(&Value::Null);
         let kind = update["sessionUpdate"].as_str().unwrap_or("");
         match kind {
+            "session_info_update" => {
+                if let Some(title) = update["title"].as_str().filter(|t| !t.is_empty()) {
+                    self.emit(AgentEvent::Title(title.to_string()));
+                }
+            }
             "available_commands_update" => {
                 let commands = update["availableCommands"]
                     .as_array()
@@ -3524,6 +3529,26 @@ mod rate_limit_tests {
         assert_eq!(last.cache_read_tokens, 8000);
         assert_eq!(last.cache_write_tokens, 500);
         assert!((last.usd - 0.02).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_session_info_update_carries_the_title() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+        for title in ["", "修正登入"] {
+            conn.on_update(&json!({
+                "params": { "update": { "sessionUpdate": "session_info_update", "title": title } }
+            }));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let titles: Vec<_> = rx
+            .try_iter()
+            .filter_map(|e| match e {
+                AgentEvent::Title(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(titles, ["修正登入"]);
     }
 
     #[test]

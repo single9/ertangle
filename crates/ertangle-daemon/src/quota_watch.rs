@@ -778,6 +778,7 @@ mod tests {
         live: bool,
     ) -> ertangle_core::Session {
         ertangle_core::Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,

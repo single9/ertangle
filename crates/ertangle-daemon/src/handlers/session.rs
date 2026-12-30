@@ -250,7 +250,7 @@ pub(crate) fn handle_spawn_with(
     let label = spawn
         .label
         .clone()
-        .unwrap_or_else(|| format!("{}/{}", role.id(), id.get(4..8).unwrap_or(&id)));
+        .unwrap_or_else(|| ertangle_core::default_label(&role, &id));
     // `worker_order` skips agents that are over or near quota, then falls back to the existing resolution order.
     let parent_kind = parent.as_ref().and_then(|pid| {
         lock(&shared.inner)
@@ -561,8 +561,23 @@ pub(crate) fn handle_spawn_with(
         }
     }
 
+    // A successor still does the same work; nothing of a scratch session is kept.
+    let title = spawn
+        .inherit_from
+        .as_ref()
+        .filter(|_| !is_scratch)
+        .and_then(|source| {
+            let source = shared.resolve_session(source);
+            lock(&shared.inner)
+                .state
+                .sessions
+                .get(&source)?
+                .title
+                .clone()
+        });
     let session = Session {
         id: id.clone(),
+        title,
         kind: kind.clone(),
         label,
         cwd: cwd.to_string_lossy().to_string(),
@@ -965,6 +980,11 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
                 from: prompt_from.clone(),
                 pending: false,
             });
+        }
+    }
+    if prompt_from.is_none() {
+        if let Some(prompt) = prompt.as_deref() {
+            shared.title_from_prompt(&id, prompt);
         }
     }
 
@@ -1429,6 +1449,8 @@ pub(crate) fn handle_prompt(
     }
     // Taken up front so concurrent prompts cannot both attach it; restored if this one is rejected.
     let pending = lock(&shared.shell_history).take_pending_prompt(&sid);
+    // Without the shell output that may be put in front of it.
+    let typed = text.clone();
     let text = match pending.as_ref().map(|p| p.prefix()) {
         Some(prefix) if text.trim().is_empty() => prefix,
         Some(prefix) => format!("{prefix}\n\n{text}"),
@@ -1474,6 +1496,7 @@ pub(crate) fn handle_prompt(
             match enqueue_res {
                 Ok(items) => {
                     let n = items.len();
+                    shared.title_from_prompt(&sid, &typed);
                     shared.emit(Event::QueueChanged {
                         session: sid,
                         items,
@@ -1494,6 +1517,7 @@ pub(crate) fn handle_prompt(
 
     match send_prompt(shared, &sid, &text, &clean_attachments, None) {
         Ok(()) => {
+            shared.title_from_prompt(&sid, &typed);
             let _ = reply.send(Frame::ok());
         }
         Err(e) => {

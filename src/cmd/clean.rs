@@ -311,6 +311,7 @@ mod tests {
         status: SessionStatus,
     ) -> Session {
         Session {
+            title: None,
             id: id.into(),
             kind: AgentKind::OpenCode,
             label: label.into(),

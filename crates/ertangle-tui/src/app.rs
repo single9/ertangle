@@ -165,7 +165,7 @@ fn limit_hint(
         limit: *limit,
         interrupted: *interrupted,
     };
-    let label = &before.sessions.get(session)?.label;
+    let label = before.sessions.get(session)?.display_name();
     Some(tr!(
         "{label} {what}，已停止；選取後按 Enter 處理",
         label = label,
@@ -2487,7 +2487,7 @@ impl App {
             .state
             .sessions
             .get(&target_session)
-            .map_or_else(|| short(&target_session), |s| s.label.clone());
+            .map_or_else(|| short(&target_session), |s| s.display_name().to_string());
         self.status = if cross_project {
             tr!(
                 "已跳到其他專案的 {label} (已切換為顯示全部專案)",

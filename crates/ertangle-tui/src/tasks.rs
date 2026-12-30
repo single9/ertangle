@@ -204,7 +204,7 @@ fn session_label(app: &App, id: &str) -> String {
     app.state
         .sessions
         .get(id)
-        .map_or_else(|| short(id), |s| s.label.clone())
+        .map_or_else(|| short(id), |s| s.display_name().to_string())
 }
 
 /// Compact relative-time formatting.

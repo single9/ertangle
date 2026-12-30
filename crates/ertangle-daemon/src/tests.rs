@@ -224,6 +224,7 @@ struct MockCtl {
     send_nows: Arc<Mutex<usize>>,
     permissions: Arc<Mutex<Vec<(String, Decision)>>>,
     fail_send: Arc<std::sync::atomic::AtomicBool>,
+    title_requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl MockCtl {
@@ -245,6 +246,13 @@ impl MockCtl {
 }
 
 impl AgentControl for MockCtl {
+    fn request_title(&self, description: &str) -> Result<()> {
+        self.title_requests
+            .lock()
+            .unwrap()
+            .push(description.to_string());
+        Ok(())
+    }
     fn send_input(&self, text: &str) -> Result<()> {
         if self.fail_send.load(std::sync::atomic::Ordering::SeqCst) {
             anyhow::bail!("mock send failure");
@@ -320,6 +328,7 @@ fn add_session(
     inner.state.sessions.insert(
         id.to_string(),
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -1150,6 +1159,7 @@ fn temp_repo(tag: &str) -> PathBuf {
 fn wt_session(repo: &Path, id: &str) -> Session {
     let (dir, branch) = make_worktree(repo, id).unwrap();
     Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -2078,6 +2088,7 @@ fn ertangle_status_line_matches_only_ertangle_dir() {
 
 pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
     Session {
+        title: None,
         remote_parent: None,
         last_turn_ms: None,
         quota_wait: None,
@@ -6229,6 +6240,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
     let shared = test_shared();
     let cwd = temp_cwd();
     let ctl = MockCtl {
+        title_requests: Default::default(),
         permissions: Arc::default(),
         inputs: Arc::new(Mutex::new(Vec::new())),
         wakes: Arc::new(Mutex::new(0)),
@@ -8623,6 +8635,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
     let parent_id: SessionId = "ses_coord".into();
     shared.emit(Event::SessionStarted {
         session: Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -8667,6 +8680,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
     std::fs::write(wt_dir.join("feature.txt"), "done\n").unwrap();
     shared.emit(Event::SessionStarted {
         session: Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -10452,6 +10466,7 @@ mod t128_project_bus_tests {
         project_dir: &Path,
     ) {
         let s = Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -16730,4 +16745,116 @@ fn task_assignment_warns_only_when_assignee_context_reaches_threshold() {
         let reply = format!("{:?}", rx.next().expect("TaskCreate reply"));
         assert!(!reply.contains("assignee context"), "{creator}: {reply}");
     }
+}
+
+/// An idle session with the generated label, and its mock.
+fn untitled_session(shared: &Arc<Shared>, id: &str) -> MockCtl {
+    let ctl = MockCtl::default();
+    let label = ertangle_core::default_label(&Role::Worker, id);
+    add_session(
+        shared,
+        id,
+        &label,
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &temp_cwd(),
+    );
+    ctl
+}
+
+fn type_prompt(shared: &Arc<Shared>, session: &str, text: &str) {
+    let frame = request(
+        shared,
+        Request::Prompt {
+            session: session.into(),
+            text: text.into(),
+            attachments: Vec::new(),
+            queue: false,
+        },
+    );
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+}
+
+fn title_of(shared: &Arc<Shared>, id: &str) -> Option<String> {
+    lock(&shared.inner).state.sessions[id].title.clone()
+}
+
+#[test]
+fn the_first_meaningful_prompt_titles_an_unnamed_session() {
+    let shared = test_shared();
+    let ctl = untitled_session(&shared, "ses_t1a2");
+    for trivial in ["ok", "/compact now please", "continue"] {
+        type_prompt(&shared, "ses_t1a2", trivial);
+    }
+    assert_eq!(title_of(&shared, "ses_t1a2"), None);
+
+    type_prompt(&shared, "ses_t1a2", "**Fix** the login flow\nmore detail");
+    assert_eq!(
+        title_of(&shared, "ses_t1a2").as_deref(),
+        Some("Fix the login flow")
+    );
+    type_prompt(&shared, "ses_t1a2", "and now something else entirely");
+    assert_eq!(
+        ctl.title_requests.lock().unwrap().as_slice(),
+        ["**Fix** the login flow\nmore detail"]
+    );
+
+    // The agent's answer replaces the first line, and the label still addresses the session.
+    let event = shared.agent_title("ses_t1a2", "登入流程修正").unwrap();
+    shared.emit(event);
+    assert_eq!(
+        title_of(&shared, "ses_t1a2").as_deref(),
+        Some("登入流程修正")
+    );
+    assert_eq!(shared.resolve_session("worker/t1a2"), "ses_t1a2");
+
+    shared.emit(Event::SessionCleared {
+        session: "ses_t1a2".into(),
+    });
+    assert_eq!(title_of(&shared, "ses_t1a2"), None);
+}
+
+#[test]
+fn a_named_session_gets_no_title_not_even_a_late_one() {
+    let shared = test_shared();
+    let ctl = untitled_session(&shared, "ses_t2a2");
+    shared.emit(Event::SessionLabel {
+        session: "ses_t2a2".into(),
+        label: "backend".into(),
+    });
+    type_prompt(&shared, "ses_t2a2", "fix the login flow");
+    assert_eq!(title_of(&shared, "ses_t2a2"), None);
+    assert!(ctl.title_requests.lock().unwrap().is_empty());
+    assert!(shared.agent_title("ses_t2a2", "Late answer").is_none());
+}
+
+#[test]
+fn a_prompt_from_the_bus_gives_no_title() {
+    let shared = test_shared();
+    untitled_session(&shared, "ses_t3a2");
+    crate::handlers::session::send_prompt(
+        &shared,
+        "ses_t3a2",
+        "please review the branch",
+        &[],
+        Some("ses_other"),
+    )
+    .unwrap();
+    assert_eq!(title_of(&shared, "ses_t3a2"), None);
+}
+
+#[test]
+fn a_scratch_title_is_not_logged() {
+    let (sh, _) = scratch_shared(|_| {});
+    assert!(matches!(spawn_scratch(&sh), Frame::Ok { .. }));
+    let s = scratch_session(&sh);
+    let event = Event::SessionTitle {
+        session: s.id.clone(),
+        title: "secret".into(),
+    };
+    sh.emit(event.clone());
+    let inner = sh.inner.lock().unwrap();
+    assert!(crate::scratch::is_scratch_content(&inner.state, &event));
+    let logged = crate::scratch::loggable(&inner.state);
+    assert_eq!(logged.sessions[&s.id].title, None);
 }

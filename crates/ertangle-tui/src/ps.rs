@@ -235,7 +235,10 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
     f.render_widget(
         Paragraph::new(lines).block(crate::ui::overlay_block(
             &app.theme,
-            tr!(" 處理程序與 Subagent 監控 ({label}) ", label = s.label),
+            tr!(
+                " 處理程序與 Subagent 監控 ({label}) ",
+                label = s.display_name()
+            ),
         )),
         area,
     );

@@ -131,7 +131,8 @@ pub(crate) fn is_scratch_content(state: &State, event: &Event) -> bool {
         | Event::CheckpointUpdated { session, .. }
         | Event::QueueChanged { session, .. }
         | Event::PermissionResolved { session, .. }
-        | Event::QuestionResolved { session, .. } => session,
+        | Event::QuestionResolved { session, .. }
+        | Event::SessionTitle { session, .. } => session,
         Event::PermissionRequested { request } => &request.session,
         Event::QuestionRequested { question } => &question.session,
         _ => return false,
@@ -149,6 +150,9 @@ pub(crate) fn loggable(state: &State) -> State {
         .map(|s| s.id.clone())
         .collect();
     for sid in &scratch {
+        if let Some(s) = state.sessions.get_mut(sid) {
+            s.title = None;
+        }
         state.transcripts.remove(sid);
         state.checkpoints.remove(sid);
         state.queues.remove(sid);

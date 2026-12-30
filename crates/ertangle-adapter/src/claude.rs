@@ -238,9 +238,19 @@ impl Conn {
         }
     }
 
-    /// Replies to our control requests; only `initialize` carries something we use.
+    /// Replies to our control requests; only `initialize` and the title carry something we use.
     fn on_control_response(&self, msg: &Value) {
-        if msg.pointer("/response/request_id").and_then(Value::as_str) != Some(INIT_REQUEST_ID) {
+        let request_id = msg.pointer("/response/request_id").and_then(Value::as_str);
+        if request_id.is_some_and(|id| id.starts_with(TITLE_REQUEST_PREFIX)) {
+            // Errors (e.g. an older CLI without the subtype) carry no title and are ignored.
+            if let Some(title) = msg.pointer("/response/response/title") {
+                if let Some(title) = title.as_str().filter(|t| !t.trim().is_empty()) {
+                    self.emit(AgentEvent::Title(title.to_string()));
+                }
+            }
+            return;
+        }
+        if request_id != Some(INIT_REQUEST_ID) {
             return;
         }
         let commands = msg.pointer("/response/response/commands");
@@ -716,6 +726,21 @@ fn truncate(s: &str, max: usize) -> String {
 
 const INIT_REQUEST_ID: &str = "ertangle-init";
 
+const TITLE_REQUEST_PREFIX: &str = "ertangle-title-";
+
+/// Control message asking for a title of `description`, without adding it to the conversation.
+fn title_request(description: &str) -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": format!("{TITLE_REQUEST_PREFIX}{}", std::process::id()),
+        "request": {
+            "subtype": "generate_session_title",
+            "description": description,
+            "persist": false
+        }
+    })
+}
+
 /// Control message whose reply lists the slash commands. `system/init` lists them too, but only
 /// arrives after the first prompt.
 fn initialize_request() -> Value {
@@ -753,6 +778,10 @@ impl ClaudeControl {
 }
 
 impl AgentControl for ClaudeControl {
+    fn request_title(&self, description: &str) -> Result<()> {
+        self.conn.send_raw(&title_request(description))
+    }
+
     fn send_input(&self, text: &str) -> Result<()> {
         self.send_input_with(text, &[])
     }

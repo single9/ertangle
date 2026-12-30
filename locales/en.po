@@ -8126,6 +8126,10 @@ msgid "額度重置後自動接續"
 msgstr "Resume after quota reset"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "自動命名 session"
+msgstr "Name sessions automatically"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "共用 cargo target"
 msgstr "Shared cargo target"
 
@@ -8736,6 +8740,10 @@ msgstr "After the daemon ends unexpectedly or the computer reboots, resume the s
 #: crates/ertangle-tui/src/settings.rs
 msgid "agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗額度。`[handoff] auto` 有可用的 fallback 時改為交接。"
 msgstr "A session whose agent ran out of quota keeps its tasks and queued messages, and the daemon resumes it after the reset, which uses quota. With `[handoff] auto` and a usable fallback it is handed off instead."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "sessions.auto_title：沒有指定標籤的 session，依第一則提示詞自動取名顯示。指令仍使用標籤。僅限全域。"
+msgstr "sessions.auto_title: name sessions without a label after their first prompt. Commands still use the label. Global only."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"

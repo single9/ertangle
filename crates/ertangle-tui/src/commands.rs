@@ -70,7 +70,7 @@ pub(crate) fn submit_prompt_or_route(
                 crate::menu::start_confirm_resume_prompt(
                     app,
                     id,
-                    s.label,
+                    s.display_name().to_string(),
                     s.status,
                     resumable,
                     body,
@@ -1623,6 +1623,7 @@ pub(crate) fn execute_jump(app: &mut App, writer: &mut HostRouter, query: &str) 
     let sessions = app.state.sessions_sorted();
     if let Some((idx, s)) = sessions.iter().enumerate().find(|(_, s)| {
         s.label.to_ascii_lowercase().contains(&q)
+            || s.display_name().to_ascii_lowercase().contains(&q)
             || s.id.to_ascii_lowercase().contains(&q)
             || s.kind.id().to_ascii_lowercase().contains(&q)
             || s.branch
@@ -1632,7 +1633,11 @@ pub(crate) fn execute_jump(app: &mut App, writer: &mut HostRouter, query: &str) 
                 .contains(&q)
     }) {
         app.selected = idx;
-        app.status = tr!("已跳轉至 {label} ({id})", label = s.label, id = s.id);
+        app.status = tr!(
+            "已跳轉至 {label} ({id})",
+            label = s.name_with_label(),
+            id = s.id
+        );
         if app.view == CenterView::Diff {
             request_selected_diff(app, writer)?;
         }

@@ -1900,7 +1900,7 @@ pub(crate) fn format_banner_label(app: &App, host: &str, session: &str) -> Strin
     } else {
         app.state_for_host(host)
             .and_then(|s| s.sessions.get(session))
-            .map_or_else(|| short(session), |s| s.label.clone())
+            .map_or_else(|| short(session), |s| s.display_name().to_string())
     };
     if app.has_multiple_hosts() {
         format!("[{host}] {label}")
@@ -2064,9 +2064,9 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
         };
         let label = if multi_host {
             let hname = vis.get(i).map(|(h, _)| h.as_str()).unwrap_or("");
-            format!(" {} [{hname}] {} {mark}", s.glyph(), s.label)
+            format!(" {} [{hname}] {} {mark}", s.glyph(), s.display_name())
         } else {
-            format!(" {} {} {mark}", s.glyph(), s.label)
+            format!(" {} {} {mark}", s.glyph(), s.display_name())
         };
         items.push((label, style));
     }
@@ -2626,7 +2626,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             push_span(
                 &mut spans,
                 &mut used,
-                format!(" {}", truncate_width(&s.label, budget)),
+                format!(" {}", truncate_width(s.display_name(), budget)),
                 label_style,
             );
             if !right.is_empty() {
@@ -2798,7 +2798,10 @@ fn sidebar_width(app: &App, max: u16) -> u16 {
                 lead = lead.saturating_add(name).saturating_add(1);
             }
             let tag = host_tag(app, host, &s).map_or(0, |(tag, _)| tag.width() + 1);
-            Some(lead.saturating_add(s.label.width()).saturating_add(tag))
+            Some(
+                lead.saturating_add(s.display_name().width())
+                    .saturating_add(tag),
+            )
         })
         .max()
         .unwrap_or(0);
@@ -3822,7 +3825,7 @@ pub(crate) fn transcript_title_at(
         ));
     }
     parts.push((
-        s.label.clone(),
+        s.display_name().to_string(),
         panel_title_style(theme, app.sidebar_focus.is_none()),
     ));
     if let Some(c) = s.context {
@@ -3947,7 +3950,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
         Some(id) => match app.state.sessions.get(&id) {
             Some(s) => tr!(
                 " Diff: {label} ({branch})  {file_part}+{added} -{removed} ",
-                label = s.label,
+                label = s.display_name(),
                 branch = s.branch.as_deref().unwrap_or("main"),
                 file_part = file_part,
                 added = app.diff_added,
@@ -4048,7 +4051,13 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
             let state_tag = if wt.live { "● live" } else { "✓ exited" };
             lines.push(Line::from(vec![
                 Span::styled(
-                    format!("{:<20} ", wt.label),
+                    format!(
+                        "{:<20} ",
+                        app.state
+                            .sessions
+                            .get(&wt.session)
+                            .map_or(wt.label.as_str(), |s| s.display_name())
+                    ),
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
@@ -4173,7 +4182,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         app.state
             .sessions
             .get(sid)
-            .map(|s| s.label.clone())
+            .map(|s| s.display_name().to_string())
             .unwrap_or_else(|| short(sid))
     };
     for m in msgs.iter().skip(start) {

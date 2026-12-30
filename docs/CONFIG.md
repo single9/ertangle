@@ -105,6 +105,7 @@ extra = "Follow guidelines in CONTRIBUTING.md closely"
 [sessions]                        # Global only: how long archived sessions stay available for :resume
 archive_max = 100                 # Archived sessions kept
 archive_max_days = 30             # Archived sessions that ended longer ago than this many days are deleted
+auto_title = true                 # Name sessions after their first prompt
 
 [playbooks.tdd]
 # Built-in playbooks: coord-review, tdd-pair, dual-review. Same-name settings override built-ins,

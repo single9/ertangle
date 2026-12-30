@@ -8067,6 +8067,10 @@ msgid "額度重置後自動接續"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "自動命名 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "共用 cargo target"
 msgstr ""
 
@@ -8676,6 +8680,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗額度。`[handoff] auto` 有可用的 fallback 時改為交接。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "sessions.auto_title：沒有指定標籤的 session，依第一則提示詞自動取名顯示。指令仍使用標籤。僅限全域。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

@@ -73,8 +73,12 @@ pub(crate) fn cmd_sessions(json: bool) -> Result<()> {
             s.transport.as_str()
         };
         let note = note.map(|n| format!("  ({n})")).unwrap_or_default();
+        let title = match s.display_name() {
+            name if name != s.label => format!("  「{name}」"),
+            _ => String::new(),
+        };
         println!(
-            "{}  {:<22} {:<11} {:<9} {:<6} {:<14} {:<7} {} @{}{}",
+            "{}  {:<22} {:<11} {:<9} {:<6} {:<14} {:<7} {} @{}{}{}",
             s.id,
             s.label,
             match &s.model {
@@ -87,7 +91,8 @@ pub(crate) fn cmd_sessions(json: bool) -> Result<()> {
             transport,
             s.cwd,
             branch,
-            note
+            note,
+            title
         );
     }
     Ok(())
@@ -562,7 +567,7 @@ pub(crate) fn cmd_ps(session: Option<String>, json: bool) -> Result<()> {
     }
 
     for s in target_sessions {
-        println!("=== {} ({}) ===", s.id, s.label);
+        println!("=== {} ({}) ===", s.id, s.name_with_label());
         if !s.active_tools.is_empty() {
             println!("{}", tr!("執行中工具／Subagent："));
             for t in &s.active_tools {
@@ -651,6 +656,7 @@ mod tests {
         native_id: Option<&str>,
     ) -> Session {
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,

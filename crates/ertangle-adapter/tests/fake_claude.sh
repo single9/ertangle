@@ -17,6 +17,19 @@ while IFS= read -r line; do
       printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ertangle-init","response":{"commands":[{"name":"compact","description":"Summarize the conversation","argumentHint":"<focus>"},{"name":"context"}]}}}'
       continue
       ;;
+    *'"subtype":"generate_session_title"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      case "$line" in
+        *title-silent*) ;;
+        *title-error*)
+          printf '%s\n' '{"type":"control_response","response":{"subtype":"error","request_id":"'"$id"'","error":"Unsupported control request subtype"}}'
+          ;;
+        *)
+          printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"'"$id"'","response":{"title":"Fake title"}}}'
+          ;;
+      esac
+      continue
+      ;;
   esac
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"'"$sid"'","model":"fake-model","tools":[]}'
   printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"'"$resumed"'pong from fake\n"}}}'

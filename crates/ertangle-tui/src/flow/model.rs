@@ -58,7 +58,7 @@ fn build_nodes(app: &App) -> Vec<FlowNode> {
                 .collect();
             Some(FlowNode {
                 at_limit: session.is_stopped_at_limit(),
-                label: session.label.clone(),
+                label: session.display_name().to_string(),
                 status: session.status,
                 depth: app.session_tree_depth(&host, &id),
                 unread: unread_for(app, &id),
@@ -205,6 +205,7 @@ mod tests {
 
     fn session(id: &str, parent: Option<&str>, status: SessionStatus, cwd: &str) -> Session {
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,

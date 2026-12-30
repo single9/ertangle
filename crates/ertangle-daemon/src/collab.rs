@@ -274,6 +274,7 @@ mod tests {
 
     fn sess(id: &str, label: &str, role: Role) -> Session {
         Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,

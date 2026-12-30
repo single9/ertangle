@@ -37,6 +37,7 @@ mod session_end;
 pub(crate) mod shell_history;
 pub mod skill;
 mod sweep;
+mod title;
 pub mod update;
 mod util;
 mod web_devices;
@@ -1056,6 +1057,10 @@ impl Shared {
             AgentEvent::NativeId(native_id) => Event::SessionNativeId {
                 session: sid.clone(),
                 native_id,
+            },
+            AgentEvent::Title(title) => match self.agent_title(sid, &title) {
+                Some(event) => event,
+                None => return,
             },
             AgentEvent::Context { used, window } => Event::SessionContext {
                 session: sid.clone(),

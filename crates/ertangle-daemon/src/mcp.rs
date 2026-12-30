@@ -1332,6 +1332,9 @@ where
             let mut obj = serde_json::Map::new();
             obj.insert("id".into(), json!(s.id));
             obj.insert("label".into(), json!(s.label));
+            if s.display_name() != s.label {
+                obj.insert("title".into(), json!(s.title));
+            }
             obj.insert("kind".into(), json!(s.kind.id()));
             obj.insert("role".into(), json!(s.role.id()));
             obj.insert("status".into(), json!(s.status));
@@ -2411,6 +2414,7 @@ mod tests {
         st.sessions.insert(
             "ses_42".into(),
             Session {
+                title: None,
                 remote_parent: None,
                 last_turn_ms: None,
                 quota_wait: None,
@@ -2657,6 +2661,7 @@ mod task_list_tests {
         use ertangle_core::SessionStatus;
         let mut state = State::default();
         let make_sess = |id: &str, status: SessionStatus| ertangle_core::Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -3245,6 +3250,7 @@ mod merge_strategy_tests {
 
         let mut state = State::default();
         let make_session = |id: &str, cwd: &str| Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -3531,6 +3537,7 @@ mod merge_strategy_tests {
         st.sessions.insert(
             "ses_1".into(),
             ertangle_core::Session {
+                title: None,
                 remote_parent: None,
                 last_turn_ms: None,
                 quota_wait: None,
@@ -3912,6 +3919,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mk = |id: &str, label: &str, root: &str, status: ertangle_core::SessionStatus| {
             ertangle_core::Session {
+                title: None,
                 remote_parent: None,
                 last_turn_ms: None,
                 quota_wait: None,
@@ -4082,6 +4090,7 @@ mod merge_strategy_tests {
     fn whoami_payload_is_compact_and_omits_bloated_fields() {
         let mut st = ertangle_core::State::new();
         let mut s = ertangle_core::Session {
+            title: None,
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
@@ -4227,6 +4236,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mk = |id: &str, status: ertangle_core::SessionStatus, ended_ms: Option<u64>| {
             ertangle_core::Session {
+                title: None,
                 remote_parent: None,
                 last_turn_ms: None,
                 quota_wait: None,

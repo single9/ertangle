@@ -921,9 +921,16 @@ pub struct SessionsCfg {
     pub archive_max: Option<usize>,
     /// Archived sessions older than this many days (since they ended) are dropped (default 30).
     pub archive_max_days: Option<u64>,
+    /// Name sessions after their first prompt (default `true`).
+    pub auto_title: Option<bool>,
 }
 
 impl SessionsCfg {
+    /// Whether unnamed sessions get a title.
+    pub fn auto_title(&self) -> bool {
+        self.auto_title.unwrap_or(true)
+    }
+
     /// Effective archive count limit.
     pub fn archive_max(&self) -> usize {
         self.archive_max
@@ -3047,7 +3054,7 @@ pub fn config_keys() -> Vec<String> {
         out,
         SessionsCfg,
         "sessions",
-        [archive_max, archive_max_days]
+        [archive_max, archive_max_days, auto_title]
     );
     keys!(
         out,

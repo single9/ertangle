@@ -116,7 +116,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                 ),
                 Style::default().fg(session_color(s, &app.theme)),
             ),
-            Span::raw(truncate(&s.label, 22)),
+            Span::raw(truncate(s.display_name(), 22)),
         ];
         if s.role != Role::Worker || depth > 0 {
             spans.push(Span::styled(
@@ -174,7 +174,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                         app.theme.accent
                     }),
                 ),
-                Span::raw(truncate(&s.label, 12)),
+                Span::raw(truncate(s.display_name(), 12)),
             ];
             if !t.summary.is_empty() {
                 spans.push(Span::styled(
@@ -200,7 +200,10 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                     }),
                 ),
                 Span::raw(truncate(&p.name, 14)),
-                Span::styled(format!(" {}", truncate(&s.label, 12)), dim(&app.theme)),
+                Span::styled(
+                    format!(" {}", truncate(s.display_name(), 12)),
+                    dim(&app.theme),
+                ),
             ]));
         }
     }
@@ -223,7 +226,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             app.state
                 .sessions
                 .get(sid)
-                .map(|s| truncate(&s.label, 12))
+                .map(|s| truncate(s.display_name(), 12))
                 .unwrap_or_else(|| short(sid))
         };
         for m in msgs.iter().skip(msgs.len().saturating_sub(2)) {
@@ -378,7 +381,7 @@ fn grid_cell_title(
     slot: usize,
     page_info: Option<(usize, usize)>,
 ) -> GridTitle {
-    let mut name = format!("[{}] {} {}", slot + 1, s.glyph(), s.label);
+    let mut name = format!("[{}] {} {}", slot + 1, s.glyph(), s.display_name());
     if has_pending_question(app, &s.id) {
         name.push_str(" [?]");
     } else if s.status == SessionStatus::WaitingApproval {
