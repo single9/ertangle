@@ -76,7 +76,8 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         tr_noop!("檢視"),
         &[
-            ("Tab", tr_noop!("切換 Overview／Flow，在其他視圖時回到 Overview")),
+            ("Tab", tr_noop!("從其他視圖回到 Overview")),
+            ("F", tr_noop!("Flow 視圖 (再按一次返回)")),
             ("Space g w", tr_noop!("Worktrees 視圖 (同 :worktrees)")),
             ("Space v k", tr_noop!("Tasks 視圖 (同 :tasks)")),
             ("j k / Enter", tr_noop!("(Tasks 視圖)選任務／跳到負責人的 session")),

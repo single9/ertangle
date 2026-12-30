@@ -2468,15 +2468,13 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
     }
 }
 
-/// Views listed in the header, in tab order. The views opened on demand are listed only while
-/// they are shown.
+/// Views listed in the header, in tab order: Overview, then the view opened on demand while it is
+/// shown.
 fn header_views(current: CenterView) -> Vec<(CenterView, &'static str)> {
-    let mut views = vec![
-        (CenterView::Transcript, "Overview"),
-        (CenterView::Flow, "Flow"),
-    ];
+    let mut views = vec![(CenterView::Transcript, "Overview")];
     let on_demand = match current {
-        CenterView::Transcript | CenterView::Flow => None,
+        CenterView::Transcript => None,
+        CenterView::Flow => Some("Flow"),
         CenterView::Diff => Some("Diff"),
         CenterView::Worktrees => Some("Worktrees"),
         CenterView::Tasks => Some("Tasks"),

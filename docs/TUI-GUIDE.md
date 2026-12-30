@@ -9,12 +9,12 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 ## Layouts and Views
 
 - **Layout Modes**: On wide terminals (`>= 130` cols), `ertangle` automatically expands to a **Three-pane** layout (`Sessions` on the left, main view in the center, and right split with `Flow` graph on top and `Bus / Tasks` below). Press `L` to pin and cycle through **Two-pane**, **Tabs** (top session tabs + center), and **Three-pane**; run `:layout auto` to restore adaptive sizing, and press `b` to toggle the right pane between `Flow + Bus` and `Project`.
-- **Center Views**: Press `Tab` to switch between **Overview** and **Flow**. The other views open on demand, and `Tab` returns from them to Overview:
+- **Center Views**: **Overview** is the main view. The others open on demand, and `Tab` returns from them to Overview:
   1. **Overview**: Real-time streaming transcript with Markdown rendering (headers, lists, tables, code blocks). Code blocks tagged with a known language are syntax highlighted, also in rendered Markdown previews and the web UI (the web UI colours a block once it is closed). Highlighting runs in the background for what is on or near the screen, so text may appear plain for a moment. Only the start of a very large block is coloured. `diff` blocks and `.diff`/`.patch` files colour whole added and removed lines.
   2. **Diff** (`g` or `:diff`): Real-time colored Git Diff view with inline review comments and hunk discard.
   3. **Worktrees** (`Space g w` or `:worktrees`): List of all managed Git Worktree paths and disk states.
   4. **Tasks** (`Space v k` or `:tasks`): Collaborative task board grouped by status (`doing`, `review`, `todo`, `blocked`, `done`) with dependency markers (`⧗`). Press `Enter` to jump to the assignee's session.
-  5. **Flow** (`Tab` or `F`): Orthogonal 90-degree node graph with packet animation showing real-time Coordinator/Worker topology and message flow.
+  5. **Flow** (`F` or `:flow`): Orthogonal 90-degree node graph with packet animation showing real-time Coordinator/Worker topology and message flow.
 - **Theme & Appearance**: Press `Space ,` to open Settings, then go to `Interface -> Theme` to switch themes (global-only). Browsing the Theme submenu previews live; `Enter` saves to global `config.toml`, and `Esc` restores the previous theme. You can also run `:theme` to show the current theme and available names, or `:theme <name>` to apply one directly (with Tab completion). Built-in presets: `mint` (default), `amber`, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`; custom themes can be loaded from `~/.config/ertangle/themes/<name>.toml` (see [CONFIG.md](CONFIG.md#tui-theme-tui-global-only)).
 - **Panels**: The main panels have no boxes. Each has a one-row title, columns are divided by one vertical line, and the right column's Flow and Bus panels by one horizontal line that carries the Bus title. The focused panel's title is in the accent colour. The Transcript title lists, most important first, the session (label and branch), context usage, agent and model, cost (with `CR <pct>%` prompt cache hit rate and a `cold` warning badge when idle or sleeping >= 60 minutes with at least `[auto_compact].cold_hint_min_tokens` of context (150k by default), meaning the prompt cache has probably expired and the next message reprocesses the whole conversation at full price), background processes (click the title to open `:ps`), effort, role, permission, scroll position and the transport; parts that do not fit are dropped whole from the end, and the project is named only when all projects are shown. In Grid, the selected cell's title row is tinted with a bar on its left, and a cell's title colour shows selection (accent), waiting (warning) or the session status.
 - **Input**: One line separates the input from the panels; the text follows a `›` prompt (`:` on the ertangle command line, `/` on the agent command line) and grows with the text up to 8 rows. A nudge colours the line and the prompt with the warning colour, an input mode (prompt, `:`, `!`, spawn, search…) with the accent colour. The mode's hint is shown in an empty input and moves onto the line once you type.
@@ -29,11 +29,11 @@ The top two rows show where you are and what you are looking at:
 
 ```
  0 全部   1 p01 ●1   2 p02 ●1   3 p03 ●1                   claude:5h 58% left · 3/3 live · 0 tasks · $0.00
- Overview   Flow
+ Overview
 ```
 
 - **First row**: the project strip on the left (see below); with fewer than two projects, the project name instead. When several hosts are connected and a host filter is set, `@host` follows. On the right: the agent quota summary (in the warning colour when low; click to open `:quota`), live / total sessions, open tasks and the total cost. Token counts are in `:quota`.
-- **Second row**: the view tabs, the current view underlined in the accent colour; click a tab to switch to that view. Diff, Worktrees, Tasks and Grid have a tab only while they are open. After the tabs come the host pills (several hosts; click to filter), unread Bus messages and toggles that differ from their default.
+- **Second row**: the view tabs, the current view underlined in the accent colour. Flow, Diff, Worktrees, Tasks and Grid have a tab only while they are open; click `Overview` to return. After the tabs come the host pills (several hosts; click to filter), unread Bus messages and toggles that differ from their default.
 - On narrow terminals the summary drops the quota first, then the cost, then the open tasks, then the session count, and the view tabs shorten to their first letters.
 
 ---

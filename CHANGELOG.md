@@ -12,7 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚜 Refactor
 
-- *(tui)* `Tab` and the header tabs now cover only Overview and Flow. Open Diff with `g`, Worktrees with `Space g w` and Tasks with `Space v k`; `Tab` returns from them to Overview
+- *(tui)* `Tab` no longer cycles through the views; it returns to Overview from any of them. Open Flow with `F`, Diff with `g`, Worktrees with `Space g w` and Tasks with `Space v k`. Each has a header tab only while it is open
 
 ### 🐛 Bug Fixes
 

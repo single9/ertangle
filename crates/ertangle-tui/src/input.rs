@@ -207,12 +207,9 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
             writer.set_active(&app.active_host);
         }
         KeyCode::Tab => {
-            app.selection = None;
-            // Only the everyday views; Diff, Worktrees and Tasks are opened by key, menu or
-            // command, and `Tab` leaves them.
-            if app.view == CenterView::Transcript {
-                crate::app::toggle_flow(app);
-            } else {
+            // The way back to Overview; every other view is opened by its key, menu or command.
+            if app.view != CenterView::Transcript {
+                app.selection = None;
                 app.view = CenterView::Transcript;
             }
         }

@@ -360,21 +360,12 @@ pub(crate) fn handle_mouse(
 /// Modes that edit text in the input box (clicking moves the cursor, dragging selects for copy).
 /// Click on row `idx` of the grouped sidebar: a project header gets the cursor (a second
 /// click folds/unfolds it), a session is selected, the ended fold header toggles.
-/// Switch to the view of a clicked header tab, through the same command its key runs. Clicking
-/// the current view does nothing (so Flow does not toggle back).
+/// Click on a header tab. Only Overview leads anywhere: the other tab is the current view.
 fn click_view_tab(app: &mut App, writer: &mut HostRouter, view: CenterView) -> Result<()> {
-    if view == app.view {
-        return Ok(());
+    if view == CenterView::Transcript && app.view != view {
+        crate::commands::execute_command(app, writer, "overview")?;
     }
-    let command = match view {
-        CenterView::Transcript => "overview",
-        CenterView::Flow => "flow",
-        // The others are only listed while they are the current view.
-        CenterView::Diff | CenterView::Worktrees | CenterView::Tasks | CenterView::Grid => {
-            return Ok(())
-        }
-    };
-    crate::commands::execute_command(app, writer, command)
+    Ok(())
 }
 
 fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Result<()> {

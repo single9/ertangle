@@ -9,12 +9,12 @@
 ## 版面配置與視圖
 
 - **版面模式 (Layout Modes)**：在寬終端機 (`>= 130` 欄) 上，`ertangle` 會自動展開為**三欄 (Three-pane)** 版面 (左側為 `Sessions`，中央為主視圖，右側上下分割為 `Flow` 拓撲圖與 `Bus / Tasks`)。按 `L` 可固定並循環切換**雙欄 (Two-pane)**、**分頁 (Tabs)** (頂部 Session 分頁 + 中央視圖) 與**三欄 (Three-pane)**。執行 `:layout auto` 可恢復自適應配置，按 `b` 可在 `Flow + Bus` 與 `Project` 之間切換右側面板。
-- **中央主視圖 (Center Views)**：按 `Tab` 在 **Overview** 與 **Flow** 之間切換。其他視圖需要時再開啟，按 `Tab` 即可回到 Overview：
+- **中央主視圖 (Center Views)**：**Overview** 是主要視圖。其他視圖需要時再開啟，按 `Tab` 即可回到 Overview：
   1. **Overview**：即時串流對話紀錄，支援 Markdown 渲染 (標題、清單、表格、程式碼區塊)。標有已知語言的程式碼區塊會進行語法上色，Markdown 渲染預覽與網頁介面亦同 (網頁介面在區塊結束後才上色)。上色在背景處理畫面上及附近的內容，因此文字可能先以純文字顯示片刻。非常大的區塊只有開頭部分會上色。`diff` 區塊與 `.diff`/`.patch` 檔案會將新增與刪除的行整行上色。
   2. **Diff** (`g` 或 `:diff`)：即時彩色 Git Diff 檢視，支援行內審查留言與捨棄變更區塊 (hunk)。
   3. **Worktrees** (`Space g w` 或 `:worktrees`)：列出所有受管理的 Git Worktree 路徑與磁碟狀態。
   4. **Tasks** (`Space v k` 或 `:tasks`)：依狀態 (`doing`、`review`、`todo`、`blocked`、`done`) 分組的協作任務看板，附相依性標記 (`⧗`)。按 `Enter` 可直接跳至負責人的 Session。
-  5. **Flow** (`Tab` 或 `F`)：直角 90 度節點拓撲圖搭配封包動畫，即時呈現 Coordinator / Worker 階層與訊息流向。
+  5. **Flow** (`F` 或 `:flow`)：直角 90 度節點拓撲圖搭配封包動畫，即時呈現 Coordinator / Worker 階層與訊息流向。
 - **主題與外觀**：按 `Space ,` 開啟設定面板後，進入 `介面 -> 主題` 即可切換主題 (僅限全域設定)。在主題子選單上下瀏覽時會即時預覽，按 `Enter` 會寫入全域 `config.toml`，按 `Esc` 則會還原原本的主題。也可以執行 `:theme` 顯示目前主題與可用名稱，或執行 `:theme <name>` 直接套用 (支援 Tab 自動完成)。內建預設主題：`mint` (預設)、`amber`、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light`、`ansi`。自訂主題可放在 `~/.config/ertangle/themes/<name>.toml` (詳見 [CONFIG.zh-TW.md](CONFIG.zh-TW.md#tui-主題-tui僅限全域設定))。
 - **面板**：主畫面的面板沒有外框。每個面板有一列標題，欄與欄之間以一條直線分隔，右欄的 Flow 與 Bus 之間以一條帶 Bus 標題的橫線分隔。目前聚焦的面板標題以強調色顯示。Transcript 標題依重要性依序列出 Session (標籤與分支)、context 用量、agent 與模型、費用 (包含 `CR <pct>%` prompt 快取命中率，以及閒置或休眠達 60 分鐘且 context 達到 `[auto_compact].cold_hint_min_tokens` (預設 150k) 時顯示警示色的 `cold` 標記，表示 prompt 快取可能已過期，下一則訊息會以原價重新處理整段對話)、背景處理程序 (點擊標題可開啟 `:ps`)、effort、角色、權限、捲動位置與傳輸方式。放不下的部分從尾端整段省略，且只有顯示全部專案時才會標出專案。Grid 中選取的格子標題列有底色與左側直條，標題的顏色代表選取 (強調色)、等待中 (警示色) 或 Session 狀態。
 - **輸入列**：輸入列與面板之間以一條線分隔，文字接在 `›` 提示符號後面 (ertangle 命令列為 `:`，agent 指令列為 `/`)，隨內容增高，最多 8 列。提醒先按鍵時，分隔線與提示符號會變成警示色，進入輸入模式 (prompt、`:`、`!`、spawn、搜尋等) 時則為強調色。輸入列為空時顯示該模式的提示，開始輸入後提示會移到分隔線上。
@@ -29,11 +29,11 @@
 
 ```
  0 全部   1 p01 ●1   2 p02 ●1   3 p03 ●1                   claude:5h 剩58% · 3/3 live · 0 tasks · $0.00
- Overview   Flow
+ Overview
 ```
 
 - **第一列**：左側是專案列 (見下節)。專案少於兩個時改為顯示專案名稱。連線多台主機且設定主機篩選時，後面會接 `@host`。右側依序是 Agent 額度摘要 (額度偏低時以警示色顯示，點擊開啟 `:quota`)、執行中／全部 Session 數、未完成任務數與總費用。Token 數量改在 `:quota` 中查看。
-- **第二列**：視圖分頁，目前的視圖以強調色文字加底線標示，點擊分頁即可切換視圖。Diff、Worktrees、Tasks 與 Grid 只在開啟時才有分頁。分頁後方依序是主機標籤 (連線多台主機時顯示，點擊可篩選)、Bus 未讀訊息，以及與預設值不同的切換狀態。
+- **第二列**：視圖分頁，目前的視圖以強調色文字加底線標示。Flow、Diff、Worktrees、Tasks 與 Grid 只在開啟時才有分頁，點擊 `Overview` 即可返回。分頁後方依序是主機標籤 (連線多台主機時顯示，點擊可篩選)、Bus 未讀訊息，以及與預設值不同的切換狀態。
 - 終端機較窄時，右側摘要會先省略額度，再省略費用、任務數，最後省略 Session 數。視圖分頁則縮短為第一個字母。
 
 ---

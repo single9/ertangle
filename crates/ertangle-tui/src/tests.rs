@@ -7287,17 +7287,13 @@ fn flow_esc_returns_and_enter_goes_to_transcript() {
 }
 
 #[test]
-fn tab_switches_overview_and_flow_and_leaves_the_other_views() {
+fn tab_returns_to_overview_from_every_view_and_stays_there() {
     let mut app = sample_app(&[]);
     let (mut w, _peer) = pair_writer();
-    app.view = CenterView::Flow;
     key(&mut app, &mut w, KeyCode::Tab);
-    assert_eq!(app.view, CenterView::Transcript);
-    key(&mut app, &mut w, KeyCode::Tab);
-    assert_eq!(app.view, CenterView::Flow);
-    key(&mut app, &mut w, KeyCode::Esc);
-    assert_eq!(app.view, CenterView::Transcript);
+    assert_eq!(app.view, CenterView::Transcript, "Overview stays");
     for view in [
+        CenterView::Flow,
         CenterView::Diff,
         CenterView::Worktrees,
         CenterView::Tasks,
@@ -8166,18 +8162,20 @@ fn quota_spans_ignores_3p_windows() {
 }
 
 #[test]
-fn header_shows_flow_tab_and_highlights_when_active() {
+fn header_shows_flow_tab_only_while_active() {
     let mut app = sample_app(&[]);
     let (term, _) = render_size(&mut app, 120, 40);
     let tabs = row_text(&term, 1);
-    assert!(tabs.contains(" Flow "), "header shows Flow: {tabs}");
+    assert!(!tabs.contains("Flow"), "opened on demand: {tabs}");
+
+    app.view = CenterView::Flow;
+    let (term, _) = render_size(&mut app, 120, 40);
+    let tabs = row_text(&term, 1);
+    assert!(tabs.starts_with(" Overview   Flow "), "{tabs}");
     assert!(
         !tabs.contains("(F)") && !tabs.contains("(g)") && !tabs.contains('['),
         "no key hints or brackets on the view tabs: {tabs}"
     );
-
-    app.view = CenterView::Flow;
-    let (term, _) = render_size(&mut app, 120, 40);
     let (flow, _) = app
         .view_tab_areas
         .iter()
@@ -8214,8 +8212,7 @@ fn header_is_two_rows_with_and_without_the_strip() {
         "{scope}"
     );
     let views = row_text(&term, 1);
-    assert!(views.starts_with(" Overview   Flow "), "{views}");
-    assert!(!views.contains("Diff"), "opened on demand: {views}");
+    assert_eq!(views.trim(), "Overview", "the others open on demand");
     let header = header_rows(&term);
     assert!(!header.contains("ertangle"), "no product badge: {header}");
     assert_eq!(header.matches("p01").count(), 1, "{header}");
@@ -8341,24 +8338,27 @@ fn header_view_tabs_shorten_before_extras_are_cut() {
         "{views}"
     );
 
-    let (term, _) = render_size(&mut app, 32, 30);
+    let (term, _) = render_size(&mut app, 24, 30);
     let views = row_text(&term, 1);
-    assert!(views.starts_with(" O   F   W "), "{views}");
+    assert!(views.starts_with(" O   W "), "{views}");
     assert!(views.contains("[raw]"), "{views}");
-    assert_eq!(app.view_tab_areas.len(), 3);
+    assert_eq!(app.view_tab_areas.len(), 2);
 }
 
 #[test]
-fn header_view_tab_clicks_switch_the_view() {
+fn header_overview_tab_click_leaves_the_current_view() {
     let mut app = sample_app(&[]);
     let (mut w, _peer) = pair_writer();
-    // From an on-demand view, whose own tab goes away with it.
-    app.view = CenterView::Diff;
-    for view in [CenterView::Flow, CenterView::Transcript] {
+    for view in [CenterView::Diff, CenterView::Flow] {
+        app.view = view;
         let _ = render_size(&mut app, 120, 30);
-        let (area, _) = *app.view_tab_areas.iter().find(|(_, v)| *v == view).unwrap();
+        let (area, _) = *app
+            .view_tab_areas
+            .iter()
+            .find(|(_, v)| *v == CenterView::Transcript)
+            .unwrap();
         handle_mouse(&mut app, &mut w, click_at(area.x + 1, area.y)).unwrap();
-        assert_eq!(app.view, view);
+        assert_eq!(app.view, CenterView::Transcript, "from {view:?}");
     }
     // Clicking the current view keeps it (Flow does not toggle back).
     app.view = CenterView::Flow;

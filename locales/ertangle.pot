@@ -5952,7 +5952,11 @@ msgid "檢視"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換 Overview／Flow，在其他視圖時回到 Overview"
+msgid "從其他視圖回到 Overview"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "Flow 視圖 (再按一次返回)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs

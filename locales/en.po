@@ -6004,8 +6004,12 @@ msgid "檢視"
 msgstr "View"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換 Overview／Flow，在其他視圖時回到 Overview"
-msgstr "Switch Overview / Flow; from another view, return to Overview"
+msgid "從其他視圖回到 Overview"
+msgstr "Return to Overview from another view"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "Flow 視圖 (再按一次返回)"
+msgstr "Flow view (press again to go back)"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "Worktrees 視圖 (同 :worktrees)"
@@ -9171,6 +9175,9 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid "切換 Overview／Flow，在其他視圖時回到 Overview"
+#~ msgstr "Switch Overview / Flow; from another view, return to Overview"
 
 #~ msgid "切換 Overview／Diff／Worktrees／Tasks"
 #~ msgstr "Switch Overview / Diff / Worktrees / Tasks"
