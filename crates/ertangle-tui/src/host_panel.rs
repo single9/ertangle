@@ -448,7 +448,10 @@ fn host_lines(app: &App, panel: &HostsPanel, inner_w: usize) -> (Vec<Line<'stati
     };
     let peers = panel.visible();
     if peers.is_empty() {
-        return (vec![note(tr!("尚無已配對的主機；按 a 開始配對"))], offsets);
+        return (
+            vec![note(tr!("尚無已配對的主機。按 a 開始配對。"))],
+            offsets,
+        );
     }
     lines.push(Line::styled(
         format!(

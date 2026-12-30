@@ -5464,7 +5464,7 @@ msgid "⏸ {label} 等待核准："
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " (尚無 session，按 n 建立或輸入 prompt)"
+msgid " (尚無 session)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5516,11 +5516,11 @@ msgid "思考中..."
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "這裡會顯示 agent 的輸出。按 i 輸入 prompt、n 建立 session、g 切換 Diff 視圖。"
+msgid "這裡會顯示 agent 的輸出。"
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs
-msgid " (尚無 session：按 n 建立，或直接輸入 prompt) "
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/project.rs
+msgid "尚無 session。按 n 建立，或按 i 直接輸入 prompt。"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5528,11 +5528,11 @@ msgid " Diff: {label} ({branch})  {file_part}+{added} -{removed} "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "(尚無 diff 資料，按 r 重新載入)"
+msgid "尚無 diff 資料，按 r 重新載入。"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "(目前沒有獨立 worktree；建立 session 時開啟 --worktree 或按 Ctrl-T)"
+msgid "目前沒有獨立 worktree。建立 session 時按 Ctrl-T 開啟。"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5660,7 +5660,7 @@ msgid "常用"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "選單 (s session、g git、v 檢視、m 訊息、P 專案)"
+msgid "選單 (s session、g git、v 檢視、m 訊息、d 系統、P 專案)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6012,7 +6012,7 @@ msgid "把送錯的最後一則 prompt 移到另一個 session，由你按 Enter
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "依安裝方式把本機的 ertangle 更新到最新版本，不會重啟 daemon (Space U)"
+msgid "依安裝方式把本機的 ertangle 更新到最新版本，不會重啟 daemon (Space d U)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6452,7 +6452,7 @@ msgid "載入中…"
 msgstr ""
 
 #: crates/ertangle-tui/src/host_panel.rs
-msgid "尚無已配對的主機；按 a 開始配對"
+msgid "尚無已配對的主機。按 a 開始配對。"
 msgstr ""
 
 #: crates/ertangle-tui/src/host_panel.rs crates/ertangle-tui/src/host_panel.rs crates/ertangle-tui/src/host_table.rs
@@ -6632,6 +6632,26 @@ msgid "沒有 session 可以收，註解在輸入紀錄 (輸入 prompt 時按 �
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "session 管理 ▸"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "git 與 worktree ▸"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "檢視 ▸"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "訊息 ▸"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "系統 ▸"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "按 0-9 切換到專案列上該編號的專案"
 msgstr ""
 
@@ -6656,19 +6676,11 @@ msgid "結束本專案所有 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "關閉共用 daemon 並離開"
-msgstr ""
-
-#: crates/ertangle-tui/src/menu.rs
-msgid "重啟共用 daemon (自動重連)"
-msgstr ""
-
-#: crates/ertangle-tui/src/menu.rs
-msgid "更新本機的 ertangle 到最新版本"
-msgstr ""
-
-#: crates/ertangle-tui/src/menu.rs
 msgid "切換專案 (已知專案清單)"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "SPC s · session 管理"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -6712,6 +6724,10 @@ msgid "清除所有已結束的 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "SPC g · git 與 worktree"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "merge 回主工作區"
 msgstr ""
 
@@ -6729,6 +6745,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "封存已結束且已合併的 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "SPC v · 檢視"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -6756,6 +6776,10 @@ msgid "顯示／隱藏 Bus"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "SPC m · 訊息"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "訊息給選取的 session"
 msgstr ""
 
@@ -6777,6 +6801,22 @@ msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "Shell 命令 (在 session 工作目錄執行)"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "SPC d · 系統"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "關閉共用 daemon 並離開"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "重啟共用 daemon (自動重連)"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "更新本機的 ertangle 到最新版本"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -7358,15 +7398,11 @@ msgid "最新訊息"
 msgstr ""
 
 #: crates/ertangle-tui/src/project.rs
-msgid "目前沒有協作或執行中的項目。b 切換 Bus。"
+msgid "目前沒有協作或執行中的項目。"
 msgstr ""
 
 #: crates/ertangle-tui/src/project.rs
 msgid " Project · 全部專案 "
-msgstr ""
-
-#: crates/ertangle-tui/src/project.rs
-msgid "尚無 session：按 n 建立，或直接輸入 prompt"
 msgstr ""
 
 #: crates/ertangle-tui/src/project.rs

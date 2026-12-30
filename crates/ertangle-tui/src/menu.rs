@@ -44,10 +44,11 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
         [] => (
             "SPC",
             vec![
-                it('s', "session ▸", Act::Menu),
-                it('g', "git / worktree ▸", Act::Menu),
-                it('v', "view ▸", Act::Menu),
-                it('m', "message ▸", Act::Menu),
+                it('s', ertangle_core::tr_noop!("session 管理 ▸"), Act::Menu),
+                it('g', ertangle_core::tr_noop!("git 與 worktree ▸"), Act::Menu),
+                it('v', ertangle_core::tr_noop!("檢視 ▸"), Act::Menu),
+                it('m', ertangle_core::tr_noop!("訊息 ▸"), Act::Menu),
+                it('d', ertangle_core::tr_noop!("系統 ▸"), Act::Menu),
                 it(
                     '#',
                     ertangle_core::tr_noop!("按 0-9 切換到專案列上該編號的專案"),
@@ -84,21 +85,6 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
                     Act::Cmd("stop"),
                 ),
                 it(
-                    'Q',
-                    ertangle_core::tr_noop!("關閉共用 daemon 並離開"),
-                    Act::Cmd("shutdown"),
-                ),
-                it(
-                    'R',
-                    ertangle_core::tr_noop!("重啟共用 daemon (自動重連)"),
-                    Act::Cmd("restart"),
-                ),
-                it(
-                    'U',
-                    ertangle_core::tr_noop!("更新本機的 ertangle 到最新版本"),
-                    Act::Cmd("update"),
-                ),
-                it(
                     'P',
                     ertangle_core::tr_noop!("切換專案 (已知專案清單)"),
                     Act::Cmd("project open"),
@@ -111,7 +97,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
             ],
         ),
         ['s'] => (
-            "SPC s · session",
+            ertangle_core::tr_noop!("SPC s · session 管理"),
             vec![
                 it(
                     'n',
@@ -178,7 +164,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
             ],
         ),
         ['g'] => (
-            "SPC g · git / worktree",
+            ertangle_core::tr_noop!("SPC g · git 與 worktree"),
             vec![
                 it('d', "diff", Act::Cmd("diff")),
                 it('w', "worktrees", Act::Cmd("worktrees")),
@@ -210,7 +196,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
             ],
         ),
         ['v'] => (
-            "SPC v · view",
+            ertangle_core::tr_noop!("SPC v · 檢視"),
             vec![
                 it('o', "overview", Act::Cmd("overview")),
                 it('k', ertangle_core::tr_noop!("任務視圖"), Act::Cmd("tasks")),
@@ -248,7 +234,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
             ],
         ),
         ['m'] => (
-            "SPC m · message",
+            ertangle_core::tr_noop!("SPC m · 訊息"),
             vec![
                 it(
                     'm',
@@ -279,6 +265,26 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
                     'e',
                     ertangle_core::tr_noop!("Shell 命令 (在 session 工作目錄執行)"),
                     Act::Prefill(Mode::Prompt, "!"),
+                ),
+            ],
+        ),
+        ['d'] => (
+            ertangle_core::tr_noop!("SPC d · 系統"),
+            vec![
+                it(
+                    'Q',
+                    ertangle_core::tr_noop!("關閉共用 daemon 並離開"),
+                    Act::Cmd("shutdown"),
+                ),
+                it(
+                    'R',
+                    ertangle_core::tr_noop!("重啟共用 daemon (自動重連)"),
+                    Act::Cmd("restart"),
+                ),
+                it(
+                    'U',
+                    ertangle_core::tr_noop!("更新本機的 ertangle 到最新版本"),
+                    Act::Cmd("update"),
                 ),
             ],
         ),

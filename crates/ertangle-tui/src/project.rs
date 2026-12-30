@@ -246,7 +246,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
     }
     if lines.is_empty() {
         lines.push(Line::styled(
-            tr!("目前沒有協作或執行中的項目。b 切換 Bus。"),
+            tr!("目前沒有協作或執行中的項目。"),
             dim(&app.theme),
         ));
     }
@@ -497,7 +497,7 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
     if ids.is_empty() {
         app.grid_cache.clear();
         f.render_widget(
-            Paragraph::new(tr!("尚無 session：按 n 建立，或直接輸入 prompt")).block(
+            Paragraph::new(tr!("尚無 session。按 n 建立，或按 i 直接輸入 prompt。")).block(
                 crate::draw::panel_block(&app.theme, false).title(Line::styled(
                     " Grid ",
                     crate::draw::panel_title_style(&app.theme, true),

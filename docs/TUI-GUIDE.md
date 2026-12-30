@@ -156,7 +156,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 
 | Key | Action |
 | --- | --- |
-| `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `?` help) |
+| `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `d` system: `Space d Q` shuts the daemon down and leaves, `Space d R` restarts it, `Space d U` updates ertangle, `?` help) |
 | `:` | Open the **command line** at the bottom for ertangle commands (supports `Tab` completion) |
 | `/` | Open the input box with `/` typed, for the selected session's own **agent commands** (supports `Tab` completion). A draft is kept |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
@@ -305,7 +305,7 @@ Press `:` to open the command line at the bottom of the screen, with `Tab` compl
 - `:handoff <agent> [note]` — Hand over current session to another agent
 - `:resume [prompt]` — Reconnect to an exited session and continue dialogue
 - `:restart` — Re-execute daemon and automatically resume in-flight sessions (`:restart!` when sessions would be interrupted). If a new version was installed, this TUI also reloads itself once the daemon is back. With text in the input box or a dialog open, and in other open TUIs, the status bar asks you to reopen the TUI instead
-- `:update` (or `Space U`) — Install the latest version on this machine, even while another host is shown. It runs in the background, keeps sessions running and never restarts the daemon. It goes on after you leave the TUI or close the terminal, with its output in `update.log` in the state directory; see [Updating](CLI.md#updating). While the local daemon is older than the installed binary, the status bar shows "<version> installed · :restart to apply", also after an update made with `ertangle update` or from another TUI. Source builds and `ERTANGLE_REMOTE` show no such notice
+- `:update` (or `Space d U`) — Install the latest version on this machine, even while another host is shown. It runs in the background, keeps sessions running and never restarts the daemon. It goes on after you leave the TUI or close the terminal, with its output in `update.log` in the state directory; see [Updating](CLI.md#updating). While the local daemon is older than the installed binary, the status bar shows "<version> installed · :restart to apply", also after an update made with `ertangle update` or from another TUI. Source builds and `ERTANGLE_REMOTE` show no such notice
 - **New version notice** — While a TUI is open, the status bar shows "New version <version> · :update" once a newer release has been out for 3 days, naming the latest one. Turn it off with `:settings` → Check for new versions, or see [`[update]`](CONFIG.md#new-version-check-update-global-only)
 - `:merge [--dry-run] [--resolve] [--strategy merge|squash|rebase]` — Merge session branch back to main
 - `:discard` / `:discard!` — (Diff view) Revert the hunk or entire file at cursor

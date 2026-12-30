@@ -299,6 +299,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let Some((title, items)) = crate::menu::menu_items(&app.menu_path) else {
         return;
     };
+    let title = ertangle_core::tr_dyn!(title);
     let labels: Vec<String> = items
         .iter()
         .map(|i| ertangle_core::tr_dyn!(i.label))
@@ -309,7 +310,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
         .max()
         .unwrap_or(10);
     let w = (label_w + 8)
-        .max(title.len() + 6)
+        .max(UnicodeWidthStr::width(title.as_str()) + 6)
         .min(f.area().width as usize) as u16;
     let h = (items.len() as u16 + 2).min(input_area.y);
     let x = f.area().right().saturating_sub(w);
@@ -2004,7 +2005,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
     if ids.is_empty() || area.width == 0 {
         f.render_widget(
             Paragraph::new(Span::styled(
-                tr!(" (尚無 session，按 n 建立或輸入 prompt)"),
+                tr!(" (尚無 session)"),
                 Style::default().fg(app.theme.muted),
             )),
             area,
@@ -3700,7 +3701,11 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
     if visible.is_empty() {
         visible.push(Line::styled(
-            tr!("這裡會顯示 agent 的輸出。按 i 輸入 prompt、n 建立 session、g 切換 Diff 視圖。"),
+            if selected.is_some() {
+                tr!("這裡會顯示 agent 的輸出。")
+            } else {
+                tr!("尚無 session。按 n 建立，或按 i 直接輸入 prompt。")
+            },
             Style::default().fg(theme.muted),
         ));
     }
@@ -3788,10 +3793,8 @@ pub(crate) fn transcript_title_at(
 ) -> Line<'static> {
     let theme = &app.theme;
     let Some(s) = session else {
-        return Line::styled(
-            tr!(" (尚無 session：按 n 建立，或直接輸入 prompt) "),
-            Style::default().fg(theme.muted),
-        );
+        // The empty state below says what to do.
+        return Line::default();
     };
     let muted = crate::ui::meta(theme);
     let warn = Style::default().fg(theme.warn);
@@ -3947,7 +3950,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
 
     let items: Vec<ListItem> = if app.diff_lines.is_empty() {
         vec![ListItem::new(Line::styled(
-            tr!("(尚無 diff 資料，按 r 重新載入)"),
+            tr!("尚無 diff 資料，按 r 重新載入。"),
             Style::default().fg(theme.muted),
         ))]
     } else {
@@ -4021,7 +4024,7 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
     let mut lines: Vec<Line> = Vec::new();
     if app.worktrees.is_empty() {
         lines.push(Line::styled(
-            tr!("(目前沒有獨立 worktree；建立 session 時開啟 --worktree 或按 Ctrl-T)"),
+            tr!("目前沒有獨立 worktree。建立 session 時按 Ctrl-T 開啟。"),
             Style::default().fg(theme.muted),
         ));
     } else {

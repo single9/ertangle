@@ -16285,3 +16285,61 @@ fn help_says_what_p_does() {
     let (_, _, desc) = lines.iter().find(|(_, k, _)| k == "p").unwrap();
     assert!(desc.contains("專案選擇器"), "{desc}");
 }
+
+#[test]
+fn shutdown_restart_and_update_are_in_the_system_menu() {
+    let (_, root) = crate::menu::menu_items(&[]).unwrap();
+    for gone in ['Q', 'R', 'U'] {
+        assert!(!root.iter().any(|i| i.key == gone), "{gone}");
+    }
+    let (_, system) = crate::menu::menu_items(&['d']).unwrap();
+    let commands: Vec<_> = system
+        .iter()
+        .filter_map(|i| match i.act {
+            crate::menu::Act::Cmd(c) => Some((i.key, c)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [('Q', "shutdown"), ('R', "restart"), ('U', "update")]
+    );
+    let mut app = sample_app(&[]);
+    let (mut w, _rx) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char(' '));
+    key(&mut app, &mut w, KeyCode::Char('d'));
+    let (_, text) = render_size(&mut app, 100, 30);
+    assert!(squash(&text).contains("SPCd·系統"), "{text}");
+}
+
+#[test]
+fn an_empty_transcript_says_what_to_do_once() {
+    let mut app = test_app();
+    let (_, text) = render_size(&mut app, 120, 30);
+    assert_eq!(squash(&text).matches("按n建立").count(), 1, "{text}");
+}
+
+#[test]
+fn task_rows_and_details_state_the_status_once() {
+    let mut app = sample_app(&[]);
+    let task = |id: &str, status, depends_on: &[&str]| {
+        crate::screenshots::task(id, "title", status, "ses_test", depends_on, 0)
+    };
+    let first = task("task_aaaaaa", ertangle_core::TaskStatus::Todo, &[]);
+    let second = task(
+        "task_bbbbbb",
+        ertangle_core::TaskStatus::Blocked,
+        &["task_aaaaaa"],
+    );
+    app.state.tasks.insert(first.id.clone(), first);
+    app.state.tasks.insert(second.id.clone(), second);
+    app.view = CenterView::Tasks;
+    app.task_cursor = 0;
+    let (_, text) = render_size(&mut app, 120, 40);
+    let text = squash(&text);
+    assert!(
+        !text.contains("[todo]") && !text.contains("[blocked]"),
+        "{text}"
+    );
+    assert!(text.contains("⧗aaaaaa"), "{text}");
+}

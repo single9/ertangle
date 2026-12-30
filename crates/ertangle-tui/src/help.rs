@@ -11,7 +11,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "Space",
-                tr_noop!("選單 (s session、g git、v 檢視、m 訊息、P 專案)"),
+                tr_noop!("選單 (s session、g git、v 檢視、m 訊息、d 系統、P 專案)"),
             ),
             (":", tr_noop!("ertangle 命令列 (輸入時會提示，Tab 自動完成子命令)")),
             ("/", tr_noop!("所選 session 的 agent 指令 (同名時送給 agent，Tab 自動完成)")),
@@ -192,7 +192,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 ":update",
-                tr_noop!("依安裝方式把本機的 ertangle 更新到最新版本，不會重啟 daemon (Space U)"),
+                tr_noop!("依安裝方式把本機的 ertangle 更新到最新版本，不會重啟 daemon (Space d U)"),
             ),
             (":quota", tr_noop!("各 agent 帳號額度與重置時間")),
             (
@@ -234,7 +234,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             ("· :restart", tr_noop!("狀態列：新版本已安裝，重啟 daemon 後套用")),
             ("⊘", tr_noop!("已達用量上限而停止，Enter 可調高上限並繼續")),
             (
-                "⧗<ID>",
+                "⧗ <ID>",
                 tr_noop!("(Tasks 視圖) 需等待的前置任務，黃色 = 尚未完成、灰色 = 已完成"),
             ),
         ],

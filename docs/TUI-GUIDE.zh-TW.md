@@ -156,7 +156,7 @@
 
 | 快速鍵 | 功能說明 |
 | --- | --- |
-| `Space` | 開啟 **Which-key 選單** (`s` Session、`g` Git、`v` 視圖、`m` 訊息、`?` 說明) |
+| `Space` | 開啟 **Which-key 選單** (`s` Session、`g` Git、`v` 視圖、`m` 訊息、`d` 系統：`Space d Q` 關閉 Daemon 並離開、`Space d R` 重啟、`Space d U` 更新 ertangle，`?` 說明) |
 | `:` | 在最底列開啟 ertangle **命令列** (支援 `Tab` 自動完成) |
 | `/` | 開啟輸入框並填入 `/`，執行所選 Session 的 Agent 自己的**斜線指令** (支援 `Tab` 自動完成)，原有草稿會保留 |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
@@ -305,7 +305,7 @@ Shell 指令 (`!<cmd>`) 不會移動。`@file` 仍會指向原專案的檔案。
 - `:handoff <agent> [note]` — 將目前 Session 交接給其他 Agent
 - `:resume [prompt]` — 重新連線至已結束的 Session 並接續對話
 - `:restart` — 重新啟動 Daemon 並自動恢復進行中的 Session (會中斷 Session 時請用 `:restart!`)。若已安裝新版本，Daemon 回來後目前的 TUI 也會自行重新載入。輸入框還有文字或開著對話框時，以及其他開啟中的 TUI，狀態列會持續提示你重新開啟
-- `:update` (或 `Space U`) — 安裝本機的最新版本，即使目前顯示的是其他主機。更新在背景進行，不中斷 Session，也不會重啟 Daemon。離開 TUI 或關閉終端機後更新仍會繼續，過程記錄在 state 目錄的 `update.log`，詳見[更新](CLI.zh-TW.md#更新)。本機 Daemon 比已安裝的執行檔舊時，狀態列會持續顯示「<version> 已安裝 · :restart 套用」，以 `ertangle update` 或其他 TUI 更新時也一樣。原始碼建置與設定 `ERTANGLE_REMOTE` 時不顯示
+- `:update` (或 `Space d U`) — 安裝本機的最新版本，即使目前顯示的是其他主機。更新在背景進行，不中斷 Session，也不會重啟 Daemon。離開 TUI 或關閉終端機後更新仍會繼續，過程記錄在 state 目錄的 `update.log`，詳見[更新](CLI.zh-TW.md#更新)。本機 Daemon 比已安裝的執行檔舊時，狀態列會持續顯示「<version> 已安裝 · :restart 套用」，以 `ertangle update` 或其他 TUI 更新時也一樣。原始碼建置與設定 `ERTANGLE_REMOTE` 時不顯示
 - **新版本提示** — TUI 開啟期間，有新版本發行滿 3 天後，狀態列會顯示「有新版 <version> · :update」，版本號為最新版。可在 `:settings` 的「檢查新版本」關閉，詳見 [`[update]`](CONFIG.zh-TW.md#新版本檢查-update僅限全域設定)
 - `:merge [--dry-run] [--resolve] [--strategy merge|squash|rebase]` — 將 Session 分支合併回主分支
 - `:discard` / `:discard!` — (Diff 視圖) 還原游標所在的變更區塊或整個檔案

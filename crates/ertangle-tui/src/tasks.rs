@@ -270,7 +270,7 @@ fn dep_spans(app: &App, t: &Task) -> Vec<Span<'static>> {
                 .add_modifier(Modifier::BOLD)
         };
         spans.push(Span::styled(
-            format!("{}{}", if i == 0 { " ⧗" } else { "," }, short(id)),
+            format!("{}{}", if i == 0 { "  ⧗ " } else { "," }, short(id)),
             style,
         ));
     }
@@ -450,16 +450,11 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
             .map_or_else(|| "-".to_string(), |a| session_label(app, a))
     };
     let mut lines = vec![
-        Line::from(vec![
-            Span::styled(
-                format!("[{}] ", t.status.id()),
-                Style::default().fg(status_color(t.status, &app.theme)),
-            ),
-            Span::styled(
-                t.title.clone(),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        // The status is the heading of the group the task is listed in.
+        Line::styled(
+            t.title.clone(),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
         Line::styled(
             tr!(
                 "{id} · 負責人 {assignee} · 建立者 {creator}",
@@ -497,13 +492,7 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
                 Style::default().fg(app.theme.muted),
             ),
             Some(d) => (
-                format!(
-                    "  ⧗ {} {} [{}] {}",
-                    short(dep),
-                    d.title,
-                    d.status.id(),
-                    who(&d.assignee)
-                ),
+                format!("  ⧗ {} {} {}", short(dep), d.title, who(&d.assignee)),
                 Style::default().fg(app.theme.warn),
             ),
             None => (
