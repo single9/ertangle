@@ -15891,6 +15891,18 @@ fn a_tall_screen_sets_prompts_and_replies_apart() {
 }
 
 #[test]
+fn command_output_stays_attached_to_its_command() {
+    let mut app = sample_app(&["done", "❯ [ertangle] /compact", "⎿ Compacted", "", "❯ next"]);
+    app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
+    let (term, _) = render_size(&mut app, 120, crate::ui::AIRY_MIN_HEIGHT);
+    let rows = transcript_rows(&app, &term);
+    let at = rows.iter().position(|r| r.contains("/compact")).unwrap();
+    assert!(rows[at + 1].starts_with("⎿ Compacted"), "{rows:?}");
+    assert_eq!(rows[at + 2..at + 4], ["", ""]);
+    assert!(rows[at + 4].contains("next"), "{rows:?}");
+}
+
+#[test]
 fn spacing_is_the_same_streamed_or_at_once() {
     let mut app = sample_app(&[]);
     app.airy = true;
@@ -15899,6 +15911,7 @@ fn spacing_is_the_same_streamed_or_at_once() {
         let line = match i % 7 {
             0 => format!("❯ prompt {i}"),
             1 => "  more of it".to_string(),
+            2 if i % 3 == 0 => format!("⎿ output {i}"),
             4 if i % 2 == 0 => String::new(),
             _ => format!("reply {i}"),
         };

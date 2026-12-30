@@ -3202,7 +3202,8 @@ impl Rendered {
 #[derive(Clone, Copy)]
 pub(crate) struct SliceLayout {
     pub(crate) width: usize,
-    /// Blank rows around prompts: one before the reply, two between turns.
+    /// Blank rows around prompts: one before the reply, two between turns, none before the output
+    /// of a command.
     pub(crate) airy: bool,
     pub(crate) above: Above,
 }
@@ -3253,7 +3254,9 @@ pub(crate) fn render_transcript_slice<'a>(
                 continue;
             }
             let is_prompt = ertangle_core::parse_prompt_line(s).is_some();
-            if airy && (after_prompt || is_prompt) && !s.trim().is_empty() {
+            // What a command printed hangs below it, without a gap.
+            let is_output = after_prompt && s.starts_with(ertangle_core::COMMAND_OUTPUT_MARK);
+            if airy && (after_prompt || is_prompt) && !is_output && !s.trim().is_empty() {
                 out.flush(&mut batch, width, above, theme);
                 // Prompts sent one after another belong to the same turn.
                 out.space(if after_prompt { 1 } else { 2 }, above);
