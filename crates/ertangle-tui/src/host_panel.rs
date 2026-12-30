@@ -250,10 +250,7 @@ fn forget(app: &mut App, host: String) {
 /// Closes the panel with the rename command typed up to the new name.
 fn prefill_rename(app: &mut App, host: &str) {
     app.hosts_panel = None;
-    app.mode = Mode::Command;
-    app.command_slash = false;
-    app.input = format!("hosts rename {host} ");
-    app.input_cursor = app.input.chars().count();
+    app.open_command_line(format!("hosts rename {host} "));
 }
 
 /// Starts pairing from the form; the code prompt follows once the host answers.

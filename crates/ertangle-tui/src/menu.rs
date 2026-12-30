@@ -2280,7 +2280,8 @@ fn apply_limit_choice(
 /// Open the input box in `mode` with `text` typed.
 pub(crate) fn prefill(app: &mut App, mode: Mode, text: &str) {
     match (mode, text) {
-        (Mode::Prompt, "!") => crate::drafts::open_shell(app),
+        (Mode::Prompt, "!") => crate::drafts::open_line(app, '!'),
+        (Mode::Command, _) => app.open_command_line(text.to_string()),
         (Mode::Prompt | Mode::Message, _) => {
             crate::drafts::open_at_end(app, mode);
             app.input.push_str(text);
@@ -2288,7 +2289,6 @@ pub(crate) fn prefill(app: &mut App, mode: Mode, text: &str) {
         }
         _ => {
             app.mode = mode;
-            app.command_slash = false;
             app.input = text.to_string();
             app.input_cursor = text.chars().count();
         }
@@ -3287,10 +3287,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         return Ok(());
                     };
                     app.picker = None;
-                    app.mode = Mode::Command;
-                    app.command_slash = false;
-                    app.input = format!("playbook {name} ");
-                    app.input_cursor = app.input.chars().count();
+                    app.open_command_line(format!("playbook {name} "));
                     app.status = tr!("輸入目標需求後按 Enter 啟動 playbook {name}", name = name);
                 }
                 PickStage::Resume => {

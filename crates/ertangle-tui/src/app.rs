@@ -56,6 +56,17 @@ pub(crate) enum Mode {
     PairCode,
 }
 
+impl Mode {
+    /// Whether the typed text operates ertangle itself. It goes on the bottom line, so that the
+    /// input box holds only what is said to an agent.
+    pub(crate) fn is_command_line(self) -> bool {
+        matches!(
+            self,
+            Mode::Command | Mode::Jump | Mode::Search | Mode::PairCode
+        )
+    }
+}
+
 /// Maximum time to wait for a newly spawned session before clearing `pending_spawn`.
 pub(crate) const PENDING_SPAWN_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -513,9 +524,6 @@ pub(crate) struct App {
     pub(crate) input_inner_w: usize,
     pub(crate) prompt_history: crate::history::History,
     pub(crate) command_history: crate::history::History,
-    /// The command line was opened with `/`: it lists and runs the selected agent's own slash commands
-    /// instead of ertangle commands. Only meaningful in `Mode::Command`; every other entry resets it.
-    pub(crate) command_slash: bool,
     pub(crate) md_cache: Option<MdCache>,
     /// Last transcript rebuild timestamp; used for throttling during streaming (see `MD_REBUILD_INTERVAL`).
     pub(crate) last_rebuild: std::time::Instant,
@@ -523,6 +531,10 @@ pub(crate) struct App {
     pub(crate) rebuild_pending: bool,
     /// Input box rect from the last draw (for mouse clicks and drag selection/copy).
     pub(crate) input_area: Rect,
+    /// Text of the command line on the bottom line, empty while it is closed, and the index of
+    /// the first character shown.
+    pub(crate) command_area: Rect,
+    pub(crate) command_first: usize,
     /// Mouse selection range in the input box (`(anchor, current)` in char indices, inclusive-exclusive).
     pub(crate) input_sel: Option<(usize, usize)>,
     /// Timestamp recorded when typing in `Normal` mode; used to hint entering input mode.
@@ -831,11 +843,12 @@ impl App {
             input_inner_w: 80,
             prompt_history: crate::history::History::default(),
             command_history: crate::history::History::default(),
-            command_slash: false,
             md_cache: None,
             last_rebuild: std::time::Instant::now(),
             rebuild_pending: false,
             input_area: Rect::default(),
+            command_area: Rect::default(),
+            command_first: 0,
             input_sel: None,
             input_nudge: None,
             strip_areas: Vec::new(),
@@ -2298,14 +2311,19 @@ impl App {
             .map(|s| s.kind.id().to_string())
     }
 
-    /// Whether the input is on the agent side of the command split: the `/` command line,
-    /// or prompt input whose text starts with `/`.
+    /// Whether the input box holds a slash command for the agent.
     pub(crate) fn on_slash_side(&self) -> bool {
-        match self.mode {
-            Mode::Command => self.command_slash,
-            Mode::Prompt => self.input.trim_start().starts_with('/'),
-            _ => false,
-        }
+        self.mode == Mode::Prompt && self.input.trim_start().starts_with('/')
+    }
+
+    /// Open the ertangle command line on the bottom line with `text` typed.
+    pub(crate) fn open_command_line(&mut self, text: String) {
+        self.mode = Mode::Command;
+        self.input_cursor = text.chars().count();
+        self.input = text;
+        self.input_sel = None;
+        // The line shows the status next to the text; an old one says nothing about it.
+        self.status.clear();
     }
 
     pub(crate) fn selected_id(&self) -> Option<SessionId> {

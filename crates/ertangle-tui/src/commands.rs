@@ -692,10 +692,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             let name = parts.next().unwrap_or("").to_string();
             let goal = parts.next().unwrap_or("").trim().to_string();
             if goal.is_empty() {
-                app.input = format!("playbook {name} ");
-                app.input_cursor = app.input.chars().count();
-                app.mode = Mode::Command;
-                app.command_slash = false;
+                app.open_command_line(format!("playbook {name} "));
                 app.status = tr!("輸入目標需求後按 Enter 啟動 playbook {name}", name = name);
             } else {
                 launch_playbook(app, writer, &name, &goal)?;
@@ -1222,7 +1219,7 @@ pub(crate) fn execute_slash(app: &mut App, writer: &mut HostRouter, raw: &str) -
     forward_native(app, writer, &verb, &rest)
 }
 
-/// Status text when the `/` command line opens.
+/// Status text when `/` opens the input box.
 pub(crate) fn slash_line_status(app: &App) -> String {
     match selected_agent_commands(app) {
         None => tr!("沒有選取的 session，/ 指令會送給選取的 session"),
@@ -1233,7 +1230,7 @@ pub(crate) fn slash_line_status(app: &App) -> String {
     }
 }
 
-/// Title of the hint box and the input separator on the `/` side, naming the agent.
+/// Title of the hint box for agent commands, naming the agent.
 pub(crate) fn slash_line_title(app: &App) -> String {
     match selected_agent_commands(app) {
         Some((agent, _)) => tr!(" {agent} 指令 (Tab 自動完成) ", agent = agent),
@@ -1358,7 +1355,7 @@ fn forward_native(app: &mut App, writer: &mut HostRouter, verb: &str, rest: &str
 }
 
 /// Command-line hints for the active side: ertangle commands (and argument candidates) on `:`,
-/// the selected agent's slash commands on `/` and in prompt input starting with `/`.
+/// the selected agent's slash commands in prompt input starting with `/`.
 pub(crate) fn line_hints(app: &App) -> Vec<(String, String)> {
     if app.on_slash_side() {
         return agent_hints(app);

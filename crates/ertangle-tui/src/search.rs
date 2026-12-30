@@ -204,15 +204,11 @@ pub(crate) fn handle_search_key(app: &mut App, key: KeyEvent) {
 pub(crate) fn status_text(app: &App) -> Option<String> {
     let s = app.search.as_ref()?;
     Some(if s.query.is_empty() {
-        tr!("搜尋：輸入文字 (只找畫面上顯示的內容)")
+        tr!("只找畫面上顯示的內容")
     } else if s.matches.is_empty() {
-        tr!("搜尋：找不到「{query}」", query = s.query)
+        tr!("找不到「{query}」", query = s.query)
     } else {
-        tr!(
-            "搜尋 {current}/{total}",
-            current = s.current + 1,
-            total = s.matches.len()
-        )
+        format!("{}/{}", s.current + 1, s.matches.len())
     })
 }
 

@@ -3480,9 +3480,8 @@ fn native_commands_read_as_commands_with_their_output() {
     assert!(!text.contains("|---|"), "table rendered: {text}");
 
     // The hint names the agent the command belongs to.
-    app.mode = Mode::Command;
-    app.command_slash = true;
-    app.input = "conte".into();
+    app.mode = Mode::Prompt;
+    app.input = "/conte".into();
     let hints = crate::commands::line_hints(&app);
     let kind = app.state.sessions["ses_test"].kind.id();
     assert!(
@@ -3548,8 +3547,7 @@ fn colon_lists_only_ertangle_commands() {
     let (mut w, _peer) = pair_writer();
     press(&mut app, &mut w, ':');
     assert_eq!(app.mode, Mode::Command);
-    assert!(!app.command_slash);
-    assert!(app.status.contains("spawn"), "{}", app.status);
+    assert!(!app.on_slash_side());
     app.input = "co".into();
     let names: Vec<String> = crate::commands::line_hints(&app)
         .into_iter()
@@ -3572,7 +3570,7 @@ fn colon_lists_only_ertangle_commands() {
     crate::input::complete_command_for_test(&mut app);
     assert_eq!(app.input, " :copy ");
     let text = render(&mut app);
-    assert!(text.contains(" :  :copy"), "colon prompt: {text}");
+    assert!(text.contains(" : :copy"), "colon prompt: {text}");
     assert!(text.replace(' ', "").contains("ertangle命令"), "{text}");
 }
 
@@ -3581,36 +3579,35 @@ fn slash_lists_only_the_agents_commands() {
     let mut app = app_with_agent_commands();
     let (mut w, _peer) = pair_writer();
     press(&mut app, &mut w, '/');
-    assert_eq!(app.mode, Mode::Command);
-    assert!(app.command_slash);
+    assert_eq!((app.mode, app.input.as_str()), (Mode::Prompt, "/"));
     let kind = app.state.sessions["ses_test"].kind.id().to_string();
     assert!(app.status.contains(&kind), "{}", app.status);
-    app.input = "co".into();
+    app.input = "/co".into();
     let h = crate::commands::line_hints(&app);
     let names: Vec<&str> = h.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["compact", "context"]);
     assert!(h.iter().all(|(_, d)| d.contains(&kind)), "{h:?}");
-    app.input = "".into();
+    app.input = "/".into();
     assert_eq!(crate::commands::line_hints(&app).len(), 3);
     // Tab: unique completion, common prefix with candidates, and ertangle names are not offered.
-    app.input = "compa".into();
+    app.input = "/compa".into();
     crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "compact ");
-    app.input = "co".into();
+    assert_eq!(app.input, "/compact ");
+    app.input = "/co".into();
     crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "co");
+    assert_eq!(app.input, "/co");
     assert!(
         app.status.contains("compact") && app.status.contains("context"),
         "{}",
         app.status
     );
-    app.input = "cop".into();
+    app.input = "/cop".into();
     crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "cop", "ertangle's copy is not an agent command");
+    assert_eq!(app.input, "/cop", "ertangle's copy is not an agent command");
     // The prompt and the hint box title name the side and the agent.
-    app.input = "co".into();
+    app.input = "/co".into();
     let text = render(&mut app);
-    assert!(text.contains(" / co"), "slash prompt: {text}");
+    assert!(text.contains(" › /co"), "slash prompt: {text}");
     let squashed = text.replace(' ', "");
     assert!(
         squashed.contains(&format!("╭{kind}指令(Tab自動完成)╮")),
@@ -3622,8 +3619,8 @@ fn slash_lists_only_the_agents_commands() {
 #[test]
 fn slash_hints_say_when_there_is_nothing_to_list() {
     let mut app = sample_app(&[]);
-    app.mode = Mode::Command;
-    app.command_slash = true;
+    app.mode = Mode::Prompt;
+    app.input = "/".into();
     let h = crate::commands::line_hints(&app);
     assert_eq!(h.len(), 1, "{h:?}");
     assert!(
@@ -3736,7 +3733,7 @@ fn every_other_entry_to_the_command_line_is_the_colon_side() {
     let mut app = app_with_agent_commands();
     let (mut w, _peer) = pair_writer();
     press(&mut app, &mut w, '/');
-    assert!(app.command_slash);
+    assert!(app.on_slash_side());
     app.mode = Mode::Normal;
     handle_key(
         &mut app,
@@ -14032,17 +14029,24 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     app.input_nudge = None;
 
     // An input mode: accent colour; the mode hint is the placeholder of an empty input...
-    app.mode = Mode::Command;
+    app.mode = Mode::Message;
     let (term, _) = render_size(&mut app, 100, 24);
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.accent);
     assert_eq!(cell(&term, 1, area.y + 1).fg, app.theme.accent);
-    assert!(squash(row_text(&term, area.y + 1)).contains("命令(Tab自動完成)"));
+    assert!(row_text(&term, area.y + 1).contains("message"));
     // ...and moves onto the separator once there is text.
     app.input = "help".into();
     app.input_cursor = 4;
     let (term, _) = render_size(&mut app, 100, 24);
-    assert!(squash(row_text(&term, area.y)).starts_with("─ertangle命令(Tab自動完成)─"));
-    assert!(row_text(&term, area.y + 1).starts_with(" : help"));
+    assert!(row_text(&term, area.y).contains("message"));
+    assert!(row_text(&term, area.y + 1).starts_with(" › help"));
+
+    // The command line is elsewhere, so the box is quiet while it is open.
+    app.open_command_line("zzz".into());
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
+    assert!(!row_text(&term, area.y + 1).contains("zzz"));
+    assert!(row_text(&term, 23).starts_with(" :zzz"));
 }
 
 /// Column `x` is a line in the `rule` colour from the header to the input, joined there, with a
@@ -15949,4 +15953,161 @@ fn sidebar_is_as_wide_as_the_longest_name() {
     assert!((21..37).contains(&medium), "{medium}");
     assert_eq!(width(&mut app, &"long".repeat(20), 160), 37);
     assert_eq!(width(&mut app, &"long".repeat(20), 80), 23);
+}
+
+/// Sample app with an unsent draft for its session, back in `Normal` mode.
+fn app_with_draft(text: &str) -> (App, HostRouter, std::os::unix::net::UnixStream) {
+    let mut app = app_with_agent_commands();
+    let (mut w, peer) = pair_writer();
+    press(&mut app, &mut w, 'i');
+    type_keys(&mut app, &mut w, text);
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    assert_eq!(app.mode, Mode::Normal);
+    (app, w, peer)
+}
+
+#[test]
+fn the_command_line_leaves_the_input_box_as_it_was() {
+    let (mut app, mut w, _peer) = app_with_draft("half a thought");
+    let (term, _) = render_size(&mut app, 100, 24);
+    let area = app.input_area;
+    assert!(row_text(&term, area.y + 1).contains("half a thought"));
+
+    press(&mut app, &mut w, ':');
+    type_keys(&mut app, &mut w, "zzz");
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(app.input_area, area, "same place and height");
+    assert!(row_text(&term, area.y + 1).contains("half a thought"));
+    assert!(row_text(&term, 23).starts_with(" :zzz"));
+
+    // However long the command is, the box does not grow.
+    app.open_command_line("spawn claude ".repeat(20));
+    render_size(&mut app, 100, 24);
+    assert_eq!(app.input_area, area);
+
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    press(&mut app, &mut w, 'i');
+    assert_eq!(app.input, "half a thought");
+}
+
+#[test]
+fn command_candidates_open_right_above_the_bottom_line() {
+    let mut app = app_with_agent_commands();
+    app.open_command_line("cop".into());
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert!(row_text(&term, 22).contains('╰'), "box ends above the line");
+    assert!(row_text(&term, 21).contains("copy"));
+}
+
+#[test]
+fn slash_keeps_the_draft_when_the_command_is_sent() {
+    let (mut app, mut w, peer) = app_with_draft("half a thought");
+    sent_requests(&peer);
+    press(&mut app, &mut w, '/');
+    assert_eq!(app.input, "/");
+    type_keys(&mut app, &mut w, "compact");
+    handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
+    assert_eq!(sent_prompt_texts(&peer), ["/compact"]);
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    press(&mut app, &mut w, 'i');
+    assert_eq!(app.input, "half a thought");
+}
+
+#[test]
+fn slash_keeps_the_draft_when_it_is_cancelled() {
+    for typed in ["", "comp"] {
+        let (mut app, mut w, peer) = app_with_draft("half a thought");
+        sent_requests(&peer);
+        press(&mut app, &mut w, '/');
+        type_keys(&mut app, &mut w, typed);
+        handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+        assert!(sent_prompt_texts(&peer).is_empty());
+        press(&mut app, &mut w, 'i');
+        assert_eq!(app.input, "half a thought", "after /{typed}");
+    }
+}
+
+#[test]
+fn a_lone_slash_is_no_draft() {
+    let mut app = app_with_agent_commands();
+    let (mut w, _peer) = pair_writer();
+    press(&mut app, &mut w, '/');
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    assert!(app.drafts.is_empty());
+}
+
+#[test]
+fn a_narrow_command_line_drops_the_keys_and_then_the_status() {
+    let mut app = sample_app(&[]);
+    app.open_command_line("copy".into());
+    app.status = "STATUS".into();
+    let row = |app: &mut App, width: u16| {
+        let (term, _) = render_size(app, width, 24);
+        row_text(&term, 23)
+    };
+    let wide = row(&mut app, 100);
+    assert!(wide.contains("STATUS") && wide.contains("Esc"), "{wide}");
+    let narrow = row(&mut app, 30);
+    assert!(
+        narrow.contains("STATUS") && !narrow.contains("Esc"),
+        "{narrow}"
+    );
+    app.input = "copy a rather long command".into();
+    app.input_cursor = app.input.chars().count();
+    let full = row(&mut app, 30);
+    assert!(
+        full.contains("command") && !full.contains("STATUS"),
+        "{full}"
+    );
+}
+
+#[test]
+fn a_click_on_the_command_line_places_the_cursor() {
+    let mut app = sample_app(&[]);
+    let (mut w, _peer) = pair_writer();
+    app.open_command_line("copy last".into());
+    render_size(&mut app, 100, 24);
+    let (text_x, box_y) = (app.command_area.x, app.input_area.y);
+    let click = |column, row| MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    crate::mouse::handle_mouse(&mut app, &mut w, click(text_x + 4, 23)).unwrap();
+    assert_eq!((app.mode, app.input_cursor), (Mode::Command, 4));
+    // The input box is idle meanwhile.
+    crate::mouse::handle_mouse(&mut app, &mut w, click(10, box_y + 1)).unwrap();
+    assert_eq!((app.mode, app.input_cursor), (Mode::Command, 4));
+    assert_eq!(app.input, "copy last");
+}
+
+#[test]
+fn a_notice_waits_until_the_command_line_closes() {
+    let mut app = test_app();
+    app.reopen_needed = true;
+    let (term, _) = render_size(&mut app, 200, 24);
+    let notice = row_text(&term, 23);
+    app.open_command_line("copy".into());
+    let (term, _) = render_size(&mut app, 200, 24);
+    assert!(row_text(&term, 23).starts_with(" :copy"));
+    app.mode = Mode::Normal;
+    app.input.clear();
+    let (term, _) = render_size(&mut app, 200, 24);
+    assert_eq!(row_text(&term, 23), notice);
+}
+
+#[test]
+fn the_command_line_scrolls_to_keep_the_cursor_in_view() {
+    use crate::inputbox::{line_window, row_text};
+    let shown = |text: &str, width, cursor| row_text(text, line_window(text, width, cursor));
+    assert_eq!(shown("copy", 10, 4), "copy");
+    assert_eq!(shown("abcdefghij", 5, 0), "abcde");
+    // One column stays free for a cursor behind the text.
+    assert_eq!(shown("abcdefghij", 5, 10), "ghij");
+    // Wide characters are never cut in half.
+    assert_eq!(shown("一二三四五", 6, 5), "四五");
+    assert_eq!(shown("一二三四五", 5, 0), "一二");
+    assert_eq!(shown("", 5, 0), "");
+    assert_eq!(shown("abc", 0, 3), "");
 }

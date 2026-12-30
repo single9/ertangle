@@ -44,7 +44,13 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     }
     app.load_cold_hint();
     app.input_inner_w = crate::inputbox::text_width(f.area().width);
-    let input_h = crate::inputbox::height_for(&app.input, f.area().width)
+    app.command_area = Rect::default();
+    let boxed = if app.mode.is_command_line() {
+        ""
+    } else {
+        app.input.as_str()
+    };
+    let input_h = crate::inputbox::height_for(boxed, f.area().width)
         .min(f.area().height.saturating_sub(10).max(3));
     crate::strip::mark_seen_failures(app);
     let strip = crate::strip::entries(app);
@@ -221,10 +227,14 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
     let status_chunk = chunks.get(4).copied().unwrap_or(f.area());
     draw_input(f, input_chunk, app);
-    draw_status(f, status_chunk, app);
+    if app.mode.is_command_line() {
+        draw_command_line(f, status_chunk, app);
+    } else {
+        draw_status(f, status_chunk, app);
+    }
     match app.mode {
         Mode::Menu => draw_menu(f, input_chunk, app),
-        Mode::Command => draw_command_hints(f, input_chunk, app),
+        Mode::Command => draw_command_hints(f, status_chunk, app),
         // Prompt input starting with `/` is an agent slash command: list the agent's commands while the name is typed.
         Mode::Prompt if app.on_slash_side() && !app.input.trim().contains(char::is_whitespace) => {
             draw_command_hints(f, input_chunk, app)
@@ -310,8 +320,8 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
     );
 }
 
-/// Command-line hint overlay: anchored above-left of the input box, listing the active side's matching commands
-/// (ertangle commands and usage on `:`, the agent's slash commands on `/`).
+/// Candidates right above `input_area`: ertangle commands and their usage above the command line,
+/// the agent's slash commands above the input box.
 pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let hints = crate::commands::line_hints(app);
     if hints.is_empty() {
@@ -330,12 +340,18 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
     let title = if app.on_slash_side() {
         crate::commands::slash_line_title(app)
     } else {
-        tr!(" ertangle 命令 (Tab 自動完成) ")
+        tr!(" ertangle 命令 ")
     };
     // Wide enough for the title so the agent name is never cut.
     let w = (text_w + 4)
         .max(UnicodeWidthStr::width(title.as_str()) + 2)
         .min(f.area().width as usize) as u16;
+    // Above the command line it lies over the input box, which must not show at its side.
+    let w = if app.mode.is_command_line() {
+        f.area().width
+    } else {
+        w
+    };
     let h = shown as u16 + 2;
     let area = Rect::new(f.area().x, input_area.y.saturating_sub(h), w, h);
     let lines: Vec<Line> = hints
@@ -4387,7 +4403,9 @@ const DRAFT_PREVIEW_WIDTH: usize = 40;
 /// Colour of the lines around the input and of its prompt: nudges and input modes colour them,
 /// plain Normal mode is quiet (`None`).
 fn input_state_color(app: &App) -> Option<Color> {
-    if app.mode != Mode::Normal {
+    if app.mode.is_command_line() {
+        None
+    } else if app.mode != Mode::Normal {
         Some(app.theme.accent)
     } else if app.input_nudging() {
         Some(app.theme.warn)
@@ -4416,7 +4434,6 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Mode::Quota => tr!(" 額度 "),
         Mode::Ps => tr!(" 處理程序 "),
         Mode::Hosts => tr!(" 主機 "),
-        Mode::PairCode => crate::xhost::prompt_title(app),
         Mode::Prompt => match app
             .selected_id()
             .and_then(|id| app.state.queues.get(&id).map(Vec::len))
@@ -4439,10 +4456,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),
         Mode::Message => format!(" {to}message "),
         Mode::Review => format!(" {to}{}", tr!("review 註解 ")),
-        Mode::Command if app.command_slash => crate::commands::slash_line_title(app),
-        Mode::Command => tr!(" ertangle 命令 (Tab 自動完成) "),
-        Mode::Jump => tr!(" 跳轉 session "),
-        Mode::Search => tr!(" 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "),
+        Mode::Command | Mode::Jump | Mode::Search | Mode::PairCode => String::new(),
     };
     let state_color = input_state_color(app);
     let style = match state_color {
@@ -4451,10 +4465,18 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     };
     let text_area = crate::inputbox::text_area(area);
 
+    // The text of the command line is typed on the bottom line; the box stays as it was.
+    let on_command_line = app.mode.is_command_line();
+    let (input, cursor) = if on_command_line {
+        (String::new(), 0)
+    } else {
+        (app.input.clone(), app.input_cursor)
+    };
+
     // Soft-wrap layout; when exceeding MAX_ROWS, show only the window around the cursor.
     let inner_w = usize::from(text_area.width);
-    let rows = crate::inputbox::rows(&app.input, inner_w);
-    let (cur_row, cursor_col) = crate::inputbox::cursor_pos(&app.input, &rows, app.input_cursor);
+    let rows = crate::inputbox::rows(&input, inner_w);
+    let (cur_row, cursor_col) = crate::inputbox::cursor_pos(&input, &rows, cursor);
     let visible_rows = usize::from(text_area.height).max(1);
     let first = (cur_row + 1)
         .saturating_sub(visible_rows)
@@ -4464,14 +4486,14 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .iter()
         .skip(first)
         .take(visible_rows)
-        .map(|r| crate::inputbox::row_line(&app.input, *r, sel))
+        .map(|r| crate::inputbox::row_line(&input, *r, sel))
         .collect();
 
     // The mode hint is the placeholder of an empty input, and sits on the separator once there
     // is text, so it stays visible while typing.
     let hint = title.trim().to_string();
     let mut separator_hint = None;
-    if app.input.is_empty() {
+    if input.is_empty() {
         let selected = app.selected_id().and_then(|id| app.state.sessions.get(&id));
         let at_limit = selected
             .filter(|s| s.is_stopped_at_limit())
@@ -4483,6 +4505,15 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let is_cold =
             selected.is_some_and(|s| app.is_cache_cold_hint(s, ertangle_core::now_millis()));
         let (placeholder, color) = match app.mode {
+            _ if on_command_line => (
+                draft.map_or_else(String::new, |text| {
+                    tr!(
+                        "草稿：{text}",
+                        text = truncate_width(&text, DRAFT_PREVIEW_WIDTH)
+                    )
+                }),
+                theme.muted,
+            ),
             Mode::Normal if at_limit.is_some() => (
                 tr!(
                     "{what}，按 Enter 處理",
@@ -4530,11 +4561,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let prompt_color = state_color.unwrap_or(theme.muted);
     f.render_widget(
         Paragraph::new(Line::styled(
-            match app.mode {
-                Mode::Command if app.command_slash => " / ",
-                Mode::Command => " : ",
-                _ => " › ",
-            },
+            " › ",
             Style::default()
                 .fg(prompt_color)
                 .add_modifier(Modifier::BOLD),
@@ -4545,7 +4572,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     // Place the terminal cursor at the text so IME preedit anchors here.
     // `Normal` mode has no cursor; pair with hint text so the user knows to press i or Enter first.
-    if app.mode != Mode::Normal && text_area.width > 0 && text_area.height > 0 {
+    if app.mode != Mode::Normal && !on_command_line && text_area.width > 0 && text_area.height > 0 {
         let x = text_area
             .x
             .saturating_add(cursor_col as u16)
@@ -4594,6 +4621,81 @@ fn draw_input_separator(
     }
 }
 
+/// The bottom line while ertangle itself is operated: what is typed on the left, the status and
+/// the keys on the right as far as they fit.
+fn draw_command_line(f: &mut TuiFrame, area: Rect, app: &mut App) {
+    let theme = app.theme.clone();
+    let (label, keys) = match app.mode {
+        Mode::Search => (tr!(" 搜尋："), tr!("Enter／↓ 下一個 · ↑ 上一個 · Esc 離開")),
+        Mode::Jump => (tr!(" 跳轉 session："), tr!("Enter 前往 · Esc 取消")),
+        Mode::PairCode => (
+            format!(" {} ", crate::xhost::prompt_title(app)),
+            tr!("Enter 送出 · Esc 取消"),
+        ),
+        _ => (" :".to_string(), tr!("Tab 自動完成 · Esc 取消")),
+    };
+    let status = match app.mode {
+        Mode::Search => crate::search::status_text(app).unwrap_or_default(),
+        _ => app.status.clone(),
+    };
+    let total = usize::from(area.width);
+    let label = truncate_width(&label, total.saturating_sub(8).max(2));
+    let label_w = label.width();
+    // The cursor may stand behind the text.
+    let room = total.saturating_sub(label_w);
+    let free = room.saturating_sub(app.input.width().saturating_add(1));
+
+    let mut right: Vec<Span> = Vec::new();
+    let mut right_w = 0usize;
+    for (text, style) in [(status, Style::default()), (keys, crate::ui::meta(&theme))] {
+        // Two columns before each part, one after the last.
+        let w = text.width().saturating_add(2);
+        if text.is_empty() || right_w.saturating_add(w).saturating_add(1) > free {
+            continue;
+        }
+        right.push(Span::styled(format!("  {text}"), style));
+        right_w = right_w.saturating_add(w);
+    }
+
+    // The last column stays blank next to the hints.
+    let text_w = room.saturating_sub(right_w.saturating_add(usize::from(right_w > 0)));
+    let shown = crate::inputbox::line_window(&app.input, text_w, app.input_cursor);
+    let text_area = Rect {
+        x: area
+            .x
+            .saturating_add(u16::try_from(label_w).unwrap_or(area.width)),
+        width: u16::try_from(text_w).unwrap_or(0),
+        ..area
+    };
+    app.command_area = text_area;
+    app.command_first = shown.start;
+    let accent = Style::default()
+        .fg(theme.accent)
+        .add_modifier(Modifier::BOLD);
+    f.render_widget(Paragraph::new(Line::styled(label, accent)), area);
+    let sel = crate::inputbox::selection_range(app.input_sel);
+    f.render_widget(
+        Paragraph::new(crate::inputbox::row_line(&app.input, shown, sel)),
+        text_area,
+    );
+    if right_w > 0 {
+        let hints = Rect {
+            x: text_area.right(),
+            width: area.right().saturating_sub(text_area.right()),
+            ..area
+        };
+        f.render_widget(Paragraph::new(Line::from(right)), hints);
+    }
+    if text_area.width > 0 && text_area.height > 0 {
+        let (_, col) = crate::inputbox::cursor_pos(&app.input, &[shown], app.input_cursor);
+        let x = text_area
+            .x
+            .saturating_add(u16::try_from(col).unwrap_or(0))
+            .min(text_area.right().saturating_sub(1));
+        f.set_cursor_position((x, text_area.y));
+    }
+}
+
 pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
     let theme = app.theme.clone();
     // Keys of the view work only in `Normal`; other modes say theirs in the input or the overlay.
@@ -4622,7 +4724,7 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
     });
     // First, so that a long status cannot push it off the line.
     let mut spans: Vec<Span> = notice.into_iter().collect();
-    let status = crate::search::status_text(app).unwrap_or_else(|| app.status.clone());
+    let status = app.status.clone();
     if !status.is_empty() {
         spans.push(Span::raw(format!(" {status} ")));
     }

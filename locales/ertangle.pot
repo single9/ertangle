@@ -5311,8 +5311,8 @@ msgstr ""
 msgid "Session 已移除，草稿在輸入紀錄 (輸入時按 ↑ 取回)"
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
-msgid " ertangle 命令 (Tab 自動完成) "
+#: crates/ertangle-tui/src/draw.rs
+msgid " ertangle 命令 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5680,11 +5680,7 @@ msgid "review 註解 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 跳轉 session "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "
+msgid "草稿：{text}"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5709,6 +5705,30 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " 搜尋："
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Enter／↓ 下一個 · ↑ 上一個 · Esc 離開"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " 跳轉 session："
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Enter 前往 · Esc 取消"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Enter 送出 · Esc 取消"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Tab 自動完成 · Esc 取消"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -6344,19 +6364,11 @@ msgid "複製網址失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
-msgid "命令：spawn / merge / diff / gc / sleep / wake / task / broadcast / copy / shutdown"
-msgstr ""
-
-#: crates/ertangle-tui/src/input.rs
 msgid "輸入關鍵字跳轉至匹配的 session (label / id / branch)"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
 msgid "已貼上剪貼簿圖片"
-msgstr ""
-
-#: crates/ertangle-tui/src/input.rs
-msgid "ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs crates/ertangle-tui/src/mouse.rs
@@ -7310,7 +7322,7 @@ msgstr ""
 msgid "已離開搜尋"
 msgstr ""
 
-#: crates/ertangle-tui/src/search.rs
+#: crates/ertangle-tui/src/search.rs crates/ertangle-tui/src/search.rs
 msgid "找不到「{query}」"
 msgstr ""
 
@@ -7319,15 +7331,7 @@ msgid "搜尋「{query}」停在 {current}/{total} (f 再搜尋)"
 msgstr ""
 
 #: crates/ertangle-tui/src/search.rs
-msgid "搜尋：輸入文字 (只找畫面上顯示的內容)"
-msgstr ""
-
-#: crates/ertangle-tui/src/search.rs
-msgid "搜尋：找不到「{query}」"
-msgstr ""
-
-#: crates/ertangle-tui/src/search.rs
-msgid "搜尋 {current}/{total}"
+msgid "只找畫面上顯示的內容"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings/picker.rs
@@ -9004,7 +9008,7 @@ msgid "已要求忘記主機「{host}」，重新開啟 TUI 後清單生效"
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
+msgid "主機「{host}」上的 6 位數配對碼"
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs

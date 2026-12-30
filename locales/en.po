@@ -5364,8 +5364,8 @@ msgid "Session 已移除，草稿在輸入紀錄 (輸入時按 ↑ 取回)"
 msgstr "The session was removed, its draft is in the input history (press ↑ while typing)"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " ertangle 命令 (Tab 自動完成) "
-msgstr " ertangle commands (Tab to complete) "
+msgid " ertangle 命令 "
+msgstr " ertangle commands "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 檔案瀏覽 ({pos}/{total} · Enter/Tab 進入/採用) "
@@ -5732,12 +5732,8 @@ msgid "review 註解 "
 msgstr "review comment "
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 跳轉 session "
-msgstr " Jump to session "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "
-msgstr " Search (Enter/↓ next · ↑ previous · Esc exit) "
+msgid "草稿：{text}"
+msgstr "Draft: {text}"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "{what}，按 Enter 處理"
@@ -5762,6 +5758,30 @@ msgstr "Press {keys} to type"
 #: crates/ertangle-tui/src/draw.rs
 msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session"
 msgstr "Idle for a while, the next message uses more quota. Consider a new session"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " 搜尋："
+msgstr " Search: "
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Enter／↓ 下一個 · ↑ 上一個 · Esc 離開"
+msgstr "Enter/↓ next · ↑ previous · Esc exit"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " 跳轉 session："
+msgstr " Jump to session: "
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Enter 前往 · Esc 取消"
+msgstr "Enter go · Esc cancel"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Enter 送出 · Esc 取消"
+msgstr "Enter submit · Esc cancel"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Tab 自動完成 · Esc 取消"
+msgstr "Tab complete · Esc cancel"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "  Space 選單  : 命令  ? 說明  q 離開"
@@ -6397,20 +6417,12 @@ msgid "複製網址失敗：{e}"
 msgstr "Failed to copy URL: {e}"
 
 #: crates/ertangle-tui/src/input.rs
-msgid "命令：spawn / merge / diff / gc / sleep / wake / task / broadcast / copy / shutdown"
-msgstr "Commands: spawn / merge / diff / gc / sleep / wake / task / broadcast / copy / shutdown"
-
-#: crates/ertangle-tui/src/input.rs
 msgid "輸入關鍵字跳轉至匹配的 session (label / id / branch)"
 msgstr "Type a keyword to jump to a matching session (label / id / branch)"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "已貼上剪貼簿圖片"
 msgstr "Pasted image from clipboard"
-
-#: crates/ertangle-tui/src/input.rs
-msgid "ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
-msgstr "ertangle command (Tab to complete): spawn rm clean kill merge diff gc task …"
 
 #: crates/ertangle-tui/src/input.rs crates/ertangle-tui/src/mouse.rs
 msgid "找不到檔案：{path}"
@@ -7372,16 +7384,8 @@ msgid "搜尋「{query}」停在 {current}/{total} (f 再搜尋)"
 msgstr "Search \"{query}\" stopped at {current}/{total} (f to search again)"
 
 #: crates/ertangle-tui/src/search.rs
-msgid "搜尋：輸入文字 (只找畫面上顯示的內容)"
-msgstr "Search: type text (only searches what is displayed)"
-
-#: crates/ertangle-tui/src/search.rs
-msgid "搜尋：找不到「{query}」"
-msgstr "Search: \"{query}\" not found"
-
-#: crates/ertangle-tui/src/search.rs
-msgid "搜尋 {current}/{total}"
-msgstr "Search {current}/{total}"
+msgid "只找畫面上顯示的內容"
+msgstr "searches only what is displayed"
 
 #: crates/ertangle-tui/src/settings/picker.rs
 msgid "背景"
@@ -9061,8 +9065,8 @@ msgid "已要求忘記主機「{host}」，重新開啟 TUI 後清單生效"
 msgstr "Asked to forget host \"{host}\"; the list updates after reopening the TUI"
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
-msgstr " Enter the 6-digit pairing code shown on host '{host}' (Enter submit · Esc cancel) "
+msgid "主機「{host}」上的 6 位數配對碼"
+msgstr "6-digit pairing code shown on host '{host}'"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid "已送出配對碼"
@@ -9135,6 +9139,33 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid " ertangle 命令 (Tab 自動完成) "
+#~ msgstr " ertangle commands (Tab to complete) "
+
+#~ msgid "搜尋：輸入文字 (只找畫面上顯示的內容)"
+#~ msgstr "Search: type text (only searches what is displayed)"
+
+#~ msgid "搜尋：找不到「{query}」"
+#~ msgstr "Search: \"{query}\" not found"
+
+#~ msgid "搜尋 {current}/{total}"
+#~ msgstr "Search {current}/{total}"
+
+#~ msgid " 跳轉 session "
+#~ msgstr " Jump to session "
+
+#~ msgid " 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "
+#~ msgstr " Search (Enter/↓ next · ↑ previous · Esc exit) "
+
+#~ msgid "命令：spawn / merge / diff / gc / sleep / wake / task / broadcast / copy / shutdown"
+#~ msgstr "Commands: spawn / merge / diff / gc / sleep / wake / task / broadcast / copy / shutdown"
+
+#~ msgid "ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
+#~ msgstr "ertangle command (Tab to complete): spawn rm clean kill merge diff gc task …"
+
+#~ msgid " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
+#~ msgstr " Enter the 6-digit pairing code shown on host '{host}' (Enter submit · Esc cancel) "
 
 #~ msgid "agent:model；!bypass 表示跳過所有權限檢查"
 #~ msgstr "agent:model; !bypass means all permission checks are skipped"

@@ -199,6 +199,7 @@ pub(crate) fn auto_open_pair_prompt(app: &mut App) {
     if let Some(prompt) = app.xhost.ready.take() {
         app.xhost.active = Some(prompt);
         app.mode = Mode::PairCode;
+        app.status.clear();
         app.input.clear();
         app.input_cursor = 0;
         app.input_sel = None;
@@ -215,13 +216,10 @@ impl XHostUi {
     }
 }
 
-/// Title of the code-entry input box.
+/// What the code-entry line asks for.
 pub(crate) fn prompt_title(app: &App) -> String {
     let host = app.xhost.active.as_ref().map_or("", |p| p.host.as_str());
-    tr!(
-        " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) ",
-        host = host
-    )
+    tr!("主機「{host}」上的 6 位數配對碼", host = host)
 }
 
 /// Submit the typed code; keeps the box open when it is not 6 digits.

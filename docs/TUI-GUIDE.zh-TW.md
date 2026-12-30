@@ -18,7 +18,8 @@
 - **主題與外觀**：按 `Space ,` 開啟設定面板後，進入 `介面 -> 主題` 即可切換主題 (僅限全域設定)。在主題子選單上下瀏覽時會即時預覽，按 `Enter` 會寫入全域 `config.toml`，按 `Esc` 則會還原原本的主題。也可以執行 `:theme` 顯示目前主題與可用名稱，或執行 `:theme <name>` 直接套用 (支援 Tab 自動完成)。內建預設主題：`mint` (預設)、`amber`、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light`、`ansi`。自訂主題可放在 `~/.config/ertangle/themes/<name>.toml` (詳見 [CONFIG.zh-TW.md](CONFIG.zh-TW.md#tui-主題-tui僅限全域設定))。
 - **面板**：主畫面的面板沒有外框。除了 Session 清單，每個面板都有一列標題，欄與欄之間以一條淡色直線分隔。Session 清單的寬度依最長的名稱調整，但有上下限。目前聚焦的面板標題以強調色顯示。Transcript 標題平常只顯示 Session 名稱、context 用量 (達 80% 變警示色，達 92% 變錯誤色) 與模型，其他項目需要注意時才出現：用量接近或達到上限、prompt 快取命中率偏低 (`CR <pct>%`)、`cold` (閒置或休眠達 60 分鐘且 context 達到 `[auto_compact].cold_hint_min_tokens` (預設 150k)，表示 prompt 快取可能已過期，下一則訊息會以原價重新處理整段對話)、背景處理程序 (點擊標題可開啟 `:ps`)、非預設的權限，以及與 Session 名稱無關的分支。放不下的部分從尾端整段省略，且只有顯示全部專案時才會標出專案。費用、分支、effort、角色與傳輸方式列在 `:quota`。Grid 中選取的格子標題列有底色與左側直條，標題的顏色代表選取 (強調色)、等待中 (警示色) 或 Session 狀態。
 - **閱讀寬度與間距**：對話內文最寬 100 欄，表格、程式碼與指令輸出使用整個面板寬度。換行時不會切斷英文單字。終端機高度達 30 列時，標題下方以及 prompt 與回覆之間各空一列，兩輪對話之間空兩列。較矮的終端機與 Grid 維持緊湊間距。以滑鼠選取自動換行的段落時，會複製成原本的一行。
-- **輸入列**：輸入列與面板之間以一條線分隔，文字接在 `›` 提示符號後面 (ertangle 命令列為 `:`，agent 指令列為 `/`)，隨內容增高，最多 8 列。提醒先按鍵時，分隔線與提示符號會變成警示色，進入輸入模式 (prompt、`:`、`!`、spawn、搜尋等) 時則為強調色。輸入列為空時顯示該模式的提示，開始輸入後提示會移到分隔線上。
+- **輸入列**：輸入列與面板之間以一條線分隔，文字接在 `›` 提示符號後面，隨內容增高，最多 8 列。提醒先按鍵時，分隔線與提示符號會變成警示色，進入輸入模式 (prompt、message、`!`、`/`、spawn 等) 時則為強調色。輸入列為空時顯示該模式的提示，開始輸入後提示會移到分隔線上。
+- **命令列**：操作 ertangle 本身的內容都在最底列輸入，暫時取代按鍵提示，包含 `:` 命令、`f` 搜尋、`Ctrl-K` 跳轉與配對碼。命令候選從它的正上方展開。輸入列的高度與草稿在這段期間不變。
 - **說明與覆蓋層**：覆蓋層 (說明、設定、選擇器、提問、`Space` 選單、QR Code、預覽) 保留外框。說明面板 (`?` / `:help` / `Space ?`) 以分類分頁整理，並支援即時 `/` 搜尋。較長的覆蓋層內容 (包含說明面板) 會顯示低調的單色捲軸。
 - **版本識別**：`ert --version` 會顯示 `v<semver>+<short_hash>`，方便辨識建置版本。
 
@@ -155,8 +156,8 @@
 | 快速鍵 | 功能說明 |
 | --- | --- |
 | `Space` | 開啟 **Which-key 選單** (`s` Session、`g` Git、`v` 視圖、`m` 訊息、`?` 說明) |
-| `:` | 開啟 ertangle **命令列** (支援 `Tab` 自動完成) |
-| `/` | 開啟 **agent 指令列**，執行所選 Session 的 Agent 自己的斜線指令 (支援 `Tab` 自動完成) |
+| `:` | 在最底列開啟 ertangle **命令列** (支援 `Tab` 自動完成) |
+| `/` | 開啟輸入框並填入 `/`，執行所選 Session 的 Agent 自己的**斜線指令** (支援 `Tab` 自動完成)，原有草稿會保留 |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
 | `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞，支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度，在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用已知的遠端工作目錄) |
 | `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由)。在已達用量上限的 Session (`⊘`) 上會開啟選單，可調高上限並繼續、交接或結束 |
@@ -289,7 +290,7 @@ Shell 指令 (`!<cmd>`) 不會移動。`@file` 仍會指向原專案的檔案。
 
 ## TUI 命令列 (`:command`)
 
-按 `:` 開啟命令列，支援 `Tab` 自動完成：
+按 `:` 在畫面最底列開啟命令列，支援 `Tab` 自動完成：
 
 - `:spawn [--role <role>] <agent>[:model] <prompt>` — 建立新 Agent Session (例如 `:spawn --role coordinator claude:opus "plan architecture"`)
 - `:model [name]` — 從下一回合起切換所選 Session 的模型 (不帶參數會開啟選擇器，亦可按 `Space s m`)
@@ -324,7 +325,7 @@ Shell 指令 (`!<cmd>`) 不會移動。`@file` 仍會指向原專案的檔案。
 - `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`，省略目標時會開啟自動偵測選擇器)
 - `:shutdown` — 關閉 Daemon 與所有執行中的 Agent (需以 `:shutdown!` 確認)
 
-**Agent 指令**：按 `/` 開啟 agent 指令列，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣，提示與 `Tab` 自動完成相同。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)。`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)。Claude 指令印出的內容會顯示在 `⎿` 之後。
+**Agent 指令**：按 `/` 開啟輸入框並填入 `/`，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣，提示與 `Tab` 自動完成相同。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)。`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)。Claude 指令印出的內容會顯示在 `⎿` 之後。
 
 | 輸入 | 結果 |
 | --- | --- |

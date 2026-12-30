@@ -142,6 +142,18 @@ pub(crate) fn handle_mouse(
                 crate::quota::open(app);
                 return Ok(());
             }
+            // Command line: a click places its cursor. The input box is idle meanwhile, and the
+            // hints of the command line lie over it.
+            if app.mode.is_command_line()
+                && (app.command_area.contains(pos) || app.input_area.contains(pos))
+            {
+                if let Some(idx) = input_char_index(app, mouse.column, mouse.row, false) {
+                    app.input_cursor = idx;
+                    app.input_sel = Some((idx, idx));
+                    app.selection = None;
+                }
+                return Ok(());
+            }
             // Input box: clicking in `Normal` mode enters input mode; other input modes allow drag-to-select/copy.
             if app.input_area.contains(pos) {
                 if app.mode == Mode::Normal {
@@ -414,7 +426,12 @@ pub(crate) fn is_input_mode(mode: Mode) -> bool {
 
 /// Map mouse coordinates in the input box to a char index; `clamp` allows dragging outside the area.
 pub(crate) fn input_char_index(app: &App, column: u16, row: u16, clamp: bool) -> Option<usize> {
-    let text = crate::inputbox::text_area(app.input_area);
+    let on_command_line = app.mode.is_command_line();
+    let text = if on_command_line {
+        app.command_area
+    } else {
+        crate::inputbox::text_area(app.input_area)
+    };
     if text.width == 0 || text.height == 0 {
         return None;
     }
@@ -424,6 +441,14 @@ pub(crate) fn input_char_index(app: &App, column: u16, row: u16, clamp: bool) ->
         return None;
     }
     let col = column.saturating_sub(x0).min(w - 1) as usize;
+    if on_command_line {
+        let shown = crate::inputbox::Row {
+            start: app.command_first,
+            end: app.input.chars().count(),
+            hard: false,
+        };
+        return Some(crate::inputbox::index_at(&app.input, &[shown], 0, col));
+    }
     let rel = row.saturating_sub(y0).min(h - 1) as usize;
     let rows = crate::inputbox::rows(&app.input, w as usize);
     let (cur_row, _) = crate::inputbox::cursor_pos(&app.input, &rows, app.input_cursor);

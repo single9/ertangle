@@ -504,7 +504,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
   - Diff 視圖每行附舊／新檔行號邊欄，標題顯示 `+N -M` 統計，`{` / `}` 可跳 hunk。
 - **右**：Flow 與 bus 活動流，預設隱藏，按 `b` 顯示 (寬度 `>= 130` 時停靠，否則覆蓋主視圖)。
 - **Tasks 視圖** (中央，`Space v k` 或 `:tasks`)：任務依狀態分組，顯示負責人與前置任務，下方是選取任務的說明；`Enter` 跳到負責人，`:task-status` 改狀態。`Task` 沒有專案欄位，只看本專案時用負責人或建立者的 session 判斷，兩者都沒有就顯示。
-- **底**：輸入框。`@session` 指定對象、`#channel` 廣播、`/` 開命令面板 (`/spawn`、`/merge`、`/task`)。
+- **底**：輸入框只放對 agent 說的話，`@session` 指定對象、`#channel` 廣播、`/` 是 agent 自己的指令。操作 ertangle 的輸入 (`:` 命令、`f` 搜尋、`Ctrl-K` 跳轉、配對碼) 在最底列，不動到輸入框的草稿。
 - **標頭**：兩列。上排為專案列與 agent 額度，下排平常留白，在其他視圖顯示 `‹ Overview`，之後是主機標籤、Bus 未讀與非預設的切換狀態。
 - **Diff 視圖**：每個 worktree 的 `git diff`，可對行下註解並送回該 agent (借用 Antigravity/Orca 的 review 迴圈概念)。
 
@@ -532,7 +532,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 | `c` | (Diff 視圖) 對目前選取的 diff 行下審查註解並送回 agent 修改 |
 | `M` / `G` | 合併選取 session 的 worktree 分支回主工作區 / 清理已結束 worktree |
 | `z` | 切換選取 session 的休眠 (`SIGSTOP`) / 喚醒 (`SIGCONT`) |
-| `/` 或 `Ctrl-P` | 開啟命令面板 (`spawn` / `merge` / `diff` / `gc` / `sleep` / `wake` / `task` / `copy` / `shutdown`) |
+| `:` 或 `Ctrl-P` | 在最底列開啟命令列 (`spawn` / `merge` / `diff` / `gc` / `sleep` / `wake` / `task` / `copy` / `shutdown`) |
 | `Ctrl-K` | Jump-Anywhere：關鍵字快速跳轉至任何 session |
 | `a` / `A` / `d` | 允許一次 / 這個 session 內的相同操作都允許 / 拒絕待核准請求 |
 | `x` / `K` | 中斷當前回合 / 結束 session |

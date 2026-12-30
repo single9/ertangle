@@ -18,7 +18,8 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 - **Theme & Appearance**: Press `Space ,` to open Settings, then go to `Interface -> Theme` to switch themes (global-only). Browsing the Theme submenu previews live; `Enter` saves to global `config.toml`, and `Esc` restores the previous theme. You can also run `:theme` to show the current theme and available names, or `:theme <name>` to apply one directly (with Tab completion). Built-in presets: `mint` (default), `amber`, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`; custom themes can be loaded from `~/.config/ertangle/themes/<name>.toml` (see [CONFIG.md](CONFIG.md#tui-theme-tui-global-only)).
 - **Panels**: The main panels have no boxes. Each except the session list has a one-row title, and one faint vertical line divides the columns. The session list is as wide as its longest name needs, within limits. The focused panel's title is in the accent colour. The Transcript title normally shows only the session name, context usage (warning colour from 80%, error colour from 92%) and model. Other parts appear when they need attention: usage near or at its limit, a low prompt cache hit rate (`CR <pct>%`), `cold` (idle or sleeping >= 60 minutes with at least `[auto_compact].cold_hint_min_tokens` of context (150k by default), meaning the prompt cache has probably expired and the next message reprocesses the whole conversation at full price), background processes (click the title to open `:ps`), a non-default permission, and a branch unrelated to the session name. Parts that do not fit are dropped whole from the end, and the project is named only when all projects are shown. Cost, branch, effort, role and transport are in `:quota`. In Grid, the selected cell's title row is tinted with a bar on its left, and a cell's title colour shows selection (accent), waiting (warning) or the session status.
 - **Reading Width & Spacing**: Prose in the transcript is at most 100 columns wide; tables, code and command output use the full panel. Wrapping keeps words whole. On terminals with at least 30 rows, one blank row follows the title and separates a prompt from its reply, and two separate turns. Shorter terminals and Grid keep the compact spacing. A wrapped paragraph selected with the mouse is copied as the one line it was.
-- **Input**: One line separates the input from the panels; the text follows a `›` prompt (`:` on the ertangle command line, `/` on the agent command line) and grows with the text up to 8 rows. A nudge colours the line and the prompt with the warning colour, an input mode (prompt, `:`, `!`, spawn, search…) with the accent colour. The mode's hint is shown in an empty input and moves onto the line once you type.
+- **Input**: One line separates the input from the panels; the text follows a `›` prompt and grows with the text up to 8 rows. A nudge colours the line and the prompt with the warning colour, an input mode (prompt, message, `!`, `/`, spawn…) with the accent colour. The mode's hint is shown in an empty input and moves onto the line once you type.
+- **Command line**: What operates ertangle itself is typed on the bottom line instead of the key hints: `:` commands, `f` search, `Ctrl-K` jump and pairing codes. Command candidates open right above it. The input box keeps its height and its draft meanwhile.
 - **Help & Overlays**: Overlays (help, settings, pickers, questions, the `Space` menu, QR code, previews) keep their boxes. The Help overlay (`?` / `:help` / `Space ?`) is organized by category tabs and supports live `/` search; long overlay content (including the Help overlay) uses a subtle monochrome scrollbar.
 - **Version Identification**: `ert --version` displays `v<semver>+<short_hash>` for easy build identification.
 
@@ -155,8 +156,8 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | Key | Action |
 | --- | --- |
 | `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `?` help) |
-| `:` | Open the **command line** for ertangle commands (supports `Tab` completion) |
-| `/` | Open the **agent command line** for the selected session's own slash commands (supports `Tab` completion) |
+| `:` | Open the **command line** at the bottom for ertangle commands (supports `Tab` completion) |
+| `/` | Open the input box with `/` typed, for the selected session's own **agent commands** (supports `Tab` completion). A draft is kept |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
 | `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using a known remote cwd) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing). On a session stopped at a usage limit (`⊘`), opens a menu to raise the limit and continue, hand off, or end it |
@@ -289,7 +290,7 @@ Shell commands (`!<cmd>`) are not moved. `@file` references keep pointing to the
 
 ## TUI Command-Line (`:command`)
 
-Press `:` to open the command line with `Tab` completion:
+Press `:` to open the command line at the bottom of the screen, with `Tab` completion:
 
 - `:spawn [--role <role>] <agent>[:model] <prompt>` — Spawn a new agent session (e.g., `:spawn --role coordinator claude:opus "plan architecture"`)
 - `:model [name]` — Switch the selected session's model from the next turn (no args opens the picker; also `Space s m`)
@@ -324,7 +325,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)
 - `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)
 
-**Agent commands**: `/` opens the agent command line, which lists only the slash commands the selected session's agent reported; its hint box is titled with the agent (for example `claude command`). Typing `/name` at the start of the prompt input (`i`) works the same way, with the same hints and `Tab` completion. `/name` goes to the selected session unchanged, also when ertangle has a command of the same name (`/model` reaches the agent, `:model` stays ertangle's); `//name` still works. The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter.
+**Agent commands**: `/` opens the input box with `/` typed and lists only the slash commands the selected session's agent reported. The hint box is titled with the agent (for example `claude command`). Typing `/name` at the start of the prompt input (`i`) works the same way, with the same hints and `Tab` completion. `/name` goes to the selected session unchanged, also when ertangle has a command of the same name (`/model` reaches the agent, `:model` stays ertangle's); `//name` still works. The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter.
 
 | You type | Result |
 | --- | --- |

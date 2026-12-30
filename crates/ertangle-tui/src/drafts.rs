@@ -30,7 +30,7 @@ impl Draft {
 
     /// Nothing worth keeping: empty, or only what a key or menu entry typed.
     fn is_blank(&self) -> bool {
-        matches!(self.text.trim(), "" | "!" | "@")
+        matches!(self.text.trim(), "" | "!" | "@" | "/")
     }
 }
 
@@ -100,12 +100,13 @@ pub(crate) fn open_at_end(app: &mut App, mode: Mode) {
     app.input_cursor = app.input.chars().count();
 }
 
-/// Open the input box for a shell line. A draft of the session stays where it is.
-pub(crate) fn open_shell(app: &mut App) {
+/// Open the input box for a line of its own that starts with `sigil`: `!` for a shell line, `/` for
+/// an agent command. A draft of the session stays where it is.
+pub(crate) fn open_line(app: &mut App, sigil: char) {
     app.drafts.owner = Some(app.selected_id());
     app.drafts.mode = Some(Mode::Prompt);
     app.mode = Mode::Prompt;
-    app.input = "!".into();
+    app.input = sigil.to_string();
     app.input_cursor = 1;
     app.input_sel = None;
 }

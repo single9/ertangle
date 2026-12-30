@@ -91,12 +91,7 @@ fn handle_ctrl_key(app: &mut App, key: KeyEvent) -> Result<bool> {
             Ok(true)
         }
         KeyCode::Char('p') => {
-            app.mode = Mode::Command;
-            app.command_slash = false;
-            app.input.clear();
-            app.input_cursor = 0;
-            app.status =
-                tr!("命令：spawn / merge / diff / gc / sleep / wake / task / broadcast / copy / shutdown");
+            app.open_command_line(String::new());
             Ok(true)
         }
         KeyCode::Char('k') => {
@@ -343,23 +338,13 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         }
         KeyCode::Char(' ') => crate::menu::open_menu(app),
         KeyCode::Char('?') => crate::help::open_help(app),
-        KeyCode::Char(':') => {
-            app.mode = Mode::Command;
-            app.command_slash = false;
-            app.input.clear();
-            app.input_cursor = 0;
-            app.status =
-                tr!("ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …");
-        }
+        KeyCode::Char(':') => app.open_command_line(String::new()),
         KeyCode::Char('/') => {
-            app.mode = Mode::Command;
-            app.command_slash = true;
-            app.input.clear();
-            app.input_cursor = 0;
+            crate::drafts::open_line(app, '/');
             app.status = crate::commands::slash_line_status(app);
         }
         KeyCode::Char('!') => {
-            crate::drafts::open_shell(app);
+            crate::drafts::open_line(app, '!');
             app.status = tr!("在選取 session 的工作目錄執行 shell 命令 (!<命令>)");
         }
         KeyCode::Enter if app.view == CenterView::Grid => app.view = CenterView::Transcript,
@@ -796,11 +781,7 @@ pub(crate) fn handle_input_mode(
                 Mode::PairCode => crate::xhost::submit_code(app, writer, &text)?,
                 Mode::Command => {
                     app.command_history.push(&text);
-                    if app.command_slash {
-                        crate::commands::execute_slash(app, writer, &text)?;
-                    } else {
-                        execute_command(app, writer, &text)?;
-                    }
+                    execute_command(app, writer, &text)?;
                 }
                 Mode::Jump => execute_jump(app, writer, &text)?,
                 Mode::Normal
