@@ -656,10 +656,9 @@ impl Conn {
                 let opens_turn = self
                     .next_opens_turn
                     .swap(false, std::sync::atomic::Ordering::SeqCst);
-                self.emit(if opens_turn {
-                    AgentEvent::TurnPromptTaken(text)
-                } else {
-                    AgentEvent::PromptTaken(text)
+                self.emit(AgentEvent::PromptTaken {
+                    text,
+                    new_turn: opens_turn,
                 });
             }
             "commandExecution" => {

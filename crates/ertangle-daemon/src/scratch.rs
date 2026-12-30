@@ -125,6 +125,7 @@ pub(crate) fn is_scratch_content(state: &State, event: &Event) -> bool {
     let session = match event {
         Event::UserPrompt { session, .. }
         | Event::PromptDelivered { session, .. }
+        | Event::TurnLost { session }
         | Event::Output { session, .. }
         | Event::OutputAppend { session, .. }
         | Event::ToolCall { session, .. }

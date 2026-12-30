@@ -979,6 +979,8 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
                 text: with_attachment_summary(prompt, &attachments),
                 from: prompt_from.clone(),
                 pending: false,
+                sent_ms: None,
+                shell: false,
             });
         }
     }
@@ -1324,6 +1326,18 @@ pub(crate) fn send_prompt(
     attachments: &[ertangle_core::Attachment],
     from: Option<&str>,
 ) -> anyhow::Result<()> {
+    send_prompt_sent_at(shared, sid, text, attachments, from, None)
+}
+
+/// [`send_prompt`] for a prompt that was sent at `sent_ms` and waited in the queue since.
+pub(crate) fn send_prompt_sent_at(
+    shared: &Arc<Shared>,
+    sid: &str,
+    text: &str,
+    attachments: &[ertangle_core::Attachment],
+    from: Option<&str>,
+    sent_ms: Option<u64>,
+) -> anyhow::Result<()> {
     shared.wake_dormant(&shared.resolve_session(sid))?;
     let Some((sid, ctl)) = shared.control(sid) else {
         anyhow::bail!("{}", tr!("找不到 session {session}", session = sid));
@@ -1352,6 +1366,8 @@ pub(crate) fn send_prompt(
             text: shown.clone(),
             from: from.map(str::to_string),
             pending: turn_running,
+            sent_ms,
+            shell: false,
         });
         if was_idle {
             shared.emit(Event::SessionStatus {
@@ -1483,6 +1499,7 @@ pub(crate) fn handle_prompt(
                     )
                 } else {
                     q.push_back(QueuedPrompt {
+                        sent_ms: Some(ertangle_core::now_millis()),
                         from: None,
                         text: text.clone(),
                         attachments: clean_attachments.clone(),
@@ -1760,6 +1777,8 @@ pub(crate) fn handle_exec(
         text: format!("{prefix} {command}"),
         from: None,
         pending: false,
+        sent_ms: None,
+        shell: true,
     });
 
     let (exec_id, live_buf) =

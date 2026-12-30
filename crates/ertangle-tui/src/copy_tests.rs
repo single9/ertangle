@@ -248,7 +248,8 @@ fn fenced_command_output_streamed_is_the_same_as_at_once() {
                 airy: app.airy,
                 above: crate::draw::Above::default(),
                 names: &crate::draw::sender_names(&app),
-                stamps: &Default::default(),
+                slots: &Default::default(),
+                first: 0,
             },
             &app.theme,
         );
@@ -374,6 +375,8 @@ mod prompt_times {
             text: text.into(),
             from: None,
             pending: false,
+            sent_ms: None,
+            shell: false,
         };
         apply(app, ts, event);
     }
@@ -495,13 +498,13 @@ mod prompt_times {
                 let _ = screen(&mut app, width);
                 let cache = app.md_cache.as_ref().unwrap();
                 let first = crate::logical::plain_text(&cache.lines[0]);
-                let stamp = cache.row_meta[0].stamp.expect("stamp");
+                let stamp = cache.row_meta[0].time_slot.expect("slot");
                 let inner = usize::from(cache.width) - 2;
                 assert!(
                     crate::columns::width(&first) + stamp.reserve <= inner,
                     "{first}"
                 );
-                let painted = crate::draw::paint_stamp(
+                let painted = crate::draw::paint_prompt_time(
                     &app,
                     Some("ses_test"),
                     cache.lines[0].clone(),
@@ -526,8 +529,8 @@ mod prompt_times {
             let app = turn("hi", sent, Some(48_000), 120);
             let buf = &app.state.transcripts["ses_test"];
             let log = app.state.prompt_logs.get("ses_test");
-            let stamps = crate::prompt_time::Stamps::new(buf, 0, log, room, now());
-            shown.push(stamps.of(&buf[0]).map(|s| s.reserve));
+            let stamps = crate::prompt_time::TimeSlots::new(buf, 0, log, room, now());
+            shown.push(stamps.at(0).map(|s| s.reserve));
         }
         assert_eq!(shown, [Some(16), Some(7), None]);
     }
@@ -539,7 +542,9 @@ mod prompt_times {
         let mut app = turn("plain", sent, Some(48_000), 120);
         app.prompt_times = false;
         assert!(!row(&screen(&mut app, 120), "plain").contains(&clock));
-        assert!(app.md_cache.as_ref().unwrap().row_meta[0].stamp.is_none());
+        assert!(app.md_cache.as_ref().unwrap().row_meta[0]
+            .time_slot
+            .is_none());
         app.prompt_times = true;
         app.raw_md = true;
         assert!(!row(&screen(&mut app, 120), "plain").contains(&clock));
@@ -580,6 +585,8 @@ mod prompt_times {
             text: "look".into(),
             from: Some("reviewer".into()),
             pending: false,
+            sent_ms: None,
+            shell: false,
         };
         apply(&mut app, sent, event);
         assert!(app.state.transcripts["ses_test"][0].starts_with(COMMAND_PROMPT_MARK));

@@ -26,7 +26,7 @@ const MIN_TEXT: usize = 24;
 
 /// The time kept room for on the first row of a prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Stamp {
+pub(crate) struct TimeSlot {
     /// Number of the prompt's line in its [`PromptLog`].
     pub(crate) line: u64,
     /// Columns at the right that the text of the row stays out of.
@@ -34,36 +34,17 @@ pub(crate) struct Stamp {
     with_duration: bool,
 }
 
-/// The stamps of the prompts in a slice of a transcript, by the address of their line.
+/// The time slots of the prompts of a transcript, by the index of their first line.
 #[derive(Default)]
-pub(crate) struct Stamps(HashMap<usize, Stamp>);
+pub(crate) struct TimeSlots(HashMap<usize, TimeSlot>);
 
-impl Stamps {
-    /// The stamp of `line`, which has to be a line of the transcript itself and not a copy.
-    pub(crate) fn of(&self, line: &str) -> Option<Stamp> {
-        self.0.get(&(line.as_ptr() as usize)).copied()
+impl TimeSlots {
+    /// The slot of the prompt that starts on line `index` of the transcript.
+    pub(crate) fn at(&self, index: usize) -> Option<TimeSlot> {
+        self.0.get(&index).copied()
     }
 
-    fn set(&mut self, line: &str, stamp: Stamp) {
-        self.0.insert(line.as_ptr() as usize, stamp);
-    }
-
-    /// `line` after `rename`, which may copy it; the copy keeps the stamp.
-    pub(crate) fn keep<'a>(
-        &self,
-        into: &mut Self,
-        line: std::borrow::Cow<'a, str>,
-        rename: impl FnOnce(std::borrow::Cow<'a, str>) -> std::borrow::Cow<'a, str>,
-    ) -> std::borrow::Cow<'a, str> {
-        let stamp = self.of(&line);
-        let line = rename(line);
-        if let Some(stamp) = stamp {
-            into.set(&line, stamp);
-        }
-        line
-    }
-
-    /// The stamps for the lines of `buf` from `from` on, laid out in `width` columns, `room` of
+    /// The slots for the lines of `buf` from `from` on, laid out in `width` columns, `room` of
     /// which the bar leaves for the text.
     pub(crate) fn new(
         buf: &VecDeque<String>,
@@ -83,7 +64,9 @@ impl Stamps {
             .range(start..)
             .filter_map(|entry| {
                 let at = usize::try_from(entry.line.checked_sub(log.dropped)?).ok()?;
-                let line = buf.get(at)?;
+                if at >= buf.len() {
+                    return None;
+                }
                 let time = clock(entry.sent_ms, today?)?.width();
                 let fits = |reserve: usize| room >= reserve.saturating_add(MIN_TEXT);
                 let short = GAP.saturating_add(time);
@@ -95,12 +78,12 @@ impl Stamps {
                 } else {
                     return None;
                 };
-                let stamp = Stamp {
+                let slot = TimeSlot {
                     line: entry.line,
                     reserve,
                     with_duration,
                 };
-                Some((line.as_ptr() as usize, stamp))
+                Some((at, slot))
             })
             .collect();
         Self(map)
@@ -139,7 +122,7 @@ fn duration(ms: u64) -> Option<String> {
         0 => return None,
         1..60 => format!("{secs}s"),
         60..3600 => format!("{mins}m{:02}s", secs % 60),
-        _ => format!("{}h{:02}m", hours.min(99), mins % 60),
+        _ => format!("{hours}h{:02}m", mins % 60),
     })
 }
 
@@ -152,12 +135,12 @@ pub(crate) fn paint(
     now_ms: u64,
     style: Style,
 ) -> Option<Line<'static>> {
-    let stamp = meta?.stamp?;
-    let entry = log?.get(stamp.line)?;
+    let slot = meta?.time_slot?;
+    let entry = log?.get(slot.line)?;
     let mut text = clock(entry.sent_ms, today(now_ms)?)?;
     let took = entry
         .took_ms
-        .filter(|_| stamp.with_duration)
+        .filter(|_| slot.with_duration)
         .and_then(duration);
     if let Some(took) = took {
         text.push_str(" · ");
@@ -184,7 +167,7 @@ mod tests {
         assert_eq!(duration(192_000).as_deref(), Some("3m12s"));
         assert_eq!(duration(185_000).as_deref(), Some("3m05s"));
         assert_eq!(duration(3_900_000).as_deref(), Some("1h05m"));
-        assert_eq!(duration(u64::MAX).map(|d| d.len() <= 6), Some(true));
+        assert_eq!(duration(432_300_000).as_deref(), Some("120h05m"));
     }
 
     #[test]

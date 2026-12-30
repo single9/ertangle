@@ -47,7 +47,7 @@ pub struct WrapRowMeta {
     /// Drawn behind the bar of a prompt in this colour. The wrapper adds the bar to every row.
     pub(crate) bar: Option<Color>,
     /// Set on the first row of a prompt whose time is shown.
-    pub(crate) stamp: Option<crate::prompt_time::Stamp>,
+    pub(crate) time_slot: Option<crate::prompt_time::TimeSlot>,
     /// Row added for spacing. It is not part of the transcript and is never copied.
     pub(crate) spacer: bool,
     /// The transcript line this row was drawn from, shared by all of its rows.
@@ -200,7 +200,7 @@ pub struct Renderer {
     in_output: bool,
     theme: Theme,
     /// The time of each source line that is the first line of a prompt with one.
-    pub(crate) stamps: Vec<Option<crate::prompt_time::Stamp>>,
+    pub(crate) slots: Vec<Option<crate::prompt_time::TimeSlot>>,
 }
 
 impl Renderer {
@@ -212,7 +212,7 @@ impl Renderer {
             start_col: 0,
             in_output: false,
             theme: Theme::default(),
-            stamps: Vec::new(),
+            slots: Vec::new(),
         }
     }
 
@@ -224,7 +224,7 @@ impl Renderer {
             start_col: 0,
             in_output: false,
             theme: theme.clone(),
-            stamps: Vec::new(),
+            slots: Vec::new(),
         }
     }
 
@@ -334,7 +334,7 @@ impl Renderer {
                     prompt_color = Some(color);
                     steps.push((out.len(), from(&prompt_text(original), SourceKind::Text)));
                     let mut row = prompt_row(color);
-                    row.stamp = self.stamps.get(i).copied().flatten();
+                    row.time_slot = self.slots.get(i).copied().flatten();
                     out.push((l, links, row));
                     i += 1;
                     continue;
@@ -1661,7 +1661,8 @@ fn can_break((prev, prev_w): (&str, usize), (next, next_w): (&str, usize)) -> bo
     (prev_w == 2 || next_w == 2) && !NO_ROW_START.contains(next) && !NO_ROW_END.contains(prev)
 }
 
-/// Indices of the graphemes that start a new row when `spans` wrap at `width` columns. Words stay
+/// Indices of the graphemes that start a new row when `spans` wrap at `first` columns for the first
+/// row and `rest` for the others. Words stay
 /// whole, except where that would leave a row less than half full (long paths and URLs).
 fn row_starts(spans: &[Span<'_>], first: usize, rest: usize) -> Vec<usize> {
     let mut starts = Vec::new();
@@ -1871,7 +1872,7 @@ pub fn wrap_lines_with_meta_and_links(
             Some(color) => {
                 initial_meta.content_col_start = BAR_WIDTH;
                 let bar = Style::default().fg(color);
-                let reserve = initial_meta.stamp.map_or(0, |s| s.reserve);
+                let reserve = initial_meta.time_slot.map_or(0, |s| s.reserve);
                 wrap_behind_bar_reserving(line, &links, first_idx, width, reserve, bar)
             }
             None => wrap_line_with_links(line, &links, first_idx, width),

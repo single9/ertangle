@@ -1661,8 +1661,14 @@ fn run_prompt(conn: &Arc<Conn>, text: &str, atts: &[ertangle_core::Attachment]) 
 /// Turns a send-loop step into session events.
 fn line_step(conn: &Conn, step: LineStep) {
     match step {
-        LineStep::Taken(text) => conn.emit(AgentEvent::PromptTaken(text)),
-        LineStep::NextTurn(text) => conn.emit(AgentEvent::TurnPromptTaken(text)),
+        LineStep::Taken(text) => conn.emit(AgentEvent::PromptTaken {
+            text,
+            new_turn: false,
+        }),
+        LineStep::NextTurn(text) => conn.emit(AgentEvent::PromptTaken {
+            text,
+            new_turn: true,
+        }),
         LineStep::Idle => conn.emit(AgentEvent::Status(SessionStatus::Idle)),
         LineStep::Limited(detail) => conn.emit(AgentEvent::Limited(detail)),
         LineStep::Dropped(n) => {

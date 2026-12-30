@@ -77,6 +77,8 @@ fn pend(shared: &Arc<Shared>, id: &str, text: &str) {
         text: text.into(),
         from: None,
         pending: true,
+        sent_ms: None,
+        shell: false,
     });
 }
 
@@ -918,6 +920,7 @@ fn queued_prompts_survive_a_restart_with_their_sender() {
         .entry("w1".into())
         .or_default()
         .push_back(crate::QueuedPrompt {
+            sent_ms: None,
             text: "queued before".into(),
             from: Some("boss".into()),
             attachments: vec![],

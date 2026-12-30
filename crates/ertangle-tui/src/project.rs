@@ -338,7 +338,7 @@ fn grid_cell_lines(app: &mut App, id: &SessionId, inner_w: usize) -> Vec<Line<'s
         .sessions
         .get(id)
         .map_or(0, |s| s.active_tools.len());
-    let day = crate::draw::stamps_day(app);
+    let day = crate::draw::prompt_time_day(app);
     let is_cached = app.grid_cache.get(id).is_some_and(|c| {
         c.stamp == stamp
             && c.width == inner_w
@@ -369,7 +369,7 @@ fn grid_cell_lines(app: &mut App, id: &SessionId, inner_w: usize) -> Vec<Line<'s
             .iter()
             .enumerate()
             .map(|(i, line)| {
-                crate::draw::paint_stamp(app, Some(id), line.clone(), meta(i), inner_w)
+                crate::draw::paint_prompt_time(app, Some(id), line.clone(), meta(i), inner_w)
             })
             .collect()
     })

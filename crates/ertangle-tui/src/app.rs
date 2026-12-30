@@ -3099,6 +3099,15 @@ impl App {
     }
 
     /// Switch the active project, refresh related state, and persist it to the global config.
+    /// Applies `[tui].prompt_times` as the active project has it.
+    pub(crate) fn reload_prompt_times(&mut self) {
+        let Some(global_dir) = self.global_config_path.parent() else {
+            return;
+        };
+        let cfg = ertangle_daemon::config::Config::load(global_dir, &self.active_project);
+        self.prompt_times = cfg.tui.prompt_times.unwrap_or(true);
+    }
+
     pub(crate) fn set_active_project(&mut self, path: &std::path::Path) -> Result<(), String> {
         if !path.exists() || !path.is_dir() {
             return Err(tr!("路徑不存在或不是目錄：{path}", path = path.display()));
@@ -3119,6 +3128,7 @@ impl App {
         self.selected = 0;
         self.md_cache = None;
         self.rebuild_pending = true;
+        self.reload_prompt_times();
 
         self.status = tr!(
             "已切換專案：{project}",
@@ -3281,15 +3291,16 @@ pub(crate) fn shell_block_len<'a>(lines: impl IntoIterator<Item = &'a String>) -
 }
 
 /// Replace over-long prompt and shell output blocks with summary lines.
-fn fold_long_blocks<'a>(lines: &[&'a String]) -> Vec<Block<'a>> {
+fn fold_long_blocks<'a>(lines: &[&'a String]) -> Vec<(usize, Block<'a>)> {
     let mut out = Vec::with_capacity(lines.len());
     let mut rest = lines;
     while let Some((&first, tail)) = rest.split_first() {
+        let index = lines.len().saturating_sub(rest.len());
         let prompt = prompt_block_len(rest);
         let shell = shell_block_len(rest.iter().copied());
         let len = prompt.max(shell);
         if len <= LONG_BLOCK_LINES {
-            out.push(Block::Line(first));
+            out.push((index, Block::Line(first)));
             rest = tail;
             continue;
         }
@@ -3303,16 +3314,17 @@ fn fold_long_blocks<'a>(lines: &[&'a String]) -> Vec<Block<'a>> {
                 n = len,
                 preview = fold_preview(text)
             );
-            out.push(Block::Folded(format!("{mark}{summary}")));
+            out.push((index, Block::Folded(format!("{mark}{summary}"))));
         } else {
             let preview = block.get(1).map_or("", |l| l.as_str());
-            out.push(Block::Folded(tr!(
+            let summary = tr!(
                 "⋯ Shell 輸出 ({n} 行 · 按 U 展開) · {preview}",
                 n = len,
                 preview = fold_preview(preview)
-            )));
+            );
+            out.push((index, Block::Folded(summary)));
             if let Some(&exit) = block.last() {
-                out.push(Block::Line(exit));
+                out.push((index, Block::Line(exit)));
             }
         }
         rest = after;
@@ -3337,6 +3349,17 @@ pub(crate) fn visible_transcript<'a>(
     lines: impl Iterator<Item = &'a String>,
     filter: &TranscriptFilter,
     now: Now<'_>,
+) -> Vec<Cow<'a, str>> {
+    visible_transcript_marking(lines, filter, now, &mut Vec::new())
+}
+
+/// [`visible_transcript`], also noting in `prompts` where each prompt went: the index of its
+/// first line in the result and in `lines`.
+pub(crate) fn visible_transcript_marking<'a>(
+    lines: impl Iterator<Item = &'a String>,
+    filter: &TranscriptFilter,
+    now: Now<'_>,
+    prompts: &mut Vec<(usize, usize)>,
 ) -> Vec<Cow<'a, str>> {
     let mut out: Vec<Cow<'a, str>> = Vec::with_capacity(lines.size_hint().0);
     let mut run: Option<ToolRun<'a>> = None;
@@ -3366,16 +3389,29 @@ pub(crate) fn visible_transcript<'a>(
         }
     }
     let blocks = if filter.show_long {
-        lines.map(Block::Line).collect()
+        lines.map(Block::Line).enumerate().collect()
     } else {
         fold_long_blocks(&lines.collect::<Vec<_>>())
     };
-    for block in blocks {
+    // The prompt pushed last, noted once it is in `out`.
+    let mut prompt = None;
+    for (index, block) in blocks {
+        if let Some(index) = prompt.take() {
+            prompts.push((out.len().saturating_sub(1), index));
+        }
         let l = match block {
-            Block::Line(l) => l,
+            Block::Line(l) => {
+                if ertangle_core::parse_prompt_line(l).is_some() {
+                    prompt = Some(index);
+                }
+                l
+            }
             Block::Folded(summary) => {
                 flush_thoughts(&mut out, &mut thought_run);
                 flush(&mut out, &mut run);
+                if ertangle_core::parse_prompt_line(&summary).is_some() {
+                    prompt = Some(index);
+                }
                 out.push(Cow::Owned(summary));
                 continue;
             }
@@ -3413,6 +3449,10 @@ pub(crate) fn visible_transcript<'a>(
             flush(&mut out, &mut run);
             out.push(Cow::Borrowed(l.as_str()));
         }
+    }
+
+    if let Some(index) = prompt {
+        prompts.push((out.len().saturating_sub(1), index));
     }
 
     if now.live != Live::Thinking {

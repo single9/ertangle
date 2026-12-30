@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::*;
-use crate::prompt_time::Stamps;
+use crate::prompt_time::{TimeSlot, TimeSlots};
 use tr::tr;
 
 /// Braille spinner frames for live thinking indicators.
@@ -3187,13 +3187,13 @@ impl Rendered {
         width: usize,
         above: Above,
         theme: &crate::theme::Theme,
-        stamps: &Stamps,
+        slots: &mut Vec<Option<TimeSlot>>,
     ) {
         if batch.is_empty() {
             return;
         }
         let mut renderer = markdown::Renderer::with_theme(theme);
-        renderer.stamps = batch.iter().map(|line| stamps.of(line)).collect();
+        renderer.slots = std::mem::take(slots);
         let (lines, links, meta) = renderer.render_and_wrap_with_meta(
             batch,
             width,
@@ -3270,7 +3270,9 @@ pub(crate) struct SliceLayout<'a> {
     pub(crate) airy: bool,
     pub(crate) above: Above,
     pub(crate) names: &'a SenderNames,
-    pub(crate) stamps: &'a Stamps,
+    pub(crate) slots: &'a TimeSlots,
+    /// Index of the slice's first line in the transcript.
+    pub(crate) first: usize,
 }
 
 pub(crate) fn render_transcript_slice<'a>(
@@ -3290,18 +3292,21 @@ pub(crate) fn render_transcript_slice<'a>(
         airy,
         above,
         names,
-        stamps,
+        slots,
+        first,
     } = layout;
-    let src = crate::app::visible_transcript(lines_iter, filter, now);
-    let mut shown_stamps = Stamps::default();
+    let mut prompts = Vec::new();
+    let src = crate::app::visible_transcript_marking(lines_iter, filter, now, &mut prompts);
     let src: Vec<Cow<'_, str>> = src
         .into_iter()
-        .map(|line| {
-            stamps.keep(&mut shown_stamps, line, |line| {
-                with_sender_name(line, names)
-            })
-        })
+        .map(|line| with_sender_name(line, names))
         .collect();
+    let mut src_slots = vec![None; src.len()];
+    for (at, index) in prompts {
+        if let Some(slot) = src_slots.get_mut(at) {
+            *slot = slots.at(first.saturating_add(index));
+        }
+    }
     if raw_md {
         let lines: Vec<Line<'static>> = src
             .iter()
@@ -3312,14 +3317,16 @@ pub(crate) fn render_transcript_slice<'a>(
     } else {
         let mut out = Rendered::default();
         let mut batch: Vec<&str> = Vec::new();
+        let mut batch_slots = Vec::new();
         let mut fence: Option<markdown::FenceOpen> = None;
         let mut in_prompt = false;
-        for l in &src {
+        for (l, slot) in src.iter().zip(&src_slots) {
             let s: &str = l.as_ref();
             let mut after_prompt = false;
             if in_prompt {
                 if s.starts_with("  ") {
                     batch.push(s);
+                    batch_slots.push(*slot);
                     continue;
                 }
                 in_prompt = false;
@@ -3330,6 +3337,7 @@ pub(crate) fn render_transcript_slice<'a>(
                     fence = None;
                 }
                 batch.push(s);
+                batch_slots.push(*slot);
                 continue;
             }
             let is_prompt = ertangle_core::parse_prompt_line(s).is_some();
@@ -3344,14 +3352,15 @@ pub(crate) fn render_transcript_slice<'a>(
                 _ => 0,
             };
             if gap > 0 && !is_output && !s.trim().is_empty() {
-                out.flush(&mut batch, width, above, theme, &shown_stamps);
+                out.flush(&mut batch, width, above, theme, &mut batch_slots);
                 out.space(gap, above);
             }
             if is_prompt {
                 in_prompt = true;
                 batch.push(s);
+                batch_slots.push(*slot);
             } else if let Some(line) = tool_line(crate::sanitize_display_text(s).as_ref(), theme) {
-                out.flush(&mut batch, width, above, theme, &shown_stamps);
+                out.flush(&mut batch, width, above, theme, &mut batch_slots);
                 // Folded activity takes one row. Summaries are owned, the agent's lines borrowed.
                 let folded = !filter.show_tools || matches!(l, Cow::Owned(_));
                 let (lines, mut meta) = if folded && s.starts_with("▸ ") {
@@ -3372,9 +3381,10 @@ pub(crate) fn render_transcript_slice<'a>(
                     fence = Some(open);
                 }
                 batch.push(s);
+                batch_slots.push(*slot);
             }
         }
-        out.flush(&mut batch, width, above, theme, &shown_stamps);
+        out.flush(&mut batch, width, above, theme, &mut batch_slots);
         (out.lines, out.links, out.meta)
     }
 }
@@ -3393,7 +3403,7 @@ pub(crate) fn build_transcript_lines(
         Some(b) => b,
         None => return (Vec::new(), Vec::new(), Vec::new()),
     };
-    let stamps = transcript_stamps(app, id, buf, 0, width);
+    let slots = transcript_time_slots(app, id, buf, 0, width);
     let mut now = session_now(app, id);
     if app.view == CenterView::Grid {
         // The panes have no live row.
@@ -3409,37 +3419,38 @@ pub(crate) fn build_transcript_lines(
             airy: app.airy && app.view != CenterView::Grid,
             above: Above::default(),
             names: &sender_names(app),
-            stamps: &stamps,
+            slots: &slots,
+            first: 0,
         },
         &theme,
     )
 }
 
 /// The date the prompt times are laid out for; `None` while they are switched off.
-pub(crate) fn stamps_day(app: &App) -> Option<jiff::civil::Date> {
+pub(crate) fn prompt_time_day(app: &App) -> Option<jiff::civil::Date> {
     app.prompt_times
         .then(|| crate::prompt_time::today(ertangle_core::now_millis()))
         .flatten()
 }
 
 /// The room kept for the prompt times of `buf` from line `from` on.
-fn transcript_stamps(
+fn transcript_time_slots(
     app: &App,
     id: &SessionId,
     buf: &std::collections::VecDeque<String>,
     from: usize,
     width: usize,
-) -> Stamps {
+) -> TimeSlots {
     let log = app
         .prompt_times
         .then(|| app.state.prompt_logs.get(id))
         .flatten();
     let room = width.saturating_sub(markdown::BAR_WIDTH);
-    Stamps::new(buf, from, log, room, ertangle_core::now_millis())
+    TimeSlots::new(buf, from, log, room, ertangle_core::now_millis())
 }
 
 /// Draws the time of the prompt that starts on `line`, if it shows one.
-pub(crate) fn paint_stamp(
+pub(crate) fn paint_prompt_time(
     app: &App,
     id: Option<&str>,
     line: Line<'static>,
@@ -3479,14 +3490,15 @@ pub(crate) fn update_transcript_cache(
     let filter = app.transcript_filter();
     let airy = app.airy;
     let names = sender_names(app);
-    let day = stamps_day(app);
+    let day = prompt_time_day(app);
     let cached_from = app.md_cache.as_ref().map_or(0, |c| c.prefix_raw_len);
-    let layout = |above: Above, stamps| SliceLayout {
+    let layout = |first: usize, above: Above, slots| SliceLayout {
         width,
         airy,
         above,
         names: &names,
-        stamps,
+        slots,
+        first,
     };
 
     let can_incremental = if let Some(c) = &app.md_cache {
@@ -3511,7 +3523,7 @@ pub(crate) fn update_transcript_cache(
     };
 
     let from = if can_incremental { cached_from } else { 0 };
-    let stamps = transcript_stamps(app, id, buf, from, width);
+    let slots = transcript_time_slots(app, id, buf, from, width);
     let mut incremental_done = false;
     if can_incremental {
         if let Some(c) = app.md_cache.as_mut() {
@@ -3528,7 +3540,7 @@ pub(crate) fn update_transcript_cache(
                         app.raw_md,
                         &filter,
                         Now::default(),
-                        layout(Above::of(&c.lines), &stamps),
+                        layout(c.prefix_raw_len, Above::of(&c.lines), &slots),
                         &theme,
                     );
                     c.prefix_lines_count += mid_lines.len();
@@ -3554,7 +3566,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 &filter,
                 now,
-                layout(Above::of(&c.lines), &stamps),
+                layout(c.prefix_raw_len, Above::of(&c.lines), &slots),
                 &theme,
             );
             c.lines.extend(tail_lines);
@@ -3573,7 +3585,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 &filter,
                 Now::default(),
-                layout(Above::default(), &stamps),
+                layout(0, Above::default(), &slots),
                 &theme,
             );
             let p_len = p_lines.len();
@@ -3584,7 +3596,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 &filter,
                 now,
-                layout(Above::of(&p_lines), &stamps),
+                layout(safe_boundary, Above::of(&p_lines), &slots),
                 &theme,
             );
 
@@ -3598,7 +3610,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 &filter,
                 now,
-                layout(Above::default(), &stamps),
+                layout(0, Above::default(), &slots),
                 &theme,
             );
             (all_lines, all_links, all_meta, 0, 0)
@@ -3782,7 +3794,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 || c.airy != app.airy
                 || c.filter != app.transcript_filter()
                 || c.names != sender_names(app)
-                || c.day != stamps_day(app)
+                || c.day != prompt_time_day(app)
                 || (c.stamp != transcript_stamp(app, id) && {
                     // Append-only update: throttle to avoid recomputing the entire cache on every streaming delta.
                     let due = app.last_rebuild.elapsed() >= MD_REBUILD_INTERVAL;
@@ -3899,7 +3911,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 None => line,
             };
             let meta = c.row_meta.get(idx);
-            let line = paint_stamp(app, selected.as_deref(), line, meta, inner_w);
+            let line = paint_prompt_time(app, selected.as_deref(), line, meta, inner_w);
             visible.push(line);
         }
     }

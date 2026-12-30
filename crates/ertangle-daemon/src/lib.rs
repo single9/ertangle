@@ -126,6 +126,8 @@ pub(crate) struct QueuedPrompt {
     pub(crate) from: Option<String>,
     pub(crate) attachments: Vec<ertangle_core::Attachment>,
     pub(crate) raw_text: String,
+    /// When it was sent; `None` when an older daemon logged it without saying.
+    pub(crate) sent_ms: Option<u64>,
 }
 
 /// Linux glibc malloc tuning of the daemon: prevents multi-arena heap hoarding across short-lived
@@ -700,6 +702,10 @@ impl Shared {
                     let auto = wanted && auto_resume_eligible(s, &inner.state.quotas, now);
                     Orphan {
                         sid: s.id.clone(),
+                        is_mid_turn: matches!(
+                            s.status,
+                            SessionStatus::Busy | SessionStatus::WaitingApproval
+                        ),
                         is_resumable: s.native_id.is_some(),
                         sleeps: s.sleeps_through_restart(),
                         auto,
@@ -720,9 +726,16 @@ impl Shared {
                 is_resumable: resumable,
                 sleeps,
                 auto,
+                is_mid_turn,
                 ..
             } = orphan;
             orphan_ids.insert(sid.clone());
+            // Before any status below, which would time the turn up to the restart.
+            if is_mid_turn {
+                shared.emit(Event::TurnLost {
+                    session: sid.clone(),
+                });
+            }
             // An idle session lost nothing: it sleeps until a message or prompt resumes it.
             if sleeps {
                 shared.emit(Event::SessionStatus {
@@ -1082,12 +1095,7 @@ impl Shared {
                 code,
             },
             // Agents echo every message they take; only one that ends a pending prompt is logged.
-            taken @ (AgentEvent::PromptTaken(_) | AgentEvent::TurnPromptTaken(_)) => {
-                let new_turn = matches!(taken, AgentEvent::TurnPromptTaken(_));
-                let (AgentEvent::PromptTaken(text) | AgentEvent::TurnPromptTaken(text)) = taken
-                else {
-                    return;
-                };
+            AgentEvent::PromptTaken { text, new_turn } => {
                 let ends_pending = lock(&self.inner)
                     .state
                     .pending_prompts
@@ -1259,12 +1267,13 @@ impl Shared {
         let Some(item) = popped else {
             return false;
         };
-        match handlers::session::send_prompt(
+        match handlers::session::send_prompt_sent_at(
             self,
             sid,
             &item.text,
             &item.attachments,
             item.from.as_deref(),
+            item.sent_ms,
         ) {
             Ok(()) => {
                 let items: Vec<String> = {
@@ -1687,6 +1696,7 @@ mod tests;
 
 /// A session that was still live when the previous daemon stopped.
 struct Orphan {
+    is_mid_turn: bool,
     sid: SessionId,
     is_resumable: bool,
     sleeps: bool,

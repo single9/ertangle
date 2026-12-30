@@ -1294,6 +1294,8 @@ mod tests {
                     text: "resume".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             ),
             rec_line(

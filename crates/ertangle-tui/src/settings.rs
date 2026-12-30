@@ -4119,6 +4119,9 @@ fn clear_project_override(app: &mut App) {
                 app.cold_hint_min_tokens = s.cold_hint_min_tokens();
                 app.cold_hint_by_project.clear();
             }
+            if item == Item::TuiPromptTimes {
+                app.prompt_times = s.project_cfg().tui.prompt_times.unwrap_or(true);
+            }
             tr!("已清除專案覆寫，改為繼承全域設定")
         }
         Err(e) => tr!("清除專案覆寫失敗：{e}", e = e),

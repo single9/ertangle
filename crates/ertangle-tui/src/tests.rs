@@ -355,6 +355,8 @@ fn user_prompt_is_echoed_in_transcript() {
             text: "fix the tests\nsecond line 中文".into(),
             from: None,
             pending: false,
+            sent_ms: None,
+            shell: false,
         },
     });
 
@@ -1543,7 +1545,8 @@ fn tool_like_lines_inside_code_fence_do_not_break_fence_state() {
         &crate::app::TranscriptFilter::default(),
         Now::default(),
         crate::draw::SliceLayout {
-            stamps: &Default::default(),
+            slots: &Default::default(),
+            first: 0,
             width: 80,
             airy: false,
             above: crate::draw::Above::default(),
@@ -3524,6 +3527,8 @@ fn native_commands_read_as_commands_with_their_output() {
         text: text.into(),
         from: None,
         pending: false,
+        sent_ms: None,
+        shell: false,
     };
     // Echoed before the agent reported its commands: re-marked once it does.
     apply(&mut app, prompt("/context"));
@@ -9396,6 +9401,8 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
                     text: "resumed prompt text".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             }),
         },
@@ -12956,6 +12963,8 @@ fn pending_select_resolves_from_non_active_host_and_switches_active_host() {
                     text: "hello from local spawn".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             }),
         },
@@ -13236,6 +13245,8 @@ fn pending_spawn_focuses_new_session_and_switches_active_host() {
                     text: "hello from local spawn".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             }),
         },
@@ -13346,6 +13357,8 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
             text: "remote transcript line".into(),
             from: None,
             pending: false,
+            sent_ms: None,
+            shell: false,
         },
     });
 
@@ -13398,6 +13411,8 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
                     text: "local incremental prompt".into(),
                     from: None,
                     pending: false,
+                    sent_ms: None,
+                    shell: false,
                 },
             }),
         },
@@ -14951,6 +14966,8 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
             text: "steer this".into(),
             from: None,
             pending: true,
+            sent_ms: None,
+            shell: false,
         },
     );
     app.state

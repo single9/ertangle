@@ -432,10 +432,9 @@ impl Conn {
                     taken = vec![text];
                 }
                 for t in taken {
-                    self.emit(if std::mem::take(&mut opens_turn) {
-                        AgentEvent::TurnPromptTaken(t)
-                    } else {
-                        AgentEvent::PromptTaken(t)
+                    self.emit(AgentEvent::PromptTaken {
+                        text: t,
+                        new_turn: std::mem::take(&mut opens_turn),
                     });
                 }
                 self.set_status(SessionStatus::Busy);

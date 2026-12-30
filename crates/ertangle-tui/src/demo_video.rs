@@ -243,6 +243,8 @@ fn reel() -> Reel {
             text: FOLLOWUP.into(),
             from: None,
             pending: true,
+            sent_ms: None,
+            shell: false,
         },
     );
     r.shot(&mut app, 1200);

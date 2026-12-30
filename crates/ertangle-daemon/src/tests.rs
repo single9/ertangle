@@ -5585,6 +5585,7 @@ fn message_to_idle_session_with_queued_prompts_is_announced_after_them() {
     lock(&shared.inner).queues.insert(
         "ses_n".into(),
         std::collections::VecDeque::from([crate::QueuedPrompt {
+            sent_ms: None,
             text: "queued".into(),
             raw_text: "queued".into(),
             attachments: vec![],
@@ -7687,7 +7688,7 @@ fn exec_runs_in_session_cwd_and_records_transcript() {
     let recs: Vec<ertangle_core::Record> = lock(&shared.inner).backlog.iter().cloned().collect();
     assert!(recs.iter().any(|r| matches!(
         &r.event,
-        Event::UserPrompt { session, text, from: None, pending: false }
+        Event::UserPrompt { session, text, from: None, pending: false, sent_ms: None, shell: false, }
             if session == "ses_exec" && text == "! pwd; cat marker.txt"
     )));
     assert!(recs.iter().any(|r| matches!(
@@ -16293,17 +16294,26 @@ fn prompt_sent_while_busy_is_pending_until_the_agent_echoes_it() {
     // Echoes of prompts that are not pending (idle sends, unknown text) are not logged.
     shared.ingest(
         &"ses_idle".to_string(),
-        AgentEvent::PromptTaken("hello".into()),
+        AgentEvent::PromptTaken {
+            text: "hello".into(),
+            new_turn: false,
+        },
     );
     shared.ingest(
         &"ses_busy".to_string(),
-        AgentEvent::PromptTaken("other".into()),
+        AgentEvent::PromptTaken {
+            text: "other".into(),
+            new_turn: false,
+        },
     );
     assert_eq!(delivered_count(), 0);
     // The agent took the busy prompt: logged once and moved into the transcript.
     shared.ingest(
         &"ses_busy".to_string(),
-        AgentEvent::PromptTaken("steer this".into()),
+        AgentEvent::PromptTaken {
+            text: "steer this".into(),
+            new_turn: false,
+        },
     );
     assert_eq!(delivered_count(), 1);
     let inner = lock(&shared.inner);
