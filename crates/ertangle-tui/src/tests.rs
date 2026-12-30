@@ -14013,8 +14013,9 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     let area = app.input_area;
     assert_eq!(area.height, 2, "separator plus one text row");
     let sep = row_text(&term, area.y);
-    // Plain line: no column divider joins it.
-    assert!(sep.chars().all(|c| c == '─'), "{sep}");
+    // Plain line, joined once by the line right of the Sessions list.
+    assert!(sep.chars().all(|c| c == '─' || c == '┴'), "{sep}");
+    assert_eq!(sep.matches('┴').count(), 1, "{sep}");
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
     let text = row_text(&term, area.y + 1);
     assert!(text.starts_with(" › "), "{text}");
@@ -14044,6 +14045,19 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     assert!(row_text(&term, area.y + 1).starts_with(" : help"));
 }
 
+/// Column `x` is a line in the `rule` colour from the header to the input, joined there, with a
+/// blank column on both sides.
+fn assert_divided(term: &Terminal<TestBackend>, app: &App, x: u16) {
+    let buf = term.backend().buffer();
+    for y in app.transcript_area.y..app.input_area.y {
+        assert_eq!(buf[(x, y)].symbol(), "│", "row {y}");
+        assert_eq!(buf[(x, y)].fg, app.theme.rule, "row {y}");
+        assert_eq!(buf[(x - 1, y)].symbol(), " ", "row {y}");
+        assert_eq!(buf[(x + 1, y)].symbol(), " ", "row {y}");
+    }
+    assert_eq!(buf[(x, app.input_area.y)].symbol(), "┴");
+}
+
 /// Three projects in the `Two` layout, scope on p01, every session listed.
 fn borderless_app() -> App {
     let mut app = many_projects_app(3);
@@ -14066,12 +14080,8 @@ fn borderless_panels_gain_rows_at_100x24() {
     let list = crate::draw::sessions_list_area(app.sessions_area);
     assert_eq!(list.bottom(), app.input_area.y);
     assert!(row_text(&term, list.y).contains("worker-01"));
-    // Blank columns between the panels.
-    for x in list.right()..=app.transcript_area.x {
-        for y in app.sessions_area.y..app.sessions_area.bottom() {
-            assert_eq!(term.backend().buffer()[(x, y)].symbol(), " ", "row {y}");
-        }
-    }
+    // A faint line between the panels, with a blank column on both sides.
+    assert_divided(&term, &app, app.sessions_area.right() - 1);
     let main_rows: String = (2..app.input_area.y).map(|y| row_text(&term, y)).collect();
     assert!(
         !main_rows.contains(['┌', '┐', '└', '┘']),
@@ -14156,36 +14166,40 @@ fn borderless_gap_never_cuts_wide_characters() {
         let (term, _) = render_size(&mut app, width, 24);
         let list = crate::draw::sessions_list_area(app.sessions_area);
         let buf = term.backend().buffer();
-        for x in list.right()..app.sessions_area.right() {
-            for y in app.sessions_area.y..app.sessions_area.bottom() {
-                assert_eq!(buf[(x, y)].symbol(), " ", "width {width} row {y}");
-            }
+        for y in app.sessions_area.y..app.sessions_area.bottom() {
+            assert_eq!(
+                buf[(list.right(), y)].symbol(),
+                " ",
+                "width {width} row {y}"
+            );
         }
+        assert_divided(&term, &app, app.sessions_area.right() - 1);
     }
 }
 
 #[test]
-fn borderless_three_layout_divides_the_right_column_with_space() {
+fn borderless_three_layout_divides_the_columns_with_faint_lines() {
     let mut app = borderless_app();
     app.set_layout(LayoutMode::Three);
     app.right_bus = true;
     let (term, _) = render_size(&mut app, 140, 40);
     let buf = term.backend().buffer();
     let input_y = app.input_area.y;
-    assert!(app.panel_dividers.is_empty(), "{:?}", app.panel_dividers);
-    // Blank columns before the right column, and a blank row above the Bus title.
     let right = app.transcript_area.right();
+    assert_eq!(
+        app.panel_dividers,
+        [app.sessions_area.right() - 1, right + 1]
+    );
+    for &x in &app.panel_dividers {
+        assert_divided(&term, &app, x);
+    }
+    // A blank row above the Bus title.
     assert!(row_text(&term, 2).contains(" Flow"));
     let bus_y = (2..input_y)
         .find(|&y| row_text(&term, y).contains(" Bus / Tasks"))
         .unwrap();
-    for x in right..buf.area.width {
+    for x in right + crate::ui::PANEL_GAP..buf.area.width {
         assert_eq!(buf[(x, bus_y - 1)].symbol(), " ", "column {x}");
-    }
-    for y in 2..input_y {
-        for x in right..=right + crate::ui::PANEL_GAP {
-            assert_eq!(buf[(x, y)].symbol(), " ", "row {y}");
-        }
     }
     let main_rows: String = (2..input_y).map(|y| row_text(&term, y)).collect();
     assert!(

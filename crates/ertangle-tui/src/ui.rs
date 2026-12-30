@@ -13,8 +13,8 @@ pub(crate) const COLUMN_GAP: usize = 3;
 /// Widest row of prose, so that the eye finds the start of the next row on a wide screen. Code,
 /// tables, diffs and command output use the whole pane.
 pub(crate) const MEASURE: usize = 100;
-/// Blank columns dividing two panels. The padding column of the second one adds to them, for a
-/// gap of 3 columns (24pt).
+/// Columns dividing two panels: a blank one and a faint line. The padding column of the second
+/// panel follows, for a gap of 3 columns (24pt) with the line in the middle.
 pub(crate) const PANEL_GAP: u16 = 2;
 /// Screen height from which the transcript has blank rows between its title, prompts and replies.
 pub(crate) const AIRY_MIN_HEIGHT: u16 = 30;

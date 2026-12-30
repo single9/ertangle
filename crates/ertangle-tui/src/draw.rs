@@ -123,6 +123,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
                 .split(main);
             if let Some(&c0) = cols.first() {
                 draw_sessions(f, c0, app);
+                draw_divider(f, main, c0.right().saturating_sub(1), app.theme.rule, app);
             }
             if let Some(&c2) = cols.get(2) {
                 bus_area = Some(c2);
@@ -136,6 +137,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
                 .split(main);
             if let Some(&c0) = cols.first() {
                 draw_sessions(f, c0, app);
+                draw_divider(f, main, c0.right().saturating_sub(1), app.theme.rule, app);
             }
             cols.get(1).copied().unwrap_or(main)
         }
@@ -203,7 +205,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         crate::approval::draw(f, app, &p, pane);
     }
     if let Some(a) = bus_area {
-        let a = right_column(a);
+        let a = right_column(f, a, app);
         if right_bus {
             draw_right_flow_and_bus(f, a, app);
         } else {
@@ -2763,7 +2765,7 @@ pub(crate) fn panel_block(theme: &crate::theme::Theme, separator: bool) -> Block
         .padding(ratatui::widgets::Padding::left(1))
 }
 
-/// Rows of the Sessions list on screen, without the blank columns dividing it from the next
+/// Rows of the Sessions list on screen, without the gap and line dividing it from the next
 /// panel. The list needs no title.
 pub(crate) fn sessions_list_area(area: Rect) -> Rect {
     Rect {
@@ -4215,9 +4217,30 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     f.render_widget(para, area);
 }
 
-/// The docked right column inside `area`: blank columns divide it from the transcript.
-fn right_column(area: Rect) -> Rect {
+/// Vertical line in column `x` over the height of `area`, joined by the line above the input.
+fn draw_divider(f: &mut TuiFrame, area: Rect, x: u16, color: Color, app: &mut App) {
+    let column = Rect {
+        x,
+        width: 1,
+        ..area
+    }
+    .intersection(area);
+    if column.is_empty() {
+        return;
+    }
+    app.panel_dividers.push(x);
+    let style = Style::default().fg(color);
+    let line: Vec<Line> = (0..column.height)
+        .map(|_| Line::styled("│", style))
+        .collect();
+    f.render_widget(Paragraph::new(line), column);
+}
+
+/// The docked right column inside `area`: a faint line in the gap divides it from the transcript.
+fn right_column(f: &mut TuiFrame, area: Rect, app: &mut App) -> Rect {
     let gap = crate::ui::PANEL_GAP.min(area.width);
+    let x = area.x.saturating_add(gap).saturating_sub(1);
+    draw_divider(f, area, x, app.theme.rule, app);
     Rect {
         x: area.x.saturating_add(gap),
         width: area.width.saturating_sub(gap),
@@ -4231,10 +4254,7 @@ fn overlay_column(f: &mut TuiFrame, area: Rect, app: &mut App) -> Rect {
     if area.width == 0 {
         return area;
     }
-    app.panel_dividers.push(area.x);
-    let style = Style::default().fg(app.theme.border);
-    let line: Vec<Line> = (0..area.height).map(|_| Line::styled("│", style)).collect();
-    f.render_widget(Paragraph::new(line), Rect { width: 1, ..area });
+    draw_divider(f, area, area.x, app.theme.border, app);
     Rect {
         x: area.x.saturating_add(1),
         width: area.width.saturating_sub(1),

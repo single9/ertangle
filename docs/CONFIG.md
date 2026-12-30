@@ -222,7 +222,7 @@ Available semantic tokens:
 | `surface` | Elevated surface tint, selected row background (reverse video when it is black or `reset`), status badge, non-current search match background, and contrasting foreground on filled badges |
 | `border` | Unfocused pane and modal borders |
 | `border_focused` | Border of the selected session in Flow |
-| `rule` | Horizontal section dividers (`─`) |
+| `rule` | Faint dividers between columns (`│`) and sections (`─`) |
 | `underline` | Inactive baseline under tab bars |
 | `title` | Pane titles and prominent headings |
 | `text` | Primary text (session names, input box, main list rows, agent replies) |
