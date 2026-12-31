@@ -656,9 +656,9 @@ pub struct Session {
     /// Next prompt predicted by the agent, until a prompt, clear or exit makes it stale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_suggestion: Option<String>,
-    /// The branch was merged and no prompt has arrived since.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub branch_merged: bool,
+    /// Commit the branch pointed to when it was merged, until it has new work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_tip: Option<String>,
 }
 
 /// The label a session gets when nobody names it.
@@ -1695,9 +1695,11 @@ pub enum Event {
         session: SessionId,
         text: Option<String>,
     },
-    /// The session's branch was merged into the main workspace.
+    /// The session's branch was merged into the main workspace at commit `tip`; `None` once it
+    /// has new work.
     SessionMerged {
         session: SessionId,
+        tip: Option<String>,
     },
     /// Short status note updated by agent via `ertangle_status`.
     SessionNote {
@@ -2943,9 +2945,9 @@ impl State {
                     s.prompt_suggestion = text.clone();
                 }
             }
-            Event::SessionMerged { session } => {
+            Event::SessionMerged { session, tip } => {
                 if let Some(s) = self.sessions.get_mut(session) {
-                    s.branch_merged = true;
+                    s.merged_tip = tip.clone();
                 }
             }
             Event::SessionNote { session, note } => {
@@ -2982,7 +2984,6 @@ impl State {
                 let sent_ms = sent_ms.unwrap_or(rec.ts);
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.prompt_suggestion = None;
-                    s.branch_merged = false;
                 }
                 if *pending {
                     self.pending_prompts
@@ -5021,7 +5022,7 @@ pub(crate) mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: "worker".into(),
@@ -7750,16 +7751,16 @@ mod prompt_time_tests {
     }
 
     #[test]
-    fn a_merge_is_remembered_until_the_next_prompt() {
+    fn a_merge_is_remembered_across_prompts_until_withdrawn() {
         let mut st = state_with_suggestion();
         apply(
             &mut st,
             2,
             Event::SessionMerged {
                 session: "s1".into(),
+                tip: Some("abc".into()),
             },
         );
-        assert!(st.sessions["s1"].branch_merged);
         apply(
             &mut st,
             3,
@@ -7772,7 +7773,16 @@ mod prompt_time_tests {
                 shell: false,
             },
         );
-        assert!(!st.sessions["s1"].branch_merged);
+        assert_eq!(st.sessions["s1"].merged_tip.as_deref(), Some("abc"));
+        apply(
+            &mut st,
+            4,
+            Event::SessionMerged {
+                session: "s1".into(),
+                tip: None,
+            },
+        );
+        assert_eq!(st.sessions["s1"].merged_tip, None);
     }
 
     fn started() -> State {

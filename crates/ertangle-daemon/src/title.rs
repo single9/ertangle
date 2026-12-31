@@ -106,7 +106,7 @@ impl Shared {
             .auto_title()
     }
 
-    fn session_snapshot(&self, sid: &str) -> Option<Session> {
+    pub(crate) fn session_snapshot(&self, sid: &str) -> Option<Session> {
         lock(&self.inner).state.sessions.get(sid).cloned()
     }
 

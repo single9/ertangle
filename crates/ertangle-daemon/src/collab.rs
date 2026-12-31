@@ -280,7 +280,7 @@ mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             id: id.into(),
             kind: AgentKind::ClaudeCode,
             label: label.into(),

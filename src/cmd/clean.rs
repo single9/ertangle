@@ -328,7 +328,7 @@ mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             transport: "acp".into(),
             status_note: None,
             repo_root: repo_root.map(|p| p.to_string_lossy().to_string()),

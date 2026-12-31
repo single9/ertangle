@@ -152,11 +152,12 @@ fn only_an_unrecovered_tool_failure_since_the_last_prompt_counts() {
     assert_eq!(with(&[&prompt, "▸ Bash: t", "  ✗ boom", "done"]), expected);
     assert_eq!(with(&["▸ Bash: t", "  ✗ boom", "▸ Bash: t", "  ✓"]), None);
     assert_eq!(with(&["▸ Bash: t", "  ✗ boom", &prompt, "ok"]), None);
+    assert_eq!(with(&["▸ Bash: t", "  ✗ boom", "▸ Bash: t"]), expected);
     assert_eq!(with(&[&prompt, "  ✗ a list item in prose"]), None);
 }
 
 #[test]
-fn a_merged_child_is_offered_again_only_after_a_new_prompt() {
+fn a_merged_child_is_offered_again_only_after_new_work() {
     let mut state = state();
     child(&mut state, "w", 1);
     assert!(suggest(&state, S, true).is_some());
@@ -164,6 +165,7 @@ fn a_merged_child_is_offered_again_only_after_a_new_prompt() {
         &mut state,
         Event::SessionMerged {
             session: "w".into(),
+            tip: Some("abc".into()),
         },
     );
     assert_eq!(suggest(&state, S, true), None);
@@ -176,6 +178,14 @@ fn a_merged_child_is_offered_again_only_after_a_new_prompt() {
             pending: false,
             sent_ms: None,
             shell: false,
+        },
+    );
+    assert_eq!(suggest(&state, S, true), None);
+    apply(
+        &mut state,
+        Event::SessionMerged {
+            session: "w".into(),
+            tip: None,
         },
     );
     assert!(suggest(&state, S, true).is_some());

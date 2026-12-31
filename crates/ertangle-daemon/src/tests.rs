@@ -334,7 +334,7 @@ fn add_session(
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: label.to_string(),
@@ -1167,7 +1167,7 @@ fn wt_session(repo: &Path, id: &str) -> Session {
         quota_wait: None,
         quota_streak: None,
         prompt_suggestion: None,
-        branch_merged: false,
+        merged_tip: None,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: format!("w/{id}"),
@@ -1950,7 +1950,40 @@ fn worktree_merge_respects_project_config_rebase_strategy() {
         .state
         .sessions
         .get(&s.id)
-        .is_none_or(|s| s.branch_merged));
+        .is_none_or(|s| s.merged_tip.is_some()));
+}
+
+#[test]
+fn a_merged_mark_is_withdrawn_only_by_new_work() {
+    let repo = temp_repo("wt_merged_mark");
+    let mut s = wt_session(&repo, "s_merged_mark");
+    let wt = PathBuf::from(&s.cwd);
+    let shared = test_shared();
+    let mark = |tip: String| {
+        shared.emit(Event::SessionMerged {
+            session: "s_merged_mark".into(),
+            tip: Some(tip),
+        });
+    };
+    let is_merged_after_check = || {
+        shared.withdraw_stale_merge("s_merged_mark");
+        lock(&shared.inner).state.sessions["s_merged_mark"]
+            .merged_tip
+            .is_some()
+    };
+    s.id = "s_merged_mark".into();
+    lock(&shared.inner).state.sessions.insert(s.id.clone(), s);
+
+    mark(git(&wt, &["rev-parse", "HEAD"]));
+    assert!(is_merged_after_check(), "a turn without changes");
+
+    fs::write(wt.join("more.txt"), "more\n").unwrap();
+    assert!(!is_merged_after_check(), "uncommitted changes");
+
+    mark(git(&wt, &["rev-parse", "HEAD"]));
+    git(&wt, &["add", "more.txt"]);
+    git(&wt, &["commit", "-m", "more"]);
+    assert!(!is_merged_after_check(), "a new commit");
 }
 
 #[test]
@@ -2103,7 +2136,7 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
         quota_wait: None,
         quota_streak: None,
         prompt_suggestion: None,
-        branch_merged: false,
+        merged_tip: None,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: id.into(),
@@ -8727,7 +8760,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             id: parent_id.clone(),
             kind: AgentKind::ClaudeCode,
             label: "coord".into(),
@@ -8774,7 +8807,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             id: wt_sid.clone(),
             kind: AgentKind::ClaudeCode,
             label: "worker/w1".into(),
@@ -10562,7 +10595,7 @@ mod t128_project_bus_tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             id: id.into(),
             kind: AgentKind::ClaudeCode,
             label: label.into(),

@@ -1207,6 +1207,9 @@ impl Shared {
                 inner.pending_nudge.remove(sid);
             }
         }
+        if became_idle || end_reason.is_some() {
+            self.recheck_merged_branch(sid);
+        }
         if starts_wait {
             self.forget_turn_state(sid);
             self.enter_quota_wait(sid);

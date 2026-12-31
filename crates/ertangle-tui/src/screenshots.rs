@@ -58,7 +58,7 @@ pub(crate) fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: 
         quota_wait: None,
         quota_streak: None,
         prompt_suggestion: None,
-        branch_merged: false,
+        merged_tip: None,
         id: id.into(),
         kind,
         label: label.into(),

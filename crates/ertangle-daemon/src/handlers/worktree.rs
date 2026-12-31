@@ -222,9 +222,7 @@ pub(crate) fn run_auto_merge(
     }
     match merge_worktree_strategy(&repo, &s, strategy, false) {
         Ok(msg) => {
-            shared.emit(Event::SessionMerged {
-                session: s.id.clone(),
-            });
+            shared.record_merge(&repo, &s);
             shared.sweep_workers();
             if let Some(parent) = s.parent.clone() {
                 let _ = shared.deliver_message(
@@ -318,6 +316,64 @@ pub(crate) fn handle_merge(
     let _ = reply.send(frame);
 }
 
+impl Shared {
+    /// Remembers the commit `s` was merged at, so it is not offered for merging again.
+    fn record_merge(self: &Arc<Self>, repo: &Path, s: &Session) {
+        let tip = s
+            .branch
+            .as_deref()
+            .and_then(|branch| crate::git::branch_tip(repo, branch));
+        self.emit(Event::SessionMerged {
+            session: s.id.clone(),
+            // Without a branch there is nothing left to merge.
+            tip: Some(tip.unwrap_or_default()),
+        });
+    }
+
+    /// After a turn of a merged session, checks in the background whether it has new work.
+    pub(crate) fn recheck_merged_branch(self: &Arc<Self>, sid: &str) {
+        let is_merged = lock(&self.inner)
+            .state
+            .sessions
+            .get(sid)
+            .is_some_and(|s| s.merged_tip.is_some());
+        if is_merged {
+            let (shared, sid) = (self.clone(), sid.to_string());
+            std::thread::spawn(move || shared.withdraw_stale_merge(&sid));
+        }
+    }
+
+    /// Withdraws the merged mark of `sid` when its branch or worktree changed since the merge.
+    pub(crate) fn withdraw_stale_merge(self: &Arc<Self>, sid: &str) {
+        let Some(s) = self.session_snapshot(sid) else {
+            return;
+        };
+        let Some(tip) = s.merged_tip.as_deref() else {
+            return;
+        };
+        let repo = session_repo(&self.default_cwd(), &s);
+        if !crate::git::has_work_since(&repo, &s, tip) {
+            return;
+        }
+        let mut inner = lock(&self.inner);
+        // Another merge may have finished while git ran.
+        let is_same_merge = inner
+            .state
+            .sessions
+            .get(sid)
+            .is_some_and(|now| now.merged_tip == s.merged_tip);
+        if is_same_merge {
+            self.emit_locked(
+                &mut inner,
+                Event::SessionMerged {
+                    session: s.id.clone(),
+                    tip: None,
+                },
+            );
+        }
+    }
+}
+
 /// Merges `s`; on conflict resolves it mechanically or hands it to the worker.
 fn merge_or_resolve(
     shared: &Arc<Shared>,
@@ -330,9 +386,7 @@ fn merge_or_resolve(
     let merge = || merge_worktree_strategy(&repo, s, strategy, opts.dry_run);
     let merged = |msg: String| {
         if !opts.dry_run {
-            shared.emit(Event::SessionMerged {
-                session: s.id.clone(),
-            });
+            shared.record_merge(&repo, s);
             // A merged, finished worker can be archived right away.
             let sh = shared.clone();
             std::thread::spawn(move || {

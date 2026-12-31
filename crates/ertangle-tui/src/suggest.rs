@@ -62,7 +62,7 @@ fn finished_child<'a>(state: &'a State, sid: &str) -> Option<&'a Session> {
                 && c.branch.is_some()
                 && c.handed_off_to.is_none()
                 && c.role != Role::Reviewer
-                && !c.branch_merged
+                && c.merged_tip.is_none()
                 && has_work(state, &c.id)
                 && matches!(c.status, SessionStatus::Idle | SessionStatus::Exited)
         })
@@ -101,19 +101,26 @@ fn last_tool_failed(state: &State, sid: &str) -> bool {
     let Some(lines) = state.transcripts.get(sid) else {
         return false;
     };
-    let (mut has_called, mut has_failed) = (false, false);
-    for line in lines {
+    // Backwards, as this runs on every redraw and a transcript can be long.
+    let mut latest_failed = None;
+    for line in lines.iter().rev() {
         if is_prompt(line) {
-            (has_called, has_failed) = (false, false);
-        } else if line.starts_with("▸ ") {
-            has_called = true;
-        } else if has_called && line.starts_with("  ✗") {
-            has_failed = true;
-        } else if has_called && line.starts_with("  ✓") {
-            has_failed = false;
+            return false;
+        }
+        if line.starts_with("▸ ") {
+            // A result counts only below a call; otherwise it is prose.
+            if let Some(has_failed) = latest_failed {
+                return has_failed;
+            }
+        } else if latest_failed.is_none() {
+            if line.starts_with("  ✗") {
+                latest_failed = Some(true);
+            } else if line.starts_with("  ✓") {
+                latest_failed = Some(false);
+            }
         }
     }
-    has_failed
+    false
 }
 
 #[cfg(test)]

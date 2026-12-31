@@ -606,7 +606,7 @@ pub(crate) fn handle_spawn_with(
         quota_wait: None,
         quota_streak: None,
         prompt_suggestion: None,
-        branch_merged: false,
+        merged_tip: None,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
         command_info: Vec::new(),

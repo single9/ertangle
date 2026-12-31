@@ -1492,6 +1492,27 @@ pub(crate) fn worktree_gone(main_repo: &Path, session: &Session) -> bool {
             .is_none_or(|b| !branch_exists(main_repo, b))
 }
 
+/// The commit `branch` points to, or `None` when it does not exist.
+pub(crate) fn branch_tip(main_repo: &Path, branch: &str) -> Option<String> {
+    let name = format!("refs/heads/{branch}");
+    let out = git_output(main_repo, &["rev-parse", "--verify", "--quiet", &name]).ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Whether the session's branch moved past `merged_tip` or its worktree has uncommitted changes.
+/// `false` when git cannot tell or the branch is gone.
+pub(crate) fn has_work_since(main_repo: &Path, session: &Session, merged_tip: &str) -> bool {
+    let tip = session
+        .branch
+        .as_deref()
+        .and_then(|b| branch_tip(main_repo, b));
+    let wt_dir = Path::new(&session.cwd);
+    tip.is_some_and(|tip| tip != merged_tip)
+        || (wt_dir.is_dir() && has_uncommitted(wt_dir).unwrap_or(false))
+}
+
 /// Returns `true` if `branch` is an ancestor of `HEAD` or all its commits have equivalent patches in `HEAD`.
 fn is_branch_merged(main_repo: &Path, branch: &str) -> Result<bool> {
     let ancestor = git_output(main_repo, &["merge-base", "--is-ancestor", branch, "HEAD"])?;
@@ -1754,7 +1775,7 @@ mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             scratch: false,
             id: "ses_test".into(),
             label: "worker/test".into(),
@@ -1811,7 +1832,7 @@ mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
-            branch_merged: false,
+            merged_tip: None,
             scratch: false,
             id: id.into(),
             label: format!("worker/{id}"),
