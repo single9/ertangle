@@ -2,7 +2,7 @@
 //! local heuristics that cost no tokens.
 
 use ertangle_core::{
-    Session, SessionStatus, State, TaskStatus, COMMAND_PROMPT_MARK, OTHER_PROMPT_MARK,
+    Role, Session, SessionStatus, State, TaskStatus, COMMAND_PROMPT_MARK, OTHER_PROMPT_MARK,
     USER_PROMPT_MARK,
 };
 
@@ -10,23 +10,19 @@ use tr::tr;
 
 use crate::app::App;
 
-/// The suggestion for the selected session, if any.
-pub(crate) fn for_selected(app: &App) -> Option<String> {
-    let sid = app.selected_id()?;
-    suggest(&app.state, &sid, app.prompt_suggestions)
-}
-
-/// [`for_selected`], unless the empty input says something more important (a cold cache).
+/// The suggestion for the selected session, unless the empty input has something more important
+/// to say (a cold cache).
 pub(crate) fn offered(app: &App) -> Option<String> {
-    let session = app.state.sessions.get(&app.selected_id()?)?;
+    let sid = app.selected_id()?;
+    let session = app.state.sessions.get(&sid)?;
     if app.is_cache_cold_hint(session, ertangle_core::now_millis()) {
         return None;
     }
-    for_selected(app)
+    suggest(&app.state, &sid, app.prompt_suggestions)
 }
 
-fn suggest(state: &State, sid: &str, enabled: bool) -> Option<String> {
-    let session = state.sessions.get(sid).filter(|_| enabled)?;
+pub(crate) fn suggest(state: &State, sid: &str, is_enabled: bool) -> Option<String> {
+    let session = state.sessions.get(sid).filter(|_| is_enabled)?;
     let is_unavailable = matches!(
         session.status,
         SessionStatus::Starting
@@ -65,16 +61,39 @@ fn finished_child<'a>(state: &'a State, sid: &str) -> Option<&'a Session> {
             c.parent.as_deref() == Some(sid)
                 && c.branch.is_some()
                 && c.handed_off_to.is_none()
+                && c.role != Role::Reviewer
+                && !c.branch_merged
+                && has_work(state, &c.id)
                 && matches!(c.status, SessionStatus::Idle | SessionStatus::Exited)
         })
         .max_by_key(|c| {
-            let has_done_task = state
-                .tasks
-                .values()
-                .any(|t| t.status == TaskStatus::Done && t.assignee.as_ref() == Some(&c.id));
             let active_ms = c.last_turn_ms.max(c.ended_ms).unwrap_or(c.created_ms);
-            (has_done_task, active_ms)
+            (has_done_task(state, &c.id), active_ms)
         })
+}
+
+fn has_done_task(state: &State, sid: &str) -> bool {
+    state
+        .tasks
+        .values()
+        .any(|t| t.status == TaskStatus::Done && t.assignee.as_deref() == Some(sid))
+}
+
+/// Whether the session has done anything: a done task, a tool call or output of its own.
+/// Indented lines are left out, as they continue a prompt or report a result.
+fn has_work(state: &State, sid: &str) -> bool {
+    has_done_task(state, sid)
+        || state.transcripts.get(sid).is_some_and(|lines| {
+            lines
+                .iter()
+                .any(|l| !l.trim().is_empty() && !l.starts_with("  ") && !is_prompt(l))
+        })
+}
+
+fn is_prompt(line: &str) -> bool {
+    [USER_PROMPT_MARK, OTHER_PROMPT_MARK, COMMAND_PROMPT_MARK]
+        .iter()
+        .any(|mark| line.starts_with(mark))
 }
 
 /// Whether the latest tool result since the last prompt is a failure.
@@ -82,24 +101,19 @@ fn last_tool_failed(state: &State, sid: &str) -> bool {
     let Some(lines) = state.transcripts.get(sid) else {
         return false;
     };
-    let is_prompt = |line: &str| {
-        [USER_PROMPT_MARK, OTHER_PROMPT_MARK, COMMAND_PROMPT_MARK]
-            .iter()
-            .any(|mark| line.starts_with(mark))
-    };
-    let (mut called, mut failed) = (false, false);
+    let (mut has_called, mut has_failed) = (false, false);
     for line in lines {
         if is_prompt(line) {
-            (called, failed) = (false, false);
+            (has_called, has_failed) = (false, false);
         } else if line.starts_with("▸ ") {
-            called = true;
-        } else if called && line.starts_with("  ✗") {
-            failed = true;
-        } else if called && line.starts_with("  ✓") {
-            failed = false;
+            has_called = true;
+        } else if has_called && line.starts_with("  ✗") {
+            has_failed = true;
+        } else if has_called && line.starts_with("  ✓") {
+            has_failed = false;
         }
     }
-    failed
+    has_failed
 }
 
 #[cfg(test)]

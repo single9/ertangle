@@ -139,7 +139,9 @@ impl Shared {
     pub(crate) fn agent_suggestion(&self, sid: &str, text: &str) -> Option<Event> {
         let text = clean_suggestion(text)?;
         let session = self.session_snapshot(sid)?;
-        let is_wanted = session.parent.is_none() && session.status != SessionStatus::Busy;
+        let is_wanted = session.parent.is_none()
+            && session.remote_parent.is_none()
+            && session.status != SessionStatus::Busy;
         let is_on = config::Config::load(&config_dir(), &self.default_cwd())
             .sessions
             .prompt_suggestions();

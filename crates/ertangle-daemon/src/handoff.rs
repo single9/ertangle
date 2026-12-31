@@ -333,6 +333,7 @@ mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
+            branch_merged: false,
             id: "s1".into(),
             kind: AgentKind::ClaudeCode,
             label: "worker/a".into(),

@@ -20,12 +20,13 @@ use anyhow::{bail, Context, Result};
 use ertangle_core::CommandInfo;
 use ertangle_core::{Cost, Decision, SessionStatus};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tr::tr;
 
@@ -980,6 +981,57 @@ pub fn permission_args(spec: &SessionSpec) -> Vec<String> {
     out
 }
 
+const SUGGESTIONS_FLAG: &str = "--prompt-suggestions";
+const SUGGESTIONS_ARG: &str = "--prompt-suggestions=true";
+/// Longest wait for `--help` when probing what a `claude` binary supports.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Whether `prog` knows [`SUGGESTIONS_FLAG`]; an older CLI would exit on it. Answers are cached
+/// per binary for the life of the process, failed probes are not.
+fn supports_prompt_suggestions(prog: &Path, env: &[(String, String)]) -> bool {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let lock = || cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = lock().get(prog) {
+        return *known;
+    }
+    let Some(help) = help_output(prog, env) else {
+        return false;
+    };
+    let is_supported = help.contains(SUGGESTIONS_FLAG);
+    lock().insert(prog.to_path_buf(), is_supported);
+    is_supported
+}
+
+/// What `prog --help` prints, or `None` when it fails or takes too long.
+fn help_output(prog: &Path, env: &[(String, String)]) -> Option<String> {
+    let mut child = Command::new(prog)
+        .arg("--help")
+        .env_remove("CLAUDECODE")
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Read while it runs, so a long help text cannot fill the pipe and stall it.
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let read = stdout.read_to_string(&mut text).map(|_| text);
+        // The receiver is gone only after a timeout.
+        let _ = tx.send(read);
+    });
+    let text = rx.recv_timeout(PROBE_TIMEOUT);
+    if text.is_err() {
+        // Already exited is fine.
+        let _ = child.kill();
+    }
+    let status = child.wait().ok()?;
+    status.success().then(|| text.ok()?.ok()).flatten()
+}
+
 /// Fixed stream-json arguments plus model and resume (`--resume <id>`: reconnects to original conversation; verified ID does not change).
 fn base_args(spec: &SessionSpec) -> Vec<String> {
     let mut out: Vec<String> = [
@@ -1003,17 +1055,20 @@ fn base_args(spec: &SessionSpec) -> Vec<String> {
         out.extend(["--resume".to_string(), id.clone()]);
     }
     if spec.prompt_suggestions {
-        out.push("--prompt-suggestions".to_string());
+        // `=true`: the value is optional, so a bare flag could take the next argument.
+        out.push(SUGGESTIONS_ARG.to_string());
     }
     out
 }
 
-pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentControl>> {
+pub fn start(mut spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentControl>> {
     let prog = match spec.bin.as_deref() {
         Some(b) => crate::which(b).with_context(|| tr!("找不到指定的執行檔 `{b}`", b = b))?,
         None => crate::agent_bin("claude", "ERTANGLE_CLAUDE_BIN")
             .with_context(|| tr!("找不到 `{prog}`", prog = "claude"))?,
     };
+    spec.prompt_suggestions =
+        spec.prompt_suggestions && supports_prompt_suggestions(&prog, &spec.env);
     let mut raw_args = base_args(&spec);
     raw_args.extend(permission_args(&spec));
     if let Some(exe) = &spec.mcp_exe {
@@ -1332,7 +1387,7 @@ mod tests {
     #[test]
     fn prompt_suggestions_flag_follows_the_spec() {
         let mut spec = spec_for_args();
-        let flag = "--prompt-suggestions".to_string();
+        let flag = SUGGESTIONS_ARG.to_string();
         assert!(!base_args(&spec).contains(&flag));
         spec.prompt_suggestions = true;
         assert!(base_args(&spec).contains(&flag));

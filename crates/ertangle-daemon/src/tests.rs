@@ -334,6 +334,7 @@ fn add_session(
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
+            branch_merged: false,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: label.to_string(),
@@ -1166,6 +1167,7 @@ fn wt_session(repo: &Path, id: &str) -> Session {
         quota_wait: None,
         quota_streak: None,
         prompt_suggestion: None,
+        branch_merged: false,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: format!("w/{id}"),
@@ -1944,6 +1946,11 @@ fn worktree_merge_respects_project_config_rebase_strategy() {
     assert_eq!(parts.len(), 2, "不應產生 merge commit：{parents_line}");
     assert_eq!(git(&repo, &["rev-parse", "HEAD~1"]), main_head);
     assert!(repo.join("proj_rb.txt").exists());
+    assert!(lock(&shared.inner)
+        .state
+        .sessions
+        .get(&s.id)
+        .is_none_or(|s| s.branch_merged));
 }
 
 #[test]
@@ -2096,6 +2103,7 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
         quota_wait: None,
         quota_streak: None,
         prompt_suggestion: None,
+        branch_merged: false,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: id.into(),
@@ -8719,6 +8727,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
+            branch_merged: false,
             id: parent_id.clone(),
             kind: AgentKind::ClaudeCode,
             label: "coord".into(),
@@ -8765,6 +8774,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
+            branch_merged: false,
             id: wt_sid.clone(),
             kind: AgentKind::ClaudeCode,
             label: "worker/w1".into(),
@@ -10552,6 +10562,7 @@ mod t128_project_bus_tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
+            branch_merged: false,
             id: id.into(),
             kind: AgentKind::ClaudeCode,
             label: label.into(),
@@ -16946,7 +16957,9 @@ fn a_suggestion_is_kept_for_an_idle_top_level_session_only() {
     });
     assert!(shared.agent_suggestion("ses_s1a2", " \n ").is_none());
     assert!(shared.agent_suggestion("ses_missing", "run it").is_none());
-    let event = shared.agent_suggestion("ses_s1a2", "run\nit").unwrap();
+    let event = shared
+        .agent_suggestion("ses_s1a2", "run\nit")
+        .expect("suggestion for an idle session");
     assert!(
         matches!(&event, Event::PromptSuggestion { text: Some(t), .. } if t == "run it"),
         "{event:?}"
@@ -16961,6 +16974,17 @@ fn a_suggestion_is_kept_for_an_idle_top_level_session_only() {
     if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses_s1a2") {
         s.status = SessionStatus::Idle;
         s.parent = Some("ses_boss".into());
+    }
+    assert!(shared.agent_suggestion("ses_s1a2", "run it").is_none());
+
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses_s1a2") {
+        s.parent = None;
+        s.remote_parent = Some(ertangle_core::RemoteParent {
+            host: "laptop".into(),
+            session: "ses_boss".into(),
+            label: "coordinator/boss".into(),
+            project: "/work".into(),
+        });
     }
     assert!(shared.agent_suggestion("ses_s1a2", "run it").is_none());
 }

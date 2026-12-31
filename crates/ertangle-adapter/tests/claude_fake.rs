@@ -206,6 +206,36 @@ fn prompt_suggestions_are_requested_and_parsed() {
             suggestion = Some(text);
         }
     }
-    ctl.kill().unwrap();
+    ctl.kill().expect("kill the fake claude");
     assert_eq!(suggestion.as_deref(), Some("run the tests"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cli_without_prompt_suggestions_starts_without_the_flag() {
+    // Its own path, as support is cached per binary.
+    let dir = ertangle_test_support::temp_dir("claude-no-suggestions");
+    let bin = dir.join("claude");
+    std::os::unix::fs::symlink(fake_bin(), &bin).expect("link the fake claude");
+    let (tx, rx) = mpsc::channel();
+    let mut spec = fake_spec(None);
+    spec.bin = Some(bin.display().to_string());
+    spec.env = vec![("FAKE_CLAUDE_NO_SUGGESTIONS".into(), "1".into())];
+    spec.prompt_suggestions = true;
+    let ctl = spawn(spec, tx).expect("啟動假 claude");
+    let (mut out, mut has_suggestion) = (String::new(), false);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // The fake would send the suggestion right after the result, so wait a little past it.
+    let mut end = None;
+    while Instant::now() < end.unwrap_or(deadline) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(AgentEvent::Output(t)) => out.push_str(&t),
+            Ok(AgentEvent::Cost(_)) => end = Some(Instant::now() + Duration::from_millis(500)),
+            Ok(AgentEvent::PromptSuggestion(_)) => has_suggestion = true,
+            _ => {}
+        }
+    }
+    ctl.kill().expect("kill the fake claude");
+    assert!(out.contains("pong from fake"), "{out:?}");
+    assert!(!has_suggestion);
 }

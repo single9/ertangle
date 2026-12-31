@@ -211,6 +211,7 @@ mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
+            branch_merged: false,
             id: id.into(),
             kind: AgentKind::OpenCode,
             label: format!("lbl-{id}"),

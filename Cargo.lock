@@ -875,6 +875,7 @@ dependencies = [
  "anyhow",
  "ertangle-core",
  "ertangle-protocol",
+ "ertangle-test-support",
  "portable-pty",
  "serde",
  "serde_json",

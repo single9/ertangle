@@ -565,6 +565,18 @@ pub(crate) fn handle_input_mode(
             return Ok(());
         }
     }
+    // Ahead of completion: an empty input has nothing to complete.
+    if app.mode == Mode::Prompt
+        && app.input.is_empty()
+        && key.modifiers.is_empty()
+        && matches!(key.code, KeyCode::Tab | KeyCode::Right)
+    {
+        if let Some(text) = crate::suggest::offered(app) {
+            app.input_cursor = text.chars().count();
+            app.input = text;
+            return Ok(());
+        }
+    }
     match key.code {
         KeyCode::Esc => {
             app.slash_sel = None;
@@ -653,17 +665,6 @@ pub(crate) fn handle_input_mode(
         // When input starts with `/`, submitting sends it as an agent slash command (`submit_prompt_or_route`), so Tab completes those.
         KeyCode::Tab if app.mode == Mode::Prompt && app.input.trim_start().starts_with('/') => {
             complete_command(app)
-        }
-        KeyCode::Tab | KeyCode::Right
-            if app.mode == Mode::Prompt
-                && app.input.is_empty()
-                && key.modifiers.is_empty()
-                && crate::suggest::offered(app).is_some() =>
-        {
-            if let Some(text) = crate::suggest::offered(app) {
-                app.input_cursor = text.chars().count();
-                app.input = text;
-            }
         }
         KeyCode::Tab if matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) => {
             complete_attachment_path(app)

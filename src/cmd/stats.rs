@@ -781,6 +781,7 @@ mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
+            branch_merged: false,
             channels: Default::default(),
         }
     }

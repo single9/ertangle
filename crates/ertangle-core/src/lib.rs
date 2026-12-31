@@ -656,6 +656,9 @@ pub struct Session {
     /// Next prompt predicted by the agent, until a prompt, clear or exit makes it stale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_suggestion: Option<String>,
+    /// The branch was merged and no prompt has arrived since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch_merged: bool,
 }
 
 /// The label a session gets when nobody names it.
@@ -1691,6 +1694,10 @@ pub enum Event {
     PromptSuggestion {
         session: SessionId,
         text: Option<String>,
+    },
+    /// The session's branch was merged into the main workspace.
+    SessionMerged {
+        session: SessionId,
     },
     /// Short status note updated by agent via `ertangle_status`.
     SessionNote {
@@ -2936,6 +2943,11 @@ impl State {
                     s.prompt_suggestion = text.clone();
                 }
             }
+            Event::SessionMerged { session } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.branch_merged = true;
+                }
+            }
             Event::SessionNote { session, note } => {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.status_note = if note.is_empty() {
@@ -2970,6 +2982,7 @@ impl State {
                 let sent_ms = sent_ms.unwrap_or(rec.ts);
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.prompt_suggestion = None;
+                    s.branch_merged = false;
                 }
                 if *pending {
                     self.pending_prompts
@@ -5008,6 +5021,7 @@ pub(crate) mod tests {
             quota_wait: None,
             quota_streak: None,
             prompt_suggestion: None,
+            branch_merged: false,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: "worker".into(),
@@ -7679,6 +7693,86 @@ mod prompt_time_tests {
     fn apply(st: &mut State, ts: u64, event: Event) {
         let seq = st.seq + 1;
         st.apply(&Record { seq, ts, event });
+    }
+
+    fn state_with_suggestion() -> State {
+        let session: Session = serde_json::from_value(serde_json::json!({
+            "id": "s1", "kind": "claude_code", "label": "worker/x", "cwd": "/tmp",
+            "branch": "b", "role": "worker", "status": "idle", "model": null,
+            "cost": Cost::default(), "parent": null, "created_ms": 1, "transport": "acp",
+        }))
+        .expect("session literal");
+        let mut st = State::default();
+        st.sessions.insert("s1".into(), session);
+        apply(
+            &mut st,
+            1,
+            Event::PromptSuggestion {
+                session: "s1".into(),
+                text: Some("run it".into()),
+            },
+        );
+        st
+    }
+
+    #[test]
+    fn a_prompt_suggestion_lasts_until_it_is_stale() {
+        let stale_after = [
+            Event::UserPrompt {
+                session: "s1".into(),
+                text: "go".into(),
+                from: None,
+                pending: false,
+                sent_ms: None,
+                shell: false,
+            },
+            Event::SessionStatus {
+                session: "s1".into(),
+                status: SessionStatus::Busy,
+            },
+            Event::SessionCleared {
+                session: "s1".into(),
+            },
+            Event::SessionExited {
+                session: "s1".into(),
+                code: Some(0),
+            },
+        ];
+        for event in stale_after {
+            let mut st = state_with_suggestion();
+            assert_eq!(
+                st.sessions["s1"].prompt_suggestion.as_deref(),
+                Some("run it")
+            );
+            apply(&mut st, 2, event);
+            assert_eq!(st.sessions["s1"].prompt_suggestion, None);
+        }
+    }
+
+    #[test]
+    fn a_merge_is_remembered_until_the_next_prompt() {
+        let mut st = state_with_suggestion();
+        apply(
+            &mut st,
+            2,
+            Event::SessionMerged {
+                session: "s1".into(),
+            },
+        );
+        assert!(st.sessions["s1"].branch_merged);
+        apply(
+            &mut st,
+            3,
+            Event::UserPrompt {
+                session: "s1".into(),
+                text: "more".into(),
+                from: None,
+                pending: true,
+                sent_ms: None,
+                shell: false,
+            },
+        );
+        assert!(!st.sessions["s1"].branch_merged);
     }
 
     fn started() -> State {

@@ -4703,7 +4703,10 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
         let is_cold =
             selected.is_some_and(|s| app.is_cache_cold_hint(s, ertangle_core::now_millis()));
-        let suggestion = crate::suggest::offered(app);
+        // The cold-cache arms come first, so this needs no check of its own.
+        let suggestion = app
+            .selected_id()
+            .and_then(|id| crate::suggest::suggest(&app.state, &id, app.prompt_suggestions));
         let (placeholder, color) = match *look {
             _ if on_command_line => (
                 draft.map_or_else(String::new, |text| {

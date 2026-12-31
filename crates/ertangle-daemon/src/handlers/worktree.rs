@@ -222,6 +222,9 @@ pub(crate) fn run_auto_merge(
     }
     match merge_worktree_strategy(&repo, &s, strategy, false) {
         Ok(msg) => {
+            shared.emit(Event::SessionMerged {
+                session: s.id.clone(),
+            });
             shared.sweep_workers();
             if let Some(parent) = s.parent.clone() {
                 let _ = shared.deliver_message(
@@ -327,6 +330,9 @@ fn merge_or_resolve(
     let merge = || merge_worktree_strategy(&repo, s, strategy, opts.dry_run);
     let merged = |msg: String| {
         if !opts.dry_run {
+            shared.emit(Event::SessionMerged {
+                session: s.id.clone(),
+            });
             // A merged, finished worker can be archived right away.
             let sh = shared.clone();
             std::thread::spawn(move || {

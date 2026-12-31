@@ -71,7 +71,7 @@ A session you did not label is called `<role>/<4 characters>`. After you type it
 
 When the selected session is waiting for you and its input is empty, the box may show a suggestion in muted text. In prompt mode, press `Tab` or `→` to copy it into the input, then edit it or press `Enter` to send. Nothing is sent by itself.
 
-- Claude sessions you start yourself show the next prompt Claude predicts. Workers spawned by an agent are not asked for one.
+- Claude sessions you start yourself show the next prompt Claude predicts. Workers spawned by an agent are not asked for one. This needs a `claude` CLI that supports `--prompt-suggestions`.
 - Otherwise ertangle suggests one locally, without using tokens: merge a finished worker's branch, look into a failed session, or fix a failed command.
 - A draft, a cost limit or a cold cache notice takes the place of the suggestion.
 - To turn this off, disable "Suggest the next prompt" (`sessions.prompt_suggestions`) in `:settings`. Claude sessions that are already running keep predicting until they restart, but nothing is shown.

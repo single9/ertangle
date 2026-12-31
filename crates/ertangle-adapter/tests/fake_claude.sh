@@ -4,8 +4,15 @@
 sid="fake-new"
 resumed=""
 suggest=""
+if [ "$1" = "--help" ]; then
+  echo "Usage: claude [options]"
+  if [ -z "$FAKE_CLAUDE_NO_SUGGESTIONS" ]; then
+    echo "  --prompt-suggestions [value]"
+  fi
+  exit 0
+fi
 while [ $# -gt 0 ]; do
-  if [ "$1" = "--prompt-suggestions" ]; then
+  if [ "$1" = "--prompt-suggestions=true" ]; then
     suggest=1
   fi
   if [ "$1" = "--resume" ]; then

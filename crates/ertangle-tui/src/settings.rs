@@ -3525,7 +3525,9 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 return;
             }
             if item == Item::PromptSuggestions {
-                app.prompt_suggestions = value == "on";
+                app.prompt_suggestions = Config::load_file(&s.global_path)
+                    .sessions
+                    .prompt_suggestions();
                 app.status = tr!("已儲存到 {path}", path = path.display());
                 return;
             }
@@ -3538,7 +3540,6 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 Item::AutoResume
                     | Item::ResumeAfterQuota
                     | Item::AutoTitle
-                    | Item::PromptSuggestions
                     | Item::WebAcceptMasterToken
                     | Item::XHostAllowPairing
             ) {

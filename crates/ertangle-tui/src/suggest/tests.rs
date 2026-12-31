@@ -38,6 +38,9 @@ fn child<'a>(state: &'a mut State, id: &str, active_ms: u64) -> &'a mut Session 
     c.parent = Some(S.into());
     c.branch = Some(format!("ertangle/{id}"));
     c.last_turn_ms = Some(active_ms);
+    state
+        .transcripts
+        .insert(id.into(), ["▸ Bash: make".to_string()].into());
     state.sessions.entry(id.into()).or_insert(c)
 }
 
@@ -150,4 +153,44 @@ fn only_an_unrecovered_tool_failure_since_the_last_prompt_counts() {
     assert_eq!(with(&["▸ Bash: t", "  ✗ boom", "▸ Bash: t", "  ✓"]), None);
     assert_eq!(with(&["▸ Bash: t", "  ✗ boom", &prompt, "ok"]), None);
     assert_eq!(with(&[&prompt, "  ✗ a list item in prose"]), None);
+}
+
+#[test]
+fn a_merged_child_is_offered_again_only_after_a_new_prompt() {
+    let mut state = state();
+    child(&mut state, "w", 1);
+    assert!(suggest(&state, S, true).is_some());
+    apply(
+        &mut state,
+        Event::SessionMerged {
+            session: "w".into(),
+        },
+    );
+    assert_eq!(suggest(&state, S, true), None);
+    apply(
+        &mut state,
+        Event::UserPrompt {
+            session: "w".into(),
+            text: "more".into(),
+            from: None,
+            pending: false,
+            sent_ms: None,
+            shell: false,
+        },
+    );
+    assert!(suggest(&state, S, true).is_some());
+}
+
+#[test]
+fn reviewers_and_untouched_children_are_not_offered_for_merging() {
+    let mut state = state();
+    child(&mut state, "rev", 1).role = Role::Reviewer;
+    child(&mut state, "new", 2);
+    let prompt = format!("{USER_PROMPT_MARK}start");
+    state
+        .transcripts
+        .insert("new".into(), [prompt, "  and more".into()].into());
+    assert_eq!(suggest(&state, S, true), None);
+    state.tasks.insert("task_1".into(), done_task("new"));
+    assert!(suggest(&state, S, true).is_some());
 }

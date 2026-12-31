@@ -606,6 +606,7 @@ pub(crate) fn handle_spawn_with(
         quota_wait: None,
         quota_streak: None,
         prompt_suggestion: None,
+        branch_merged: false,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
         command_info: Vec::new(),
@@ -924,7 +925,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         .state
         .sessions
         .get(&id)
-        .is_some_and(|s| s.parent.is_none());
+        .is_some_and(|s| s.parent.is_none() && s.remote_parent.is_none());
     let (tx, rx) = mpsc::channel();
     let spec = SessionSpec {
         effort: resolved.effort.clone(),
