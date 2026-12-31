@@ -107,6 +107,7 @@ extra = "Follow guidelines in CONTRIBUTING.md closely"
 archive_max = 100                 # Archived sessions kept
 archive_max_days = 30             # Archived sessions that ended longer ago than this many days are deleted
 auto_title = true                 # Name sessions after their first prompt
+prompt_suggestions = true         # Suggest the next prompt in an empty input
 
 [playbooks.tdd]
 # Built-in playbooks: coord-review, tdd-pair, dual-review. Same-name settings override built-ins,

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use ertangle_core::{Event, Session};
+use ertangle_core::{Event, Session, SessionStatus};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::paths::config_dir;
@@ -34,9 +34,25 @@ fn first_line(text: &str) -> Option<String> {
     })
 }
 
-/// Clips to [`TITLE_WIDTH`] columns, at a space when one is not too far back.
-fn clip(line: &str) -> String {
-    if line.width() <= TITLE_WIDTH {
+/// Display columns a prompt suggestion is clipped to.
+const SUGGESTION_WIDTH: usize = 120;
+
+/// `text` as a one-line prompt suggestion, or `None` when nothing is left of it.
+pub(crate) fn clean_suggestion(text: &str) -> Option<String> {
+    let text: String = text
+        .chars()
+        .filter(|c| {
+            !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        })
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then(|| clip(&line, SUGGESTION_WIDTH))
+}
+
+/// Clips to `max` columns, at a space when one is not too far back.
+fn clip(line: &str, max: usize) -> String {
+    if line.width() <= max {
         return line.to_string();
     }
     let mut width = 0;
@@ -45,7 +61,7 @@ fn clip(line: &str) -> String {
     for c in line.chars() {
         width += c.width().unwrap_or(0);
         // One column is left for the ellipsis.
-        if width >= TITLE_WIDTH {
+        if width >= max {
             at_boundary = c == ' ';
             break;
         }
@@ -54,7 +70,7 @@ fn clip(line: &str) -> String {
     if !at_boundary {
         if let Some((head, _)) = kept.rsplit_once(' ') {
             // CJK text has few spaces; do not give up most of the title for one.
-            if head.width() >= TITLE_WIDTH / 2 {
+            if head.width() >= max / 2 {
                 kept.truncate(head.len());
             }
         }
@@ -64,7 +80,7 @@ fn clip(line: &str) -> String {
 
 /// `text` as a title, or `None` when nothing is left of it.
 pub(crate) fn clean(text: &str) -> Option<String> {
-    first_line(text).map(|line| clip(&line))
+    first_line(text).map(|line| clip(&line, TITLE_WIDTH))
 }
 
 /// The title a prompt gives by itself; `None` for commands and prompts too short to say anything.
@@ -80,7 +96,7 @@ fn from_prompt(text: &str) -> Option<String> {
         return None;
     }
     let line = first_line(text)?;
-    (line.width() >= MIN_PROMPT_WIDTH).then(|| clip(&line))
+    (line.width() >= MIN_PROMPT_WIDTH).then(|| clip(&line, TITLE_WIDTH))
 }
 
 impl Shared {
@@ -118,6 +134,21 @@ impl Shared {
         }
     }
 
+    /// The event for a suggestion the agent sent. Dropped for spawned sessions, when turned off,
+    /// and when a new turn has already started.
+    pub(crate) fn agent_suggestion(&self, sid: &str, text: &str) -> Option<Event> {
+        let text = clean_suggestion(text)?;
+        let session = self.session_snapshot(sid)?;
+        let is_wanted = session.parent.is_none() && session.status != SessionStatus::Busy;
+        let is_on = config::Config::load(&config_dir(), &self.default_cwd())
+            .sessions
+            .prompt_suggestions();
+        (is_wanted && is_on).then(|| Event::PromptSuggestion {
+            session: sid.to_string(),
+            text: Some(text),
+        })
+    }
+
     /// The event for a title the agent sent, unless the session has a name of its own by now.
     pub(crate) fn agent_title(&self, sid: &str, title: &str) -> Option<Event> {
         let title = clean(title)?;
@@ -133,6 +164,20 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestions_become_one_clean_line() {
+        assert_eq!(
+            clean_suggestion(" run\u{200b} the\n\ttests\u{7} ").as_deref(),
+            Some("run the tests")
+        );
+        assert_eq!(clean_suggestion(" \u{feff}\n "), None);
+        let long = clean_suggestion(&"word ".repeat(60)).unwrap_or_default();
+        assert!(
+            long.width() <= SUGGESTION_WIDTH && long.ends_with('…'),
+            "{long}"
+        );
+    }
 
     #[test]
     fn prompts_that_say_nothing_give_no_title() {

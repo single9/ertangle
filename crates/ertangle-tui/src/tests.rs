@@ -11,6 +11,7 @@ pub(crate) fn sample_app(lines: &[&str]) -> App {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: "ses_test".into(),
         kind: AgentKind::OpenCode,
         label: "worker".into(),
@@ -2377,6 +2378,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: id.into(),
         kind: AgentKind::OpenCode,
         label: id.into(),
@@ -3234,6 +3236,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: "ses_live".into(),
         kind: AgentKind::OpenCode,
         label: "worker/live".into(),
@@ -3275,6 +3278,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: "ses_old".into(),
         kind: AgentKind::ClaudeCode,
         label: "worker/alpha".into(),
@@ -3316,6 +3320,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: "ses_new".into(),
         kind: AgentKind::Antigravity,
         label: "worker/beta".into(),
@@ -6099,6 +6104,7 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: "ses_parent_live".into(),
         kind: AgentKind::OpenCode,
         label: "coord/alpha".into(),
@@ -6231,6 +6237,7 @@ fn test_resume_picker_tab_toggle_and_project_command() {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: "ses_ended".into(),
         kind: AgentKind::OpenCode,
         label: "worker/alpha".into(),
@@ -6337,6 +6344,7 @@ fn test_question_picker_single_and_multi_select() {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: "ses_q".into(),
         kind: AgentKind::OpenCode,
         label: "worker/q".into(),
@@ -6538,6 +6546,7 @@ fn make_test_session(id: &str) -> Session {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: id.into(),
         kind: AgentKind::OpenCode,
         label: format!("worker/{id}"),
@@ -9330,6 +9339,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: "ses_end_1".into(),
         label: "ended-one".into(),
         kind: AgentKind::ClaudeCode,
@@ -17370,5 +17380,69 @@ fn the_text_of_the_bottom_lines_starts_under_the_sidebar_text() {
         app.mode = mode;
         let (term, _) = render_size(&mut app, 100, 24);
         assert_eq!(first(&term, 23), Some(2), "{mode:?}");
+    }
+}
+
+/// An idle session with a suggestion, its input empty.
+fn app_with_suggestion() -> App {
+    let mut app = sample_app(&["hi"]);
+    app.prompt_suggestions = true;
+    if let Some(s) = app.state.sessions.get_mut("ses_test") {
+        s.status = SessionStatus::Idle;
+        s.prompt_suggestion = Some("run the tests".into());
+    }
+    app
+}
+
+#[test]
+fn an_empty_input_shows_the_suggestion_unless_something_matters_more() {
+    let mut app = app_with_suggestion();
+    assert!(render(&mut app).contains("run the tests"));
+    app.mode = Mode::Prompt;
+    assert!(render(&mut app).contains("run the tests"));
+
+    app.input = "typed".into();
+    assert!(!render(&mut app).contains("run the tests"));
+    app.input.clear();
+
+    app.mode = Mode::Normal;
+    crate::drafts::add(&mut app, Some("ses_test".into()), "my draft".into());
+    assert!(!render(&mut app).contains("run the tests"));
+    app.drafts = Default::default();
+
+    if let Some(s) = app.state.sessions.get_mut("ses_test") {
+        s.over_budget = true;
+    }
+    assert!(!render(&mut app).contains("run the tests"));
+
+    let mut app = app_with_suggestion();
+    app.cold_hint_min_tokens = 0;
+    if let Some(s) = app.state.sessions.get_mut("ses_test") {
+        s.kind = AgentKind::ClaudeCode;
+        s.last_turn_ms = Some(1);
+        s.context = Some(ertangle_core::ContextUsage {
+            used: 500_000,
+            window: Some(1_000_000),
+        });
+    }
+    app.cold_hint_by_project.clear();
+    assert!(!render(&mut app).contains("run the tests"));
+    assert_eq!(crate::suggest::offered(&app), None);
+}
+
+#[test]
+fn tab_and_right_take_the_suggestion_into_an_empty_input() {
+    for code in [KeyCode::Tab, KeyCode::Right] {
+        let mut app = app_with_suggestion();
+        let (mut w, _peer) = pair_writer();
+        app.mode = Mode::Prompt;
+        key(&mut app, &mut w, code);
+        assert_eq!(app.input, "run the tests", "{code:?}");
+        assert_eq!(app.input_cursor, app.input.chars().count());
+
+        app.input = "a".into();
+        app.input_cursor = 0;
+        key(&mut app, &mut w, code);
+        assert_eq!(app.input, "a", "{code:?}");
     }
 }

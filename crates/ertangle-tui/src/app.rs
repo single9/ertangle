@@ -524,6 +524,8 @@ pub(crate) struct App {
     pub(crate) raw_md: bool,
     /// `[tui].prompt_times`: show when each prompt was sent and how long its turn took.
     pub(crate) prompt_times: bool,
+    /// `sessions.prompt_suggestions`: offer a next prompt in an empty input.
+    pub(crate) prompt_suggestions: bool,
     /// Whether to show agent thought lines (`💭`). Hidden by default to avoid long thoughts slowing rendering.
     pub(crate) show_thoughts: bool,
     /// Expand every tool call; by default consecutive tool lines are collapsed into one.
@@ -860,6 +862,7 @@ impl App {
             transcript_total: 0,
             raw_md: false,
             prompt_times: cfg.tui.prompt_times.unwrap_or(true),
+            prompt_suggestions: cfg.sessions.prompt_suggestions(),
             show_thoughts: false,
             show_tools: false,
             show_long: false,

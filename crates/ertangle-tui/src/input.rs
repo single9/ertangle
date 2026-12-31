@@ -654,6 +654,17 @@ pub(crate) fn handle_input_mode(
         KeyCode::Tab if app.mode == Mode::Prompt && app.input.trim_start().starts_with('/') => {
             complete_command(app)
         }
+        KeyCode::Tab | KeyCode::Right
+            if app.mode == Mode::Prompt
+                && app.input.is_empty()
+                && key.modifiers.is_empty()
+                && crate::suggest::offered(app).is_some() =>
+        {
+            if let Some(text) = crate::suggest::offered(app) {
+                app.input_cursor = text.chars().count();
+                app.input = text;
+            }
+        }
         KeyCode::Tab if matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) => {
             complete_attachment_path(app)
         }

@@ -32,6 +32,7 @@ fn fake_spec(resume: Option<&str>) -> SessionSpec {
         initial_prompt: Some("ping".into()),
         initial_attachments: vec![],
         resume: resume.map(str::to_string),
+        prompt_suggestions: false,
         prior_usd: 0.0,
         prior_reported_usd: 0.0,
         cols: 80,
@@ -189,4 +190,22 @@ fn a_title_error_or_no_answer_does_not_touch_the_turn() {
         assert!(titles.is_empty(), "{description}: {titles:?}");
         assert!(!out.contains("Unsupported"), "{out:?}");
     }
+}
+
+#[test]
+fn prompt_suggestions_are_requested_and_parsed() {
+    let (tx, rx) = mpsc::channel();
+    let mut spec = fake_spec(None);
+    spec.prompt_suggestions = true;
+    let ctl = spawn(spec, tx).expect("啟動假 claude");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut suggestion = None;
+    while Instant::now() < deadline && suggestion.is_none() {
+        if let Ok(AgentEvent::PromptSuggestion(text)) = rx.recv_timeout(Duration::from_millis(200))
+        {
+            suggestion = Some(text);
+        }
+    }
+    ctl.kill().unwrap();
+    assert_eq!(suggestion.as_deref(), Some("run the tests"));
 }

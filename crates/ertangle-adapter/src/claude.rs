@@ -220,6 +220,12 @@ impl Conn {
                     self.emit(AgentEvent::Quota(q));
                 }
             }
+            "prompt_suggestion" => {
+                let text = msg.get("suggestion").and_then(Value::as_str);
+                if let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) {
+                    self.emit(AgentEvent::PromptSuggestion(text.to_string()));
+                }
+            }
             // hook_started / hook_response / rate_limit_event / system.status…
             _ => {}
         }
@@ -996,6 +1002,9 @@ fn base_args(spec: &SessionSpec) -> Vec<String> {
     if let Some(id) = &spec.resume {
         out.extend(["--resume".to_string(), id.clone()]);
     }
+    if spec.prompt_suggestions {
+        out.push("--prompt-suggestions".to_string());
+    }
     out
 }
 
@@ -1312,11 +1321,21 @@ mod tests {
             initial_prompt: None,
             initial_attachments: vec![],
             resume: None,
+            prompt_suggestions: false,
             prior_usd: 0.0,
             prior_reported_usd: 0.0,
             cols: 80,
             rows: 24,
         }
+    }
+
+    #[test]
+    fn prompt_suggestions_flag_follows_the_spec() {
+        let mut spec = spec_for_args();
+        let flag = "--prompt-suggestions".to_string();
+        assert!(!base_args(&spec).contains(&flag));
+        spec.prompt_suggestions = true;
+        assert!(base_args(&spec).contains(&flag));
     }
 
     #[test]

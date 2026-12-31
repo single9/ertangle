@@ -52,6 +52,7 @@ mod search;
 mod settings;
 mod sidebar;
 mod strip;
+mod suggest;
 mod tasks;
 mod term_reply;
 mod theme;

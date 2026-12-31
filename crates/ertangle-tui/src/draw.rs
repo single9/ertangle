@@ -4703,6 +4703,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
         let is_cold =
             selected.is_some_and(|s| app.is_cache_cold_hint(s, ertangle_core::now_millis()));
+        let suggestion = crate::suggest::offered(app);
         let (placeholder, color) = match *look {
             _ if on_command_line => (
                 draft.map_or_else(String::new, |text| {
@@ -4736,6 +4737,15 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 ),
                 theme.muted,
             ),
+            Mode::Normal if suggestion.is_some() => {
+                let frame = tr!("建議：{text} (按 {keys} 輸入)", text = "", keys = keys);
+                let room = inner_w.saturating_sub(UnicodeWidthStr::width(frame.as_str()));
+                let text = truncate_width(&suggestion.unwrap_or_default(), room);
+                (
+                    tr!("建議：{text} (按 {keys} 輸入)", text = text, keys = keys),
+                    theme.muted,
+                )
+            }
             Mode::Normal => (tr!("按 {keys} 開始輸入", keys = keys), theme.muted),
             Mode::Prompt if is_cold => (
                 format!(
@@ -4744,6 +4754,13 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 ),
                 theme.muted,
             ),
+            Mode::Prompt if suggestion.is_some() => {
+                separator_hint = Some(hint);
+                (
+                    truncate_width(&suggestion.unwrap_or_default(), inner_w),
+                    theme.muted,
+                )
+            }
             _ => (hint, theme.muted),
         };
         visible = vec![Line::styled(placeholder, Style::default().fg(color))];

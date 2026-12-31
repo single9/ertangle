@@ -653,6 +653,9 @@ pub struct Session {
     /// Kept from the first limit until a turn finishes, across the resumes in between.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_streak: Option<QuotaStreak>,
+    /// Next prompt predicted by the agent, until a prompt, clear or exit makes it stale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_suggestion: Option<String>,
 }
 
 /// The label a session gets when nobody names it.
@@ -1684,6 +1687,11 @@ pub enum Event {
         session: SessionId,
         title: String,
     },
+    /// The next prompt the agent predicts the user will send; `None` withdraws it.
+    PromptSuggestion {
+        session: SessionId,
+        text: Option<String>,
+    },
     /// Short status note updated by agent via `ertangle_status`.
     SessionNote {
         session: SessionId,
@@ -2670,6 +2678,12 @@ impl State {
                 self.sessions.insert(session.id.clone(), session);
             }
             Event::SessionStatus { session, status } => {
+                // A turn the agent started by itself also makes the last prediction stale.
+                if *status == SessionStatus::Busy {
+                    if let Some(s) = self.sessions.get_mut(session) {
+                        s.prompt_suggestion = None;
+                    }
+                }
                 if !matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval) {
                     self.end_running_turn(session, rec.ts);
                 }
@@ -2888,6 +2902,7 @@ impl State {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.native_id = None;
                     s.title = None;
+                    s.prompt_suggestion = None;
                     s.cost = Cost::default();
                     s.context = None;
                     s.status_note = None;
@@ -2914,6 +2929,11 @@ impl State {
                     s.title = Some(title.clone());
                 } else if let Some(s) = self.archived_sessions.get_mut(session) {
                     s.title = Some(title.clone());
+                }
+            }
+            Event::PromptSuggestion { session, text } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.prompt_suggestion = text.clone();
                 }
             }
             Event::SessionNote { session, note } => {
@@ -2948,6 +2968,9 @@ impl State {
                 shell,
             } => {
                 let sent_ms = sent_ms.unwrap_or(rec.ts);
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.prompt_suggestion = None;
+                }
                 if *pending {
                     self.pending_prompts
                         .entry(session.clone())
@@ -3139,6 +3162,7 @@ impl State {
                         s.status = SessionStatus::Exited;
                     }
                     s.active_tools.clear();
+                    s.prompt_suggestion = None;
                     s.ended_ms = s.ended_ms.or(Some(rec.ts));
                 }
             }
@@ -4983,6 +5007,7 @@ pub(crate) mod tests {
             last_turn_ms: None,
             quota_wait: None,
             quota_streak: None,
+            prompt_suggestion: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: "worker".into(),

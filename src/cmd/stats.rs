@@ -780,6 +780,7 @@ mod tests {
             last_turn_ms: None,
             quota_wait: None,
             quota_streak: None,
+            prompt_suggestion: None,
             channels: Default::default(),
         }
     }

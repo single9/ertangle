@@ -1090,6 +1090,10 @@ impl Shared {
                 Some(event) => event,
                 None => return,
             },
+            AgentEvent::PromptSuggestion(text) => match self.agent_suggestion(sid, &text) {
+                Some(event) => event,
+                None => return,
+            },
             AgentEvent::Context { used, window } => Event::SessionContext {
                 session: sid.clone(),
                 used,

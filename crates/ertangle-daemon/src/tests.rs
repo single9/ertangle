@@ -333,6 +333,7 @@ fn add_session(
             last_turn_ms: None,
             quota_wait: None,
             quota_streak: None,
+            prompt_suggestion: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: label.to_string(),
@@ -1164,6 +1165,7 @@ fn wt_session(repo: &Path, id: &str) -> Session {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: format!("w/{id}"),
@@ -2093,6 +2095,7 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: id.into(),
@@ -8715,6 +8718,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             last_turn_ms: None,
             quota_wait: None,
             quota_streak: None,
+            prompt_suggestion: None,
             id: parent_id.clone(),
             kind: AgentKind::ClaudeCode,
             label: "coord".into(),
@@ -8760,6 +8764,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             last_turn_ms: None,
             quota_wait: None,
             quota_streak: None,
+            prompt_suggestion: None,
             id: wt_sid.clone(),
             kind: AgentKind::ClaudeCode,
             label: "worker/w1".into(),
@@ -10546,6 +10551,7 @@ mod t128_project_bus_tests {
             last_turn_ms: None,
             quota_wait: None,
             quota_streak: None,
+            prompt_suggestion: None,
             id: id.into(),
             kind: AgentKind::ClaudeCode,
             label: label.into(),
@@ -16928,6 +16934,35 @@ fn a_named_session_gets_no_title_not_even_a_late_one() {
     assert_eq!(title_of(&shared, "ses_t2a2"), None);
     assert!(ctl.title_requests.lock().unwrap().is_empty());
     assert!(shared.agent_title("ses_t2a2", "Late answer").is_none());
+}
+
+#[test]
+fn a_suggestion_is_kept_for_an_idle_top_level_session_only() {
+    let shared = test_shared();
+    untitled_session(&shared, "ses_s1a2");
+    shared.emit(Event::SessionStatus {
+        session: "ses_s1a2".into(),
+        status: SessionStatus::Idle,
+    });
+    assert!(shared.agent_suggestion("ses_s1a2", " \n ").is_none());
+    assert!(shared.agent_suggestion("ses_missing", "run it").is_none());
+    let event = shared.agent_suggestion("ses_s1a2", "run\nit").unwrap();
+    assert!(
+        matches!(&event, Event::PromptSuggestion { text: Some(t), .. } if t == "run it"),
+        "{event:?}"
+    );
+
+    shared.emit(Event::SessionStatus {
+        session: "ses_s1a2".into(),
+        status: SessionStatus::Busy,
+    });
+    assert!(shared.agent_suggestion("ses_s1a2", "late").is_none());
+
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses_s1a2") {
+        s.status = SessionStatus::Idle;
+        s.parent = Some("ses_boss".into());
+    }
+    assert!(shared.agent_suggestion("ses_s1a2", "run it").is_none());
 }
 
 #[test]

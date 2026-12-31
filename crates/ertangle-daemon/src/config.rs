@@ -925,12 +925,19 @@ pub struct SessionsCfg {
     pub archive_max_days: Option<u64>,
     /// Name sessions after their first prompt (default `true`).
     pub auto_title: Option<bool>,
+    /// Suggest the next prompt in an empty input (default `true`).
+    pub prompt_suggestions: Option<bool>,
 }
 
 impl SessionsCfg {
     /// Whether unnamed sessions get a title.
     pub fn auto_title(&self) -> bool {
         self.auto_title.unwrap_or(true)
+    }
+
+    /// Whether the next prompt is suggested.
+    pub fn prompt_suggestions(&self) -> bool {
+        self.prompt_suggestions.unwrap_or(true)
     }
 
     /// Effective archive count limit.
@@ -3060,7 +3067,12 @@ pub fn config_keys() -> Vec<String> {
         out,
         SessionsCfg,
         "sessions",
-        [archive_max, archive_max_days, auto_title]
+        [
+            archive_max,
+            archive_max_days,
+            auto_title,
+            prompt_suggestions
+        ]
     );
     keys!(
         out,

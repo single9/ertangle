@@ -5688,6 +5688,10 @@ msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session (按
 msgstr "Idle for a while, the next message uses more quota. Consider a new session (press {keys} to type)"
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "建議：{text} (按 {keys} 輸入)"
+msgstr "Suggestion: {text} (press {keys} to type)"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "按 {keys} 開始輸入"
 msgstr "Press {keys} to type"
 
@@ -6344,6 +6348,10 @@ msgstr "@ attach"
 #: crates/ertangle-tui/src/hints.rs
 msgid "Ctrl-T 換 session"
 msgstr "Ctrl-T other session"
+
+#: crates/ertangle-tui/src/hints.rs
+msgid "Tab/→ 採用建議"
+msgstr "Tab/→ accept suggestion"
 
 #: crates/ertangle-tui/src/hints.rs
 msgid "Ctrl-O 主機"
@@ -8165,6 +8173,10 @@ msgid "自動命名 session"
 msgstr "Name sessions automatically"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "建議下一則提示詞"
+msgstr "Suggest the next prompt"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "共用 cargo target"
 msgstr "Shared cargo target"
 
@@ -8789,6 +8801,10 @@ msgid "sessions.auto_title：沒有指定標籤的 session，依第一則提示�
 msgstr "sessions.auto_title: name sessions without a label after their first prompt. Commands still use the label. Global only."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "sessions.prompt_suggestions：輸入框空白時建議下一則提示詞，按 Tab 或 → 採用。開啟時，由你建立的 Claude session 會請 Claude 預測，新建立的 session 才生效。僅限全域。"
+msgstr "sessions.prompt_suggestions: suggest the next prompt in an empty input, accepted with Tab or →. While on, Claude sessions you start ask Claude to predict it, from the next session on. Global only."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"
 msgstr "Worktrees share one CARGO_TARGET_DIR, saving space and repeated builds; concurrent builds queue up."
 
@@ -9276,6 +9292,18 @@ msgstr "Cleared project override; now inheriting global setting"
 #: crates/ertangle-tui/src/settings.rs
 msgid "清除專案覆寫失敗：{e}"
 msgstr "Failed to clear project override: {e}"
+
+#: crates/ertangle-tui/src/suggest.rs
+msgid "審查並合併 {label} 的變更"
+msgstr "Review and merge the changes from {label}"
+
+#: crates/ertangle-tui/src/suggest.rs
+msgid "檢查失敗原因並修正"
+msgstr "Find out why it failed and fix it"
+
+#: crates/ertangle-tui/src/suggest.rs
+msgid "修正失敗的指令並重新驗證"
+msgstr "Fix the failed command and verify again"
 
 #: crates/ertangle-tui/src/tasks.rs
 msgid "沒有選取的任務"

@@ -67,6 +67,15 @@
 - 自行指定的標籤 (包含 `:rename <label>`) 一律優先於標題。
 - 不需要時，在 `:settings` 關閉「自動命名 session」(`sessions.auto_title`)。
 
+## 下一則提示詞建議
+
+選取的 Session 正在等您、且輸入框空白時，框內可能以淡色文字顯示一則建議。在 prompt 模式按 `Tab` 或 `→` 可把它填入輸入框，再自行修改或按 `Enter` 送出。建議不會自動送出。
+
+- 您自己建立的 Claude Session 會顯示 Claude 預測的下一則提示詞。由 Agent 建立的 worker 不會要求預測。
+- 其他情況由 ertangle 在本機產生建議，不消耗 token：合併已完成 worker 的分支、檢查失敗的 Session，或修正失敗的指令。
+- 有草稿、費用上限或快取已冷的提示時，改為顯示該提示。
+- 不需要時，在 `:settings` 關閉「建議下一則提示詞」(`sessions.prompt_suggestions`)。已在執行的 Claude Session 在重新啟動前仍會預測，但不會顯示。
+
 ## 多主機側邊欄
 
 連線兩台以上主機時，左側側邊欄以正交的 `(專案 × 主機)` 選擇器篩選，目前範圍顯示在專案列與標頭：

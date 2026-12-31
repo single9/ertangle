@@ -78,6 +78,8 @@ pub enum AgentEvent {
     },
     /// Process exited.
     Exited(Option<i32>),
+    /// The agent's prediction of the next user prompt.
+    PromptSuggestion(String),
 }
 
 /// All information required to launch a session.
@@ -119,6 +121,8 @@ pub struct SessionSpec {
     pub initial_attachments: Vec<ertangle_core::Attachment>,
     /// Resume an existing conversation: agent's native conversation ID. `None` starts a new conversation.
     pub resume: Option<String>,
+    /// Ask the agent to predict the next user prompt (Claude only).
+    pub prompt_suggestions: bool,
     /// USD already recorded for the conversation being resumed. ACP agents report the cost of the
     /// whole session, which may include it.
     pub prior_usd: f64,
@@ -602,6 +606,7 @@ mod tests {
             initial_prompt: None,
             initial_attachments: vec![],
             resume: None,
+            prompt_suggestions: false,
             prior_usd: 0.0,
             prior_reported_usd: 0.0,
             cols: 80,

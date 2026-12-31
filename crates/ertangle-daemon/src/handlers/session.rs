@@ -605,6 +605,7 @@ pub(crate) fn handle_spawn_with(
         last_turn_ms: None,
         quota_wait: None,
         quota_streak: None,
+        prompt_suggestion: None,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
         command_info: Vec::new(),
@@ -918,6 +919,12 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
             })
         }
     };
+    // Suggestions are for a person's input box, which spawned workers do not have.
+    let is_top_level = lock(&shared.inner)
+        .state
+        .sessions
+        .get(&id)
+        .is_some_and(|s| s.parent.is_none());
     let (tx, rx) = mpsc::channel();
     let spec = SessionSpec {
         effort: resolved.effort.clone(),
@@ -940,6 +947,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         initial_prompt: prompt.clone(),
         initial_attachments: attachments.clone(),
         resume,
+        prompt_suggestions: loaded_cfg.sessions.prompt_suggestions() && is_top_level,
         prior_usd: cost_base.usd,
         prior_reported_usd: cost_base.reported_usd,
         cols: 120,

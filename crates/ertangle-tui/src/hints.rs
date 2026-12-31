@@ -128,16 +128,17 @@ fn prompt_hints(app: &App) -> Vec<String> {
         hints.extend([tr!("↑↓ 選"), tr!("Esc 離開")]);
         return hints;
     }
-    with_files(
-        app,
-        vec![
-            tr!("Enter 送出"),
-            tr!("Esc 離開"),
-            queue,
-            tr!("@ 附檔"),
-            tr!("Ctrl-T 換 session"),
-        ],
-    )
+    let mut hints = vec![
+        tr!("Enter 送出"),
+        tr!("Esc 離開"),
+        queue,
+        tr!("@ 附檔"),
+        tr!("Ctrl-T 換 session"),
+    ];
+    if app.input.is_empty() && crate::suggest::offered(app).is_some() {
+        hints.insert(0, tr!("Tab/→ 採用建議"));
+    }
+    with_files(app, hints)
 }
 
 fn spawn_hints(app: &App) -> Vec<String> {

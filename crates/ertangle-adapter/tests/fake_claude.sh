@@ -3,7 +3,11 @@
 # 帶 `--resume <id>` 啟動時，`init` 回報同一個 id，並多輸出一行 `resumed <id>`。
 sid="fake-new"
 resumed=""
+suggest=""
 while [ $# -gt 0 ]; do
+  if [ "$1" = "--prompt-suggestions" ]; then
+    suggest=1
+  fi
   if [ "$1" = "--resume" ]; then
     sid="$2"
     resumed="resumed $2\\n"
@@ -34,6 +38,10 @@ while IFS= read -r line; do
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"'"$sid"'","model":"fake-model","tools":[]}'
   printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"'"$resumed"'pong from fake\n"}}}'
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.25,"usage":{"input_tokens":3,"output_tokens":4}}'
+  if [ -n "$suggest" ]; then
+    printf '%s\n' '{"type":"prompt_suggestion","suggestion":"   "}'
+    printf '%s\n' '{"type":"prompt_suggestion","suggestion":" run the tests "}'
+  fi
   case "$line" in
     *bgtask*)
       # A background task finished after the turn: Claude starts a turn by itself, without a prompt.
