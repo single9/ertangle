@@ -4741,11 +4741,11 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 theme.muted,
             ),
             Mode::Normal if suggestion.is_some() => {
-                let frame = tr!("建議：{text} (按 {keys} 輸入)", text = "", keys = keys);
+                let frame = tr!("{text} (按 {keys} 輸入)", text = "", keys = keys);
                 let room = inner_w.saturating_sub(UnicodeWidthStr::width(frame.as_str()));
                 let text = truncate_width(&suggestion.unwrap_or_default(), room);
                 (
-                    tr!("建議：{text} (按 {keys} 輸入)", text = text, keys = keys),
+                    tr!("{text} (按 {keys} 輸入)", text = text, keys = keys),
                     theme.muted,
                 )
             }

@@ -5688,8 +5688,8 @@ msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session (按
 msgstr "Idle for a while, the next message uses more quota. Consider a new session (press {keys} to type)"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "建議：{text} (按 {keys} 輸入)"
-msgstr "Suggestion: {text} (press {keys} to type)"
+msgid "{text} (按 {keys} 輸入)"
+msgstr "{text} (press {keys} to type)"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "按 {keys} 開始輸入"

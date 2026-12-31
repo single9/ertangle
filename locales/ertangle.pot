@@ -5636,7 +5636,7 @@ msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session (按
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
-msgid "建議：{text} (按 {keys} 輸入)"
+msgid "{text} (按 {keys} 輸入)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
