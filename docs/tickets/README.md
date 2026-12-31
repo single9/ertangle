@@ -304,3 +304,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T236](T236-bus-send-delivery-state.md) | Tell the sender of a bus message what happened to it (已完成) | P2 | - |
 | [T237](T237-prompt-draft-per-session.md) | Keep the prompt draft with its session (已完成) | P1 | T235 |
 | [T238](T238-follow-up-report-suppressed.md) | A report answering a follow-up request is suppressed as a duplicate (已完成) | P1 | T191 |
+| [T239](T239-external-events-wake-coordinator.md) | Let external events wake the coordinator | P2 | - |
