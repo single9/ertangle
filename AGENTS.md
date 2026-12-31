@@ -4,6 +4,14 @@
 
 All git commit messages **MUST** be written in **English** following standard Conventional Commits format (e.g. `feat(scope): description`, `fix(scope): description`, `refactor(scope): description`, `chore: description`, etc.). Do **NOT** write git commit messages in Chinese.
 
+## Merging into `main`
+
+Keep the history of `main` linear, with every commit kept for `git cliff`:
+
+1. Rebase the branch onto `main`, run `ertangle check`, then `git merge --ff-only <branch>`. No merge commits, and no squash of a branch with several changes (it hides `feat` / `fix` commits from the version bump and the changelog).
+2. Fold `wip` commits into the commit they belong to while rebasing.
+3. Never rewrite commits that are already on `origin/main`. If a rebase is not practical (e.g. the branch is pushed and shared), ask the user before merging another way.
+
 ## Rust Code Standards (mandatory)
 
 All Rust code in this repo **MUST** follow [docs/agents/rust-conventions.md](docs/agents/rust-conventions.md). Summary:
