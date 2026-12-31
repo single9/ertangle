@@ -13,6 +13,8 @@ use crate::server::{handle_conn, resolve_listen_addr, validate_listen};
 
 /// How often the local socket is checked for having been deleted or replaced.
 const HEAL_INTERVAL: Duration = Duration::from_secs(2);
+/// Pause after a failed accept, which would otherwise fail again at once.
+pub(crate) const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 /// A listener other than the local socket.
@@ -111,7 +113,10 @@ pub(crate) fn start_remote(shared: &Arc<Shared>, addr: &str, remote: &Remote) ->
                         let _ = handle_conn(shared, ConnStream::Tcp(s), true);
                     });
                 }
-                Err(e) => tracing::warn!("TCP accept 失敗：{e}"),
+                Err(e) => {
+                    tracing::warn!("TCP accept 失敗：{e}");
+                    std::thread::sleep(ACCEPT_RETRY_DELAY);
+                }
             }
         }
     });
@@ -296,7 +301,7 @@ fn accept_pending(shared: &Arc<Shared>, listener: &UnixListener) {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
             Err(e) => {
                 tracing::warn!("accept 失敗：{e}");
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(ACCEPT_RETRY_DELAY);
                 return;
             }
         }

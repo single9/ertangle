@@ -19,6 +19,7 @@ use ertangle_protocol::{decode_line, encode_line, Frame, Request};
 use tr::tr;
 
 use crate::client_channel;
+use crate::listeners::ACCEPT_RETRY_DELAY;
 use crate::server::{read_line_capped, AUTH_FAIL_DELAY};
 use crate::web_devices::WebAuth;
 use crate::Shared;
@@ -125,25 +126,42 @@ pub(crate) fn start_web_server(
     listener.set_nonblocking(true)?;
 
     let handle = std::thread::spawn(move || {
-        while running.load(Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    let shared = shared.clone();
-                    std::thread::spawn(move || {
-                        if let Err(e) = handle_http_or_ws(shared, stream) {
-                            tracing::debug!("Web client error: {e}");
-                        }
-                    });
-                }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(_) => break,
-            }
-        }
+        accept_while_running(
+            &running,
+            || listener.accept().map(|(stream, _)| stream),
+            |stream| {
+                let shared = shared.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = handle_http_or_ws(shared, stream) {
+                        tracing::debug!("Web client error: {e}");
+                    }
+                });
+            },
+        );
     });
 
     Ok(handle)
+}
+
+/// Accepts connections until `running` is cleared. A failed accept (e.g. too many open files) is
+/// retried: ending here would leave the Web server down while it still counts as running.
+fn accept_while_running<S>(
+    running: &AtomicBool,
+    mut accept: impl FnMut() -> std::io::Result<S>,
+    mut serve: impl FnMut(S),
+) {
+    while running.load(Ordering::Relaxed) {
+        match accept() {
+            Ok(stream) => serve(stream),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                tracing::warn!("Web accept 失敗：{e}");
+                std::thread::sleep(ACCEPT_RETRY_DELAY);
+            }
+        }
+    }
 }
 
 /// Limits on the HTTP request head, which is read before any authentication.
@@ -1268,6 +1286,26 @@ fn send_ws_frame<W: Write>(writer: &mut W, opcode: u8, data: &[u8]) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_server_keeps_accepting_after_running_out_of_files() {
+        let running = AtomicBool::new(true);
+        let mut results = vec![
+            Ok(7),
+            Err(std::io::ErrorKind::WouldBlock.into()),
+            Err(nix::errno::Errno::EMFILE.into()),
+        ];
+        let mut served = Vec::new();
+        accept_while_running(
+            &running,
+            || results.pop().unwrap(),
+            |stream| {
+                served.push(stream);
+                running.store(false, Ordering::Relaxed);
+            },
+        );
+        assert_eq!(served, [7]);
+    }
 
     #[test]
     fn test_sha1_known_vectors() {
