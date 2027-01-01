@@ -27,7 +27,7 @@ The idea comes from `noodle event emit` in [poteto/noodle](https://github.com/po
 - `crates/ertangle-daemon/src/bus.rs:94`: `kind_wakes_recipient` decides by message kind whether an idle session is woken.
 - `crates/ertangle-daemon/src/bus.rs:846`: `nudge_unread_if_idle` already covers recipients that were busy, asleep or waiting for quota.
 - `crates/ertangle-daemon/src/lib.rs:116`: `BusGuard` allows 3 identical bodies in a row and 30 messages per minute per pair. It limits storms but does not deduplicate.
-- `crates/ertangle-adapter/src/{claude,codex,acp,pty}.rs`: `sleep` sends `SIGSTOP` and `kill` sends `SIGKILL` to the agent's whole process group. Tested with plain shell processes: a background child in that group stops with it and continues only after `SIGCONT`, while one started with `setsid` keeps running. Claude Code runs each shell command in a session of its own, so its watchers are not in that group. Other agents were not checked.
+- `crates/ertangle-adapter/src/{claude,codex,acp,pty}.rs`: `sleep` sends `SIGSTOP` and `kill` sends `SIGKILL` to the agent's whole process group. Tested with plain shell processes: a background child in that group stops with it and continues only after `SIGCONT`, while one started with `setsid` keeps running. Agents usually start shell commands outside that group, see Watcher survival.
 - GitHub keeps the run id when a run is re-run and only raises `run_attempt`. `gh run list` and `gh run view` do not offer that field, `gh api` does.
 
 ## Analysis / decisions
@@ -51,14 +51,29 @@ Out of scope: a webhook endpoint, a built-in CI poller, rules that map event typ
 
 Not confirmed:
 
-- Which agents other than Claude Code run shell commands inside their own process group, and so stop a watcher when the session sleeps and kill it when the session ends.
-- How to detach a watcher on macOS, which has no `setsid` command.
-- Whether the daemon socket is reachable from a sandboxed session.
+- How to detach a watcher on macOS, which has no `setsid` command. All tests ran on Linux.
 - How the TUI and web show a sender that is not a session. The TUI bus panel cuts the sender to 12 columns, so `event:ci.failure` loses its end.
+
+## Watcher survival (tested)
+
+Tested on Linux with ertangle 1.18.0, in separate daemons with `[sandbox]` `off` and `workspace_write`. Each agent ran a script that started one watcher with `&` and one with `setsid … &`, both with their output redirected. The session was then put to sleep for about 8 seconds, woken and ended.
+
+| Agent | `&` | `setsid … &` |
+| --- | --- | --- |
+| Claude Code, Copilot, OpenCode | survives sleep and the end of the session | same |
+| Antigravity | killed when the shell command returns | survives sleep and the end of the session |
+| Codex, outer sandbox off | killed when the shell command returns | killed when the shell command returns |
+| Codex, outer sandbox on | killed when the shell command returns | survives sleep and the end of the session |
+
+- With the outer sandbox off, Codex runs each command in its own `bwrap` with a PID namespace, so nothing outlives the command. A watcher left running in Codex's background terminal does survive the end of the turn and sleep, but is killed when the session ends, with the outer sandbox on or off.
+- `ertangle sessions` reached the daemon from inside both the outer sandbox and Codex's own sandbox, so `event emit` can too.
+- OpenCode was tested only with the outer sandbox on: its local model declined to run the script in the other run.
+- `ertangle exec` is no substitute: it stops commands after 60 seconds.
+
+Consequence: the recipe uses `setsid`, and for Codex the background terminal. A Codex watcher cannot outlive its session with the outer sandbox off. That is accepted and documented, since a watcher owned by the daemon would be a feature of its own.
 
 ## Implementation
 
-0. **Check first**: with a real session of each supported agent, start a watcher, put the session to sleep, end it, and run it sandboxed. Record the results here. If a watcher cannot be made to survive, settle that before writing code.
 1. **CLI**: `ertangle event emit <type> [--payload <json>|-] [--key <key>] [--to <target>]`.
    - `<type>`: 1-64 characters of `[a-z0-9._-]`, e.g. `ci.failure`.
    - `--payload`: JSON; `-` reads stdin. Invalid JSON is an error.
@@ -94,7 +109,7 @@ Not confirmed:
    attempt=$(gh api "repos/{owner}/{repo}/actions/runs/$run" --jq .run_attempt)
    ertangle event emit "ci.${result:-unknown}" --key "$run-${attempt:-0}" --payload "{\"run\":$run}"
    ```
-   Say how to start it so that it outlives the session (`setsid` on Linux), depending on step 0.
+   Say how to start it per agent (see Watcher survival): `setsid sh watch-ci.sh >/dev/null 2>&1 </dev/null &` on Linux, and Codex's background terminal without `&`.
    Add the event section to `docs/DESIGN.md` and mention the command in the `ertangle-ade` skill, so that agents use it instead of polling.
 
 ## Acceptance criteria
