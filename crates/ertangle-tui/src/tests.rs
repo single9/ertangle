@@ -1363,10 +1363,19 @@ fn layout_key_command_and_unread_counter() {
         project_root: None,
     });
     let (_, text) = render_size(&mut app, 120, 40);
-    assert!(squash(&text).contains("1未讀"));
-    app.bus_overlay = true;
+    assert!(squash(&text).contains("1則新訊息"));
+    // Clicking the badge opens the bus, which clears it.
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: app.bus_badge_area.x,
+        row: app.bus_badge_area.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(&mut app, &mut w, click).unwrap();
+    assert!(app.bus_overlay);
     let (_, text) = render_size(&mut app, 120, 40);
-    assert!(text.contains("Flow") && !squash(&text).contains("未讀"));
+    assert!(text.contains("Flow") && !squash(&text).contains("則新訊息"));
+    assert_eq!(app.bus_badge_area, Rect::default());
 }
 
 #[test]

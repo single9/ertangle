@@ -516,7 +516,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 - **右**：Flow 與 bus 活動流，預設隱藏，按 `b` 顯示 (寬度 `>= 130` 時停靠，否則覆蓋主視圖)。
 - **Tasks 視圖** (中央，`Space v k` 或 `:tasks`)：任務依狀態分組，顯示負責人與前置任務，下方是選取任務的說明；`Enter` 跳到負責人，`:task-status` 改狀態。`Task` 沒有專案欄位，只看本專案時用負責人或建立者的 session 判斷，兩者都沒有就顯示。
 - **底**：輸入框只放對 agent 說的話，`@session` 指定對象、`#channel` 廣播、`/` 是 agent 自己的指令。操作 ertangle 的輸入 (`:` 命令、`f` 搜尋、`Ctrl-K` 跳轉、配對碼) 在最底列，不動到輸入框的草稿。
-- **標頭**：兩列。上排為專案列與 agent 額度，下排平常留白，在其他視圖顯示 `‹ Overview`，之後是主機標籤、Bus 未讀與非預設的切換狀態。
+- **標頭**：兩列。上排為專案列與 agent 額度，下排平常留白，在其他視圖顯示 `‹ Overview`，之後是主機標籤、Bus 新訊息數與非預設的切換狀態。
 - **Diff 視圖**：每個 worktree 的 `git diff`，可對行下註解並送回該 agent (借用 Antigravity/Orca 的 review 迴圈概念)。
 
 ### 7.2 關鍵按鍵

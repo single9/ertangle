@@ -690,6 +690,8 @@ pub(crate) struct App {
     pub(crate) quota_area: Rect,
     /// Rect of the hosts that are not connected, in the header (click to open `:hosts`).
     pub(crate) hosts_area: Rect,
+    /// The new bus messages badge in the header (click to open the bus).
+    pub(crate) bus_badge_area: Rect,
     /// Rect of the hint that leads back to the latest output (click to follow again).
     pub(crate) jump_area: Rect,
     /// Session id to auto-focus once resume completes.
@@ -956,6 +958,7 @@ impl App {
             quota_tab: 0,
             quota_area: Rect::default(),
             hosts_area: Rect::default(),
+            bus_badge_area: Rect::default(),
             jump_area: Rect::default(),
             pending_select: None,
             pending_spawn: None,

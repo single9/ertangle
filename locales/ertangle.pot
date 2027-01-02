@@ -5499,8 +5499,10 @@ msgstr ""
 msgid "◌ {hosts} 未連線"
 msgstr ""
 
+#. Not "unread": agents read their own inbox, this only counts what the user has
+#. not looked at since this TUI started.
 #: crates/ertangle-tui/src/draw.rs
-msgid "  bus:{n} 未讀"
+msgid "bus：{n} 則新訊息"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -6080,7 +6082,7 @@ msgid "新增任務／廣播訊息"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "流程儀表板：session 節點、未讀與訊息流向，j/k 選取，Enter 開逐字稿，Esc 返回"
+msgid "流程儀表板：session 節點、新訊息數與訊息流向，j/k 選取，Enter 開逐字稿，Esc 返回"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs

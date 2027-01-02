@@ -149,6 +149,10 @@ pub(crate) fn handle_mouse(
                 crate::host_panel::open(app);
                 return Ok(());
             }
+            if app.bus_badge_area.contains(pos) {
+                app.toggle_bus();
+                return Ok(());
+            }
             if app.jump_area.contains(pos) {
                 app.transcript_scroll = None;
                 app.selection = None;

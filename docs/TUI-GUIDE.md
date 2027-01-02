@@ -36,7 +36,7 @@ The top two rows show where you are and the way back from another view:
 ```
 
 - **First row**: the project strip on the left (see below); with fewer than two projects, the project name instead. When several hosts are connected and a host filter is set, `@host` follows (click to clear it). On the right: the agent quota summary (in the warning colour when low; click to open `:quota`). Cost and token counts are in `:quota`.
-- **Second row**: blank in Overview. Flow, Diff, Worktrees, Tasks and Grid show `‹ Overview`; click it to return. On the right: hosts that are not connected (click to open `:hosts`), unread Bus messages and toggles that differ from their default.
+- **Second row**: blank in Overview. Flow, Diff, Worktrees, Tasks and Grid show `‹ Overview`; click it to return. On the right: hosts that are not connected (click to open `:hosts`), new Bus messages since you last opened Bus (click to open it; messages from before the TUI started do not count) and toggles that differ from their default.
 - On narrow terminals the quota summary is left out when it does not fit, and `‹ Overview` shortens to `‹`.
 
 ---

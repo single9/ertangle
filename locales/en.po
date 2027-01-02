@@ -5550,9 +5550,11 @@ msgstr "{pct}% left"
 msgid "◌ {hosts} 未連線"
 msgstr "◌ {hosts} not connected"
 
+#. Not "unread": agents read their own inbox, this only counts what the user has
+#. not looked at since this TUI started.
 #: crates/ertangle-tui/src/draw.rs
-msgid "  bus:{n} 未讀"
-msgstr "  bus:{n} unread"
+msgid "bus：{n} 則新訊息"
+msgstr "bus: {n} new"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "思考"
@@ -6132,8 +6134,8 @@ msgid "新增任務／廣播訊息"
 msgstr "Add a task / broadcast a message"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "流程儀表板：session 節點、未讀與訊息流向，j/k 選取，Enter 開逐字稿，Esc 返回"
-msgstr "Flow dashboard: session nodes, unread and message flow; j/k select, Enter opens transcript, Esc goes back"
+msgid "流程儀表板：session 節點、新訊息數與訊息流向，j/k 選取，Enter 開逐字稿，Esc 返回"
+msgstr "Flow dashboard: session nodes, new messages and message flow; j/k select, Enter opens transcript, Esc goes back"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "任務視圖／改選取任務的狀態 (todo doing blocked review done)"
@@ -9492,6 +9494,12 @@ msgstr "Connection lost, reconnecting; please wait"
 #: crates/ertangle-tui/src/lib.rs
 msgid "操作失敗：{e}"
 msgstr "Action failed: {e}"
+
+#~ msgid "  bus:{n} 未讀"
+#~ msgstr "  bus:{n} unread"
+
+#~ msgid "流程儀表板：session 節點、未讀與訊息流向，j/k 選取，Enter 開逐字稿，Esc 返回"
+#~ msgstr "Flow dashboard: session nodes, unread and message flow; j/k select, Enter opens transcript, Esc goes back"
 
 #~ msgid "已有 daemon 在執行 ({sock})；請直接連線，或先 `ertangle shutdown`"
 #~ msgstr "A daemon is already running ({sock}); connect to it directly, or run `ertangle shutdown` first"

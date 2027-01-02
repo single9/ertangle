@@ -2194,6 +2194,7 @@ pub(crate) fn draw_header(
     app.view_tab_areas.clear();
     app.quota_area = Rect::default();
     app.hosts_area = Rect::default();
+    app.bus_badge_area = Rect::default();
     app.jump_area = Rect::default();
     let top = area.height.saturating_sub(2);
     let scope_row = Rect {
@@ -2342,6 +2343,7 @@ enum HeaderHit {
     None,
     View(CenterView),
     Hosts,
+    Bus,
 }
 
 /// A host name without the suffix that every machine on a local network has.
@@ -2377,12 +2379,15 @@ fn header_extras(app: &App) -> Vec<(Span<'static>, HeaderHit)> {
     }
     let unread = app.unread_bus();
     if unread > 0 {
+        out.push((Span::raw("  "), HeaderHit::None));
         out.push((
             Span::styled(
-                tr!("  bus:{n} 未讀", n = unread),
+                // Not "unread": agents read their own inbox, this only counts what the user has
+                // not looked at since this TUI started.
+                tr!("bus：{n} 則新訊息", n = unread),
                 Style::default().fg(app.theme.accent_secondary),
             ),
-            HeaderHit::None,
+            HeaderHit::Bus,
         ));
     }
     // Only show non-default states; default values take no space.
@@ -2481,6 +2486,7 @@ fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App, indent: u16) {
             HeaderHit::None => {}
             HeaderHit::View(view) => app.view_tab_areas.push((rect, view)),
             HeaderHit::Hosts => app.hosts_area = rect,
+            HeaderHit::Bus => app.bus_badge_area = rect,
         }
     }
     let spans: Vec<Span<'static>> = row.into_iter().map(|(s, _)| s).collect();
