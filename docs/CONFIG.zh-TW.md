@@ -343,7 +343,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
   `allow` 表示不再視為高風險操作，依 Session 的權限模式處理，`deny` 表示直接拒絕。若只要放行特定目標，請將該指令寫成 `allow` 規則，例如 `allow = ["git push --force origin my-branch"]`。
 
-  這些檢查只用來攔下明顯的失誤，其餘交由 Agent 自身的保護機制與你判斷。需要真正隔離時，請使用沙箱。使用 `bypass` 時，Claude Code 與 Codex 不會向 ertangle 送出核准請求，因此不受這些檢查保護。
+  這些檢查只用來攔下明顯的失誤，其餘交由 Agent 自身的保護機制與你判斷。需要更強的隔離時，請使用[沙箱](#外層-os-沙箱-sandbox)。使用 `bypass` 時，Claude Code 與 Codex 不會向 ertangle 送出核准請求，因此不受這些檢查保護。
 - **政策引擎**：透過 `~/.config/ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → 高風險操作 → `allow` (白名單) → Session 政策。設定 `allow` 會取代預設清單 (`Read`、`Grep`、`Glob`、`git status`、`git diff`、`git log`)。專案的 `.ertangle/policy.toml` 只能加嚴：可以增加 `deny` 規則、把 `[risks]` 調得更嚴格，其中的 `allow` 會被忽略。`allow` 規則比對完整的工具名稱或指令開頭。以 `&&`、`;`、`|` 串接多個指令時，每一個都必須符合規則。含有重新導向、變數或指令替換的指令，不會因指令規則而自動核准。修改 `policy.toml` 後，下一個請求就會套用，不必重新啟動。全域檔案無法讀取或有語法錯誤時，沿用上一次有效的規則，重新啟動後也一樣。沒有任何有效的規則，或專案的檔案有錯時，修正前每個請求都會詢問你 (包含 `bypass`，按 `A` 核准過的除外)，核准提示會說明原因。不認得的設定名稱也算錯誤。`deny` 與 `allow` 可在 `:settings` 的「8: 系統」分頁直接編輯：按 Enter 開啟清單，輸入文字後按 Enter 新增，按 Del 刪除。從設定面板儲存時，不會保留 `policy.toml` 中的註解。
 - **核准提示**：選取等待核准的 Session 時，畫面上方會顯示完整的指令或檔案內容、需要核准的原因、執行目錄，以及 `A` 涵蓋的範圍。Codex 修改檔案時會列出每個檔案，`A` 只涵蓋這些檔案，不知道是哪些檔案時，每次都會詢問。內容過長時，按 `v` 展開後以方向鍵捲動，或直接使用滾輪。其他 Session 的請求會顯示摘要，按 `w` 查看。
 - **拒絕與等待中的請求**：規則拒絕請求時，Session 會顯示是哪一條規則，Claude Code 也會收到原因，避免重試。請求等待 2 分鐘仍未回覆時，父 Session (在另一台主機上也一樣) 會收到 `APPROVAL_WAITING` 訊息。Claude Code 的請求會在 5 分鐘後自動拒絕，其他 Agent 則會繼續等待。
@@ -361,9 +361,15 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 - **敏感目錄遮蔽與網路控制**：
   - 啟用 `workspace_write` 或 `read_only` 時，系統會預設將 `$HOME` 下的 `.ssh`、`.aws`、`.gnupg`、`.kube` 以空的 `tmpfs` (Linux) 或 `deny file-read*` (macOS) 遮蔽，避免誤讀私鑰或雲端憑證。若確實需要存取 (例如在沙箱內以 SSH 推送程式碼)，可將該路徑加入 `extra_rw_paths`。
   - 設定 `allow_network = false` 可切斷沙箱內的網路存取 (Linux 使用 `bwrap --unshare-net`)。
+- **由 ertangle 執行的指令**：
+  - 以 `!` / `!!` 輸入的指令、`ertangle exec` 與任務的 `verify_cmd`，都在該 Session 的沙箱內執行。使用 `workspace_write` 時，`!` 同樣無法寫入 worktree 以外的位置，也無法讀取 `~/.ssh`，需要時請改用自己的終端機。
+  - 沙箱內的 Agent 對其他 Session 執行 `ertangle exec` 時，也會套用它自己的限制：只有兩個 Session 都能寫入的路徑才可寫入。
+  - 這台電腦無法使用沙箱時，指令會失敗並說明原因。
+- **限制**：
+  - 沙箱能攔下失誤與一般指令，但擋不住刻意想離開沙箱的 Agent：Daemon 在沙箱外執行，並接受所有 Session 的請求，包含啟動新 Session 的請求。
 - **跨專案協作與多 Agent 運作**：
   - 因為 Daemon 的 `runtime_dir` Socket 在白名單內，沙箱內的 Agent 仍可透過 `ertangle_send`、`ertangle_ask`、`ertangle_peers` 與其他專案的 Coordinator / Worker 正常溝通。
-  - 每個專案的 Session 只對自己所屬的 `worktree` 有寫入權限，因此 A 專案的 Agent 無法直接改寫 B 專案的檔案，跨專案修改應透過 B 專案自己的 Coordinator / Worker 協調執行。
+  - 每個專案的 Session 只對自己所屬的 `worktree` 有寫入權限，因此 A 專案的 Agent 不會直接改寫 B 專案的檔案，跨專案修改應透過 B 專案自己的 Coordinator / Worker 協調執行。
 - **Linux 巢狀沙箱注意事項**：
   - 在外層 `bwrap` 沙箱內無法再建立巢狀 user namespace。`codex` adapter 會在偵測到外層沙箱啟用時自動將內部設為 `danger-full-access` 以避免雙重 `bwrap` 衝突。使用 `antigravity` (`agy`) 時，其內建終端機沙箱無法在 `bwrap` 內巢狀啟動，需以不套用內層沙箱的方式執行指令 (仍受外層 `ertangle` 沙箱保護)。
 

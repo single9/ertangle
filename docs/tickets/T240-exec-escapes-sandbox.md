@@ -1,6 +1,6 @@
 # T240: Commands run by the daemon escape the outer sandbox
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: daemon, docs / Depends on: -
 
@@ -20,9 +20,9 @@ Auto-spawned reviewers are affected with the default settings: `[review] read_on
 
 1. Build the `OuterSandboxSpec` of a session in one function, and use it both to start the agent and in `handle_exec`. The daemon cannot tell a `!` typed by the user from a request by the agent, since both arrive on the same socket, so both run in the sandbox of that session.
 2. If the sandbox is wanted but unavailable, fail with the reason, as starting an agent does.
-3. `Request::Exec` gets an optional `caller`, which the CLI fills from `ERTANGLE_SESSION`. The stricter sandbox of caller and target applies. This covers ordinary use, not a forged request.
-4. Run a task's `verify_cmd` in the sandbox of the session as well: an agent chooses it through the task contract, and `run_verify_cmd` in `crates/ertangle-daemon/src/contract.rs` starts it unsandboxed (callers: `handlers/task.rs`, `handlers/worktree.rs`).
-   Not solved here, because the daemon cannot tell a sandboxed client apart: a raw request on the socket, `Spawn` from a read-only reviewer when `[sandbox] mode` is `off`, `Permission` answers, `ProxyHost`, and reading `remote.token` in the state directory to use the TCP listener. A separate restricted socket for sandboxed sessions, with an allow list, would close these and needs a ticket of its own. Read in the code, not reproduced.
+3. `Request::Exec` gets an optional `caller`, which the CLI fills from `ERTANGLE_SESSION`. Only what both sandboxes may write stays writable, so a coordinator in the main repo can still run commands that write in its workers' worktrees, and a sibling worker cannot. This covers ordinary use, not a forged request.
+4. Run a task's `verify_cmd` in the sandbox of the session as well: agents may only choose the built-in `check`, but that runs build scripts and tests the agent wrote, and `run_verify_cmd` in `crates/ertangle-daemon/src/contract.rs` starts it unsandboxed (callers: `handlers/task.rs`, `handlers/worktree.rs`).
+   Not solved here, because the daemon cannot tell a sandboxed client apart: a raw request on the socket, `Spawn` from a read-only reviewer when `[sandbox] mode` is `off`, `Permission` answers, `ProxyHost`, reading `remote.token` in the state directory to use the TCP listener, and `[git] pre_merge_command`. The set of read-only reviewers is also only kept in memory, so after a daemon restart a resumed reviewer is no longer read-only when `mode` is `off`. A separate restricted socket for sandboxed sessions, with an allow list, would close these and needs a ticket of its own. Read in the code, not reproduced.
 5. Document in `docs/CONFIG*` that `!` commands run inside the sandbox of the session.
 
 ## Acceptance criteria

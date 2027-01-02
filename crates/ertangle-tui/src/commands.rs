@@ -144,6 +144,7 @@ pub(crate) fn exec_shell_command_with_attach(
             session,
             command: command.to_string(),
             attach_to_prompt,
+            caller: None,
         },
     )?;
     app.status = if attach_to_prompt {

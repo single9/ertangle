@@ -7747,6 +7747,7 @@ fn exec_empty_command_replies_error() {
             session: "ses_x".into(),
             command: "   ".into(),
             attach_to_prompt: false,
+            caller: None,
         },
     );
     match rx.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
@@ -7765,6 +7766,7 @@ fn exec_unknown_session_replies_error() {
             session: "ses_missing".into(),
             command: "echo hi".into(),
             attach_to_prompt: false,
+            caller: None,
         },
     );
     match rx.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
@@ -7793,6 +7795,7 @@ fn exec_runs_in_session_cwd_and_records_transcript() {
             session: "w/exec".into(),
             command: "pwd; cat marker.txt".into(),
             attach_to_prompt: false,
+            caller: None,
         },
     );
     let note = match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -7838,6 +7841,7 @@ fn exec_captures_stderr_exit_code_and_session_env() {
             session: "ses_env".into(),
             command: "echo \"$ERTANGLE_SESSION\" >&2; exit 7".into(),
             attach_to_prompt: false,
+            caller: None,
         },
     );
     let note = match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -7846,6 +7850,117 @@ fn exec_captures_stderr_exit_code_and_session_env() {
     };
     assert!(note.contains("ses_env"), "{note}");
     assert!(note.contains("[exit 7]"), "{note}");
+}
+
+/// Directory the sandbox can show: it replaces `/tmp` with an empty one. `None` without `bwrap`.
+#[cfg(target_os = "linux")]
+pub(crate) fn sandbox_test_dir(name: &str) -> Option<PathBuf> {
+    if !ertangle_adapter::sandbox::is_bwrap_usable() {
+        eprintln!("skipped: bwrap is unavailable");
+        return None;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe
+        .parent()
+        .unwrap()
+        .join(format!("{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    Some(dir)
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn exec_keeps_the_stricter_sandbox_of_caller_and_target() {
+    let Some(dir) = sandbox_test_dir("exec-caller") else {
+        return;
+    };
+    let shared = test_shared();
+    for id in ["ses_reviewer", "ses_open", "ses_other"] {
+        add_session(
+            &shared,
+            id,
+            id,
+            SessionStatus::Idle,
+            MockCtl::default().as_ctl(),
+            &dir,
+        );
+    }
+    lock(&shared.inner)
+        .review
+        .sandboxed
+        .insert("ses_reviewer".into());
+
+    let writes = |session: &str, caller: Option<&str>| {
+        let marker = dir.join("marker");
+        let _ = fs::remove_file(&marker);
+        let (tx, rx) = client_channel(None);
+        shared.handle(
+            &tx,
+            Request::Exec {
+                session: session.into(),
+                command: "echo ran; touch marker".into(),
+                attach_to_prompt: false,
+                caller: caller.map(str::to_string),
+            },
+        );
+        match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Frame::Ok { note: Some(n) } => assert!(n.contains("ran"), "{n}"),
+            other => panic!("expected ok note, got {other:?}"),
+        }
+        marker.exists()
+    };
+    assert!(writes("ses_open", None));
+    assert!(writes("ses_open", Some("ses_other")));
+    assert!(!writes("ses_reviewer", None));
+    assert!(!writes("ses_reviewer", Some("ses_open")));
+    assert!(!writes("ses_open", Some("ses_reviewer")));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn sandboxed_shell_is_confined_and_killed_on_timeout() {
+    use ertangle_adapter::sandbox::{OuterSandboxMode, OuterSandboxSpec};
+    let Some(dir) = sandbox_test_dir("exec-confined") else {
+        return;
+    };
+    let worktree = dir.join("wt");
+    fs::create_dir_all(&worktree).unwrap();
+    let spec = OuterSandboxSpec {
+        mode: OuterSandboxMode::WorkspaceWrite,
+        worktree: worktree.clone(),
+        extra_rw_paths: vec![],
+        allow_network: false,
+    };
+    let run = |command: &str, timeout| {
+        crate::handlers::session::run_shell_in_timeout(
+            &worktree.to_string_lossy(),
+            "ses_sandbox",
+            command,
+            Some(&spec),
+            timeout,
+        )
+    };
+    let outcome = run(
+        "touch inside; touch ../outside; tail -n +3 /proc/net/dev | cut -d: -f1",
+        Duration::from_secs(10),
+    );
+    assert!(worktree.join("inside").exists(), "{}", outcome.output);
+    assert!(!dir.join("outside").exists());
+    let interfaces: Vec<&str> = outcome
+        .output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains("outside"))
+        .collect();
+    assert_eq!(interfaces, ["lo"]);
+
+    // Returns only once the sandboxed child is gone, since that child holds the output pipes.
+    let started = std::time::Instant::now();
+    let outcome = run("sleep 30", Duration::from_millis(300));
+    assert!(outcome.timed_out);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -7867,6 +7982,7 @@ fn exec_truncates_long_output() {
             session: "ses_long".into(),
             command: "seq 1 250".into(),
             attach_to_prompt: false,
+            caller: None,
         },
     );
     let note = match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -7900,6 +8016,7 @@ fn shell_history_records_running_and_finished_commands_with_redaction() {
             session: "w/sh".into(),
             command: "echo line1; echo ghp_1234567890abcdefghij; echo line3".into(),
             attach_to_prompt: false,
+            caller: None,
         },
     );
     match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -7964,6 +8081,7 @@ fn shell_history_exposes_in_flight_running_command() {
             session: "ses_run".into(),
             command: "echo started; sleep 0.4; echo done".into(),
             attach_to_prompt: false,
+            caller: None,
         },
     );
     // Query immediately while the command is still running.
@@ -8034,6 +8152,7 @@ fn double_bang_exec_attaches_redacted_output_to_next_prompt_once() {
             session: "ses_att".into(),
             command: "echo ok-body; echo sk-1234567890abcdefghij".into(),
             attach_to_prompt: true,
+            caller: None,
         },
     );
     let note = match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -8093,6 +8212,7 @@ fn exec_double_bang(shared: &Arc<Shared>, session: &str) {
             session: session.into(),
             command: "echo kept-output".into(),
             attach_to_prompt: true,
+            caller: None,
         },
     );
     assert!(matches!(
@@ -8193,6 +8313,7 @@ fn exec_spawn_failure_is_reported_and_recorded() {
             // An interior NUL byte makes process spawning fail.
             command: "echo \0".into(),
             attach_to_prompt: false,
+            caller: None,
         },
     );
     assert!(matches!(
@@ -8238,6 +8359,7 @@ fn exec_redacts_secret_straddling_output_cap() {
             "p_",
             "QQQQQQQQQQQQQQQQQQ"
         ),
+        None,
         Duration::from_secs(10),
     );
     assert!(outcome.redacted_output.contains("...(truncated)"));
@@ -8263,6 +8385,7 @@ fn exec_timeout_kills_process_group() {
         &dir.to_string_lossy(),
         "ses_timeout",
         &cmd,
+        None,
         Duration::from_millis(200),
     );
     assert!(outcome.timed_out);

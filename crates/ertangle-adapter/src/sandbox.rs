@@ -58,6 +58,36 @@ fn default_true() -> bool {
     true
 }
 
+impl OuterSandboxSpec {
+    /// Sandbox for a command that a session sandboxed by `self` runs in `cwd` of another session,
+    /// whose own sandbox is `target`. Only what both may write stays writable.
+    pub fn narrow(&self, target: Option<Self>, cwd: &Path) -> Self {
+        let caller_may_write = |p: &Path| {
+            (self.mode == OuterSandboxMode::WorkspaceWrite && p.starts_with(&self.worktree))
+                || self.extra_rw_paths.iter().any(|rw| p.starts_with(rw))
+        };
+        let target_mode = target
+            .as_ref()
+            .map_or(OuterSandboxMode::WorkspaceWrite, |t| t.mode);
+        let mode = if target_mode != OuterSandboxMode::ReadOnly && caller_may_write(cwd) {
+            OuterSandboxMode::WorkspaceWrite
+        } else {
+            OuterSandboxMode::ReadOnly
+        };
+        let (mut extra_rw_paths, target_network) = match target {
+            Some(t) => (t.extra_rw_paths, t.allow_network),
+            None => (self.extra_rw_paths.clone(), true),
+        };
+        extra_rw_paths.retain(|p| caller_may_write(p));
+        Self {
+            mode,
+            worktree: cwd.to_path_buf(),
+            extra_rw_paths,
+            allow_network: self.allow_network && target_network,
+        }
+    }
+}
+
 impl Default for OuterSandboxSpec {
     fn default() -> Self {
         Self {
@@ -297,7 +327,7 @@ pub fn wrap_command(
     {
         if !is_bwrap_usable() {
             anyhow::bail!(
-                "outer sandbox ({}) requested, but bwrap is unavailable or blocked by userns restrictions",
+                "outer sandbox ({}) requested, but bwrap is unavailable or blocked by userns restrictions (settings: [sandbox] mode, [review] read_only_sandbox)",
                 spec.mode.id()
             );
         }
@@ -365,6 +395,46 @@ mod tests {
         assert_eq!(OuterSandboxMode::Off.id(), "off");
         assert_eq!(OuterSandboxMode::WorkspaceWrite.id(), "workspace_write");
         assert_eq!(OuterSandboxMode::ReadOnly.id(), "read_only");
+    }
+
+    #[test]
+    fn narrow_keeps_only_what_both_sessions_may_write() {
+        let spec = |mode, wt: &str, rw: &[&str], allow_network| OuterSandboxSpec {
+            mode,
+            worktree: wt.into(),
+            extra_rw_paths: rw.iter().map(PathBuf::from).collect(),
+            allow_network,
+        };
+        use OuterSandboxMode::{ReadOnly, WorkspaceWrite};
+        let worker_dir = "/repo/.ertangle/wt/a";
+        let worker = spec(WorkspaceWrite, worker_dir, &["/h/.codex", "/run/e"], true);
+
+        // A coordinator in the main repo may write there, so its workers' worktrees stay writable.
+        let coordinator = spec(WorkspaceWrite, "/repo", &["/h/.claude", "/run/e"], false);
+        assert_eq!(
+            coordinator.narrow(Some(worker.clone()), Path::new(worker_dir)),
+            spec(WorkspaceWrite, worker_dir, &["/run/e"], false)
+        );
+        // A sibling worktree and a read-only caller do not.
+        let sibling = spec(WorkspaceWrite, "/repo/.ertangle/wt/b", &["/run/e"], true);
+        let reviewer = spec(ReadOnly, worker_dir, &["/run/e"], true);
+        for caller in [&sibling, &reviewer] {
+            assert_eq!(
+                caller.narrow(Some(worker.clone()), Path::new(worker_dir)),
+                spec(ReadOnly, worker_dir, &["/run/e"], true)
+            );
+        }
+        // A read-only target stays read-only, an unsandboxed one adds no limits of its own.
+        assert_eq!(
+            coordinator
+                .narrow(Some(reviewer.clone()), Path::new(worker_dir))
+                .mode,
+            ReadOnly
+        );
+        assert_eq!(
+            reviewer.narrow(None, Path::new("/repo")),
+            spec(ReadOnly, "/repo", &["/run/e"], true)
+        );
     }
 
     #[test]

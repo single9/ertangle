@@ -199,6 +199,9 @@ pub enum Request {
         /// When `true` (`!! <cmd>`), attach a redacted output summary to the session's next user prompt.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         attach_to_prompt: bool,
+        /// Session that sends the request, `None` for a person. Its sandbox applies as well.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller: Option<SessionId>,
     },
     /// Query bounded in-memory history of user `!` / `!!` shell executions (with redacted tail output).
     ShellHistory(ShellHistoryQuery),
@@ -1115,6 +1118,7 @@ mod tests {
             session: "ses_1".into(),
             command: "echo \"hello world\"".into(),
             attach_to_prompt: false,
+            caller: None,
         })
         .unwrap();
         assert_eq!(
@@ -1126,6 +1130,7 @@ mod tests {
             session,
             command,
             attach_to_prompt,
+            caller,
         } = back
         else {
             panic!("expected Exec")
@@ -1133,11 +1138,13 @@ mod tests {
         assert_eq!(session, "ses_1");
         assert_eq!(command, "echo \"hello world\"");
         assert!(!attach_to_prompt);
+        assert_eq!(caller, None);
 
         let attached_line = encode_line(&Request::Exec {
             session: "ses_1".into(),
             command: "cargo test".into(),
             attach_to_prompt: true,
+            caller: Some("ses_2".into()),
         })
         .unwrap();
         let back_attached: Request = decode_line(attached_line.trim()).unwrap();
@@ -1146,8 +1153,9 @@ mod tests {
             Request::Exec {
                 ref session,
                 ref command,
-                attach_to_prompt: true
-            } if session == "ses_1" && command == "cargo test"
+                attach_to_prompt: true,
+                caller: Some(ref caller),
+            } if session == "ses_1" && command == "cargo test" && caller == "ses_2"
         ));
     }
 

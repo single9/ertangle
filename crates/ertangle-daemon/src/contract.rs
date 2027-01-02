@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use ertangle_adapter::sandbox::{maybe_wrap_command, OuterSandboxSpec};
 use ertangle_core::{now_millis, CheckSnapshot, TaskContract};
 
 use crate::git::{git_output, is_ertangle_status_line, is_provisioned_path, resolve_diff_base};
@@ -24,10 +25,12 @@ pub(crate) struct ContractEval {
 ///
 /// `allow_custom_cmd` must only be `true` for human-created tasks (`task.created_by.is_none()`);
 /// agent-created tasks are restricted to the built-in `"check"` / `"ertangle check"` verifier.
+/// Both run in `sandbox`, because even the built-in one runs build scripts and tests the agent wrote.
 pub(crate) fn evaluate_task_contract(
     wt_dir: &Path,
     contract: &TaskContract,
     allow_custom_cmd: bool,
+    sandbox: Option<&OuterSandboxSpec>,
 ) -> ContractEval {
     let mut violations = Vec::new();
     let mut check = None;
@@ -60,7 +63,7 @@ pub(crate) fn evaluate_task_contract(
                     "custom verify_cmd is restricted to human-created tasks (agents must use \"check\" or \"ertangle check\")".to_string(),
                 );
             } else {
-                let snap = run_verify_cmd(wt_dir, cmd, is_builtin);
+                let snap = run_verify_cmd(wt_dir, cmd, is_builtin, sandbox, VERIFY_TIMEOUT);
                 if !snap.passed {
                     violations.push(format!("verify_cmd `{cmd}` failed: {}", snap.summary));
                 }
@@ -156,33 +159,48 @@ fn collect_changed_files_and_lines(wt_dir: &Path) -> (Vec<String>, usize) {
     (files.into_iter().collect(), total_lines)
 }
 
-fn run_verify_cmd(wt_dir: &Path, cmd: &str, is_builtin: bool) -> CheckSnapshot {
+fn run_verify_cmd(
+    wt_dir: &Path,
+    cmd: &str,
+    is_builtin: bool,
+    sandbox: Option<&OuterSandboxSpec>,
+    timeout: Duration,
+) -> CheckSnapshot {
     let ts = now_millis();
-    let mut command = if is_builtin {
-        let exe = std::env::current_exe().unwrap_or_else(|_| "ertangle".into());
-        let mut c = Command::new(exe);
-        c.arg("check");
-        c
-    } else {
-        let mut c = Command::new("sh");
-        c.arg("-c").arg(cmd);
-        c
+    let spawn_failed = |e: String| CheckSnapshot {
+        cmd: cmd.to_string(),
+        passed: false,
+        summary: format!("failed to spawn: {e}"),
+        ts,
     };
+    let (prog, args) = if is_builtin {
+        let exe = std::env::current_exe().unwrap_or_else(|_| "ertangle".into());
+        (
+            exe.to_string_lossy().into_owned(),
+            vec!["check".to_string()],
+        )
+    } else {
+        ("sh".to_string(), vec!["-c".to_string(), cmd.to_string()])
+    };
+    let (prog, args) = match maybe_wrap_command(&prog, args, sandbox) {
+        Ok(wrapped) => wrapped,
+        Err(e) => return spawn_failed(e.to_string()),
+    };
+    let mut command = Command::new(prog);
     command
+        .args(args)
         .current_dir(wt_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
 
     let mut child = match command.spawn() {
         Ok(c) => c,
-        Err(e) => {
-            return CheckSnapshot {
-                cmd: cmd.to_string(),
-                passed: false,
-                summary: format!("failed to spawn: {e}"),
-                ts,
-            };
-        }
+        Err(e) => return spawn_failed(e.to_string()),
     };
 
     let stdout_pipe = child.stdout.take();
@@ -196,9 +214,12 @@ fn run_verify_cmd(wt_dir: &Path, cmd: &str, is_builtin: bool) -> CheckSnapshot {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),
             Ok(None) => {
-                if start.elapsed() >= VERIFY_TIMEOUT {
+                if start.elapsed() >= timeout {
                     timed_out = true;
-                    // Best-effort cleanup after timeout; exit status is irrelevant.
+                    // The whole group: `bwrap` and `sh` leave their child running, and it holds the
+                    // pipes read below. Best-effort cleanup; exit status is irrelevant.
+                    #[cfg(unix)]
+                    let _ = ertangle_adapter::signal_pgid(child.id(), "-KILL");
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
@@ -213,7 +234,7 @@ fn run_verify_cmd(wt_dir: &Path, cmd: &str, is_builtin: bool) -> CheckSnapshot {
     let stderr = stderr_handle.join().unwrap_or_default();
     let passed = !timed_out && status.is_some_and(|s| s.success());
     let summary = if timed_out {
-        format!("timed out after {}s", VERIFY_TIMEOUT.as_secs())
+        format!("timed out after {}s", timeout.as_secs())
     } else {
         summarize_output(&stdout, &stderr, passed)
     };
@@ -282,6 +303,43 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn verify_cmd_runs_in_the_sandbox() {
+        use ertangle_adapter::sandbox::OuterSandboxMode;
+        let Some(dir) = crate::tests::sandbox_test_dir("verify-sandbox") else {
+            return;
+        };
+        let spec = OuterSandboxSpec {
+            mode: OuterSandboxMode::ReadOnly,
+            worktree: dir.clone(),
+            ..Default::default()
+        };
+        let verify = |cmd, sandbox| run_verify_cmd(&dir, cmd, false, sandbox, VERIFY_TIMEOUT);
+        assert!(!verify("touch marker", Some(&spec)).passed);
+        assert!(!dir.join("marker").exists());
+        assert!(verify("true", Some(&spec)).passed);
+        assert!(verify("touch marker", None).passed);
+        fs::remove_dir_all(&dir).expect("remove test dir");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn verify_cmd_timeout_kills_children_that_hold_the_pipes() {
+        let dir = ertangle_test_support::temp_dir("verify-timeout");
+        let started = Instant::now();
+        let snap = run_verify_cmd(
+            &dir,
+            "sleep 30 & wait",
+            false,
+            None,
+            Duration::from_millis(200),
+        );
+        assert!(!snap.passed);
+        assert!(snap.summary.contains("timed out"), "{}", snap.summary);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
             .arg("-C")
@@ -331,7 +389,7 @@ mod tests {
         };
 
         // Agent-created task blocks custom verify_cmd without executing it.
-        let agent_eval = evaluate_task_contract(&repo, &contract, false);
+        let agent_eval = evaluate_task_contract(&repo, &contract, false, None);
         assert!(agent_eval.check.is_none());
         assert!(agent_eval.violations.iter().any(|v| v.contains("clean")));
         assert!(agent_eval
@@ -352,7 +410,7 @@ mod tests {
             .any(|v| v.contains("restricted to human-created")));
 
         // Human-created task executes custom verify_cmd and records CheckSnapshot.
-        let human_eval = evaluate_task_contract(&repo, &contract, true);
+        let human_eval = evaluate_task_contract(&repo, &contract, true, None);
         let snap = human_eval.check.expect("check snapshot recorded");
         assert!(!snap.passed);
         assert!(snap.summary.contains("bad"));
@@ -366,7 +424,7 @@ mod tests {
             max_diff_lines: Some(10),
             require_clean_tree: true,
         };
-        let ok_eval = evaluate_task_contract(&repo, &ok_contract, true);
+        let ok_eval = evaluate_task_contract(&repo, &ok_contract, true, None);
         assert!(
             ok_eval.violations.is_empty(),
             "violations: {:?}",

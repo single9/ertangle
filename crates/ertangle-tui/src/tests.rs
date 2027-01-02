@@ -7156,6 +7156,7 @@ fn tui_bang_prompt_sends_exec_request() {
             session,
             command,
             attach_to_prompt,
+            ..
         } => {
             assert_eq!(session, "ses_test");
             assert_eq!(command, "echo hello");
@@ -7179,6 +7180,7 @@ fn tui_double_bang_prompt_and_command_set_attach_to_prompt() {
             session,
             command,
             attach_to_prompt,
+            ..
         } => {
             assert_eq!(session, "ses_test");
             assert_eq!(command, "cargo test");
@@ -7199,6 +7201,7 @@ fn tui_double_bang_prompt_and_command_set_attach_to_prompt() {
                 session,
                 command,
                 attach_to_prompt,
+                ..
             } => {
                 assert_eq!(session, "ses_test", "input: {input}");
                 assert_eq!(command, "echo hi", "input: {input}");
@@ -7252,6 +7255,7 @@ fn tui_exec_and_bang_command_aliases_send_exec_request() {
                 session,
                 command,
                 attach_to_prompt,
+                ..
             } => {
                 assert_eq!(session, "ses_test", "input: {input}");
                 assert_eq!(command, "echo hi", "input: {input}");

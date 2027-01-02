@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::bail;
 
+use ertangle_adapter::sandbox::{maybe_wrap_command, OuterSandboxMode, OuterSandboxSpec};
 use ertangle_adapter::{spawn as spawn_adapter, AgentEvent, SessionSpec};
 use ertangle_core::{
     now_millis, redact_secrets, Artifact, BusMessage, Cost, Decision, Event, LimitKind, MsgKind,
@@ -801,6 +802,56 @@ pub(crate) fn relaunch_cost_base(kind: &ertangle_core::AgentKind, cost: Cost) ->
     }
 }
 
+/// Outer OS sandbox of a session, `None` when it runs unsandboxed.
+fn build_outer_sandbox(
+    shared: &Shared,
+    id: &str,
+    kind: &ertangle_core::AgentKind,
+    cwd: &Path,
+    cfg: &config::Config,
+    cargo_target: Option<PathBuf>,
+) -> Option<OuterSandboxSpec> {
+    let mode = if lock(&shared.inner).review.sandboxed.contains(id) {
+        OuterSandboxMode::ReadOnly
+    } else {
+        cfg.sandbox.mode()
+    };
+    if mode == OuterSandboxMode::Off {
+        return None;
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let runtime_dir = crate::paths::runtime_dir();
+    let mut extra_rw_paths =
+        ertangle_adapter::sandbox::default_agent_rw_paths(kind, &home, Some(&runtime_dir));
+    extra_rw_paths.extend(cargo_target);
+    extra_rw_paths.extend(
+        cfg.sandbox
+            .extra_rw_paths
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from),
+    );
+    Some(OuterSandboxSpec {
+        mode,
+        worktree: cwd.to_path_buf(),
+        extra_rw_paths,
+        allow_network: cfg.sandbox.allow_network(),
+    })
+}
+
+/// Sandbox for commands the daemon runs on behalf of `s`, the same as the one its agent runs in.
+pub(crate) fn session_outer_sandbox(
+    shared: &Shared,
+    s: &ertangle_core::Session,
+) -> Option<OuterSandboxSpec> {
+    let cwd = Path::new(&s.cwd);
+    let cfg = config::Config::load(&config_dir(), cwd);
+    let cargo_target = shared_cargo_target(&cfg, s).map(PathBuf::from);
+    build_outer_sandbox(shared, &s.id, &s.kind, cwd, &cfg, cargo_target)
+}
+
 /// Shared by spawn and resume: builds `SessionSpec` -> starts adapter -> registers `SessionEntry` -> spawns ingest thread.
 /// Emits `Idle` (and initial prompt echo) on success; leaves state untouched on failure so the caller decides how to clean up.
 fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
@@ -885,41 +936,11 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         env.push((CARGO_TARGET_ENV.to_string(), t));
     }
     env.extend(resolved.env.iter().cloned());
-    let outer_sandbox = {
-        let mode = if lock(&shared.inner).review.sandboxed.contains(&id) {
-            ertangle_adapter::sandbox::OuterSandboxMode::ReadOnly
-        } else {
-            loaded_cfg.sandbox.mode()
-        };
-        if mode == ertangle_adapter::sandbox::OuterSandboxMode::Off {
-            None
-        } else {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            let runtime_dir = crate::paths::runtime_dir();
-            let mut extra_rw_paths =
-                ertangle_adapter::sandbox::default_agent_rw_paths(&kind, &home, Some(&runtime_dir));
-            if let Some(cargo_target) = env
-                .iter()
-                .find(|(k, _)| k == CARGO_TARGET_ENV)
-                .map(|(_, v)| PathBuf::from(v))
-            {
-                extra_rw_paths.push(cargo_target);
-            }
-            for p in &loaded_cfg.sandbox.extra_rw_paths {
-                if !p.trim().is_empty() {
-                    extra_rw_paths.push(PathBuf::from(p));
-                }
-            }
-            Some(ertangle_adapter::sandbox::OuterSandboxSpec {
-                mode,
-                worktree: cwd.clone(),
-                extra_rw_paths,
-                allow_network: loaded_cfg.sandbox.allow_network(),
-            })
-        }
-    };
+    let cargo_target = env
+        .iter()
+        .find(|(k, _)| k == CARGO_TARGET_ENV)
+        .map(|(_, v)| PathBuf::from(v));
+    let outer_sandbox = build_outer_sandbox(shared, &id, &kind, &cwd, &loaded_cfg, cargo_target);
     // Suggestions are for a person's input box, which spawned workers do not have.
     let is_top_level = lock(&shared.inner)
         .state
@@ -1629,21 +1650,35 @@ pub(crate) fn run_shell_in_timeout(
     cwd: &str,
     session: &str,
     command: &str,
+    sandbox: Option<&OuterSandboxSpec>,
     timeout: Duration,
 ) -> ShellOutcome {
-    run_shell_in_timeout_with_live(cwd, session, command, timeout, None)
+    run_shell_in_timeout_with_live(cwd, session, command, sandbox, timeout, None)
 }
 
 pub(crate) fn run_shell_in_timeout_with_live(
     cwd: &str,
     session: &str,
     command: &str,
+    sandbox: Option<&OuterSandboxSpec>,
     timeout: Duration,
     live_buf: Option<LiveOutputBuffer>,
 ) -> ShellOutcome {
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(command)
+    let spawn_failed = |e: String| ShellOutcome {
+        output: String::new(),
+        redacted_output: String::new(),
+        code: "?".into(),
+        exit_code: None,
+        timed_out: false,
+        spawn_error: Some(e),
+    };
+    let args = vec!["-c".to_string(), command.to_string()];
+    let (prog, args) = match maybe_wrap_command("sh", args, sandbox) {
+        Ok(wrapped) => wrapped,
+        Err(e) => return spawn_failed(e.to_string()),
+    };
+    let mut cmd = Command::new(prog);
+    cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1658,16 +1693,7 @@ pub(crate) fn run_shell_in_timeout_with_live(
 
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(e) => {
-            return ShellOutcome {
-                output: String::new(),
-                redacted_output: String::new(),
-                code: "?".into(),
-                exit_code: None,
-                timed_out: false,
-                spawn_error: Some(e.to_string()),
-            };
-        }
+        Err(e) => return spawn_failed(e.to_string()),
     };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -1746,12 +1772,16 @@ fn format_shell_transcript(output: &str, code: &str) -> String {
 /// Execute a shell command in a session's cwd (T74, T118). Runs on a background thread so a slow
 /// command never blocks other daemon requests; records bounded redacted history for MCP queries
 /// and optionally queues a redacted summary for the session's next prompt (`!! <cmd>`).
+///
+/// The command runs in the session's sandbox, narrowed by the sandbox of `caller` (the session that
+/// asked), so that an agent cannot use the unsandboxed daemon to leave its own.
 pub(crate) fn handle_exec(
     shared: &Arc<Shared>,
     reply: &ClientTx,
     session: String,
     command: String,
     attach_to_prompt: bool,
+    caller: Option<String>,
 ) {
     let command = command.trim();
     if command.is_empty() {
@@ -1759,25 +1789,34 @@ pub(crate) fn handle_exec(
         return;
     }
     let sid = shared.resolve_session(&session);
-    let cwd = {
-        let inner = lock(&shared.inner);
-        inner
-            .state
+    let find = |id: &str| {
+        let state = &lock(&shared.inner).state;
+        state
             .sessions
-            .get(&sid)
-            .or_else(|| inner.state.archived_sessions.get(&sid))
-            .map(|s| s.cwd.clone())
+            .get(id)
+            .or_else(|| state.archived_sessions.get(id))
+            .cloned()
     };
-    let Some(cwd) = cwd else {
+    let Some(target) = find(&sid) else {
         let _ = reply.send(Frame::error(tr!(
             "找不到 session {session}",
             session = session
         )));
         return;
     };
+    let cwd = target.cwd.clone();
     if !Path::new(&cwd).is_dir() {
         let _ = reply.send(Frame::error(tr!("找不到工作目錄：{cwd}", cwd = cwd)));
         return;
+    }
+
+    let mut sandbox = session_outer_sandbox(shared, &target);
+    let caller_sandbox = caller
+        .filter(|c| *c != sid)
+        .and_then(|c| find(&c))
+        .and_then(|c| session_outer_sandbox(shared, &c));
+    if let Some(outer) = caller_sandbox {
+        sandbox = Some(outer.narrow(sandbox, Path::new(&cwd)));
     }
 
     let prefix = if attach_to_prompt { "!!" } else { "!" };
@@ -1802,6 +1841,7 @@ pub(crate) fn handle_exec(
             &cwd,
             &exec_sid,
             &exec_command,
+            sandbox.as_ref(),
             EXEC_TIMEOUT,
             Some(live_buf),
         );

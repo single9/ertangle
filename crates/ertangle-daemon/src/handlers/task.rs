@@ -484,16 +484,18 @@ pub(crate) fn handle_update(shared: &Arc<Shared>, reply: &ClientTx, args: Update
                     task.contract.as_ref().filter(|c| !c.is_empty()),
                     task.assignee.clone(),
                 ) {
-                    let wt_cwd = lock(&shared.inner)
+                    let worker = lock(&shared.inner)
                         .state
                         .sessions
                         .get(&assignee_id)
-                        .map(|s| s.cwd.clone());
-                    if let Some(cwd) = wt_cwd.filter(|c| Path::new(c).is_dir()) {
+                        .cloned();
+                    if let Some(worker) = worker.filter(|s| Path::new(&s.cwd).is_dir()) {
+                        let sandbox = super::session::session_outer_sandbox(shared, &worker);
                         let eval = crate::contract::evaluate_task_contract(
-                            Path::new(&cwd),
+                            Path::new(&worker.cwd),
                             contract,
                             task.created_by.is_none(),
+                            sandbox.as_ref(),
                         );
                         if let Some(snap) = eval.check {
                             let mut cp = lock(&shared.inner)

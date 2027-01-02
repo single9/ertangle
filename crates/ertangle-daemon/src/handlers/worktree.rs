@@ -187,8 +187,14 @@ pub(crate) fn run_auto_merge(
     };
     let wt_dir = Path::new(&s.cwd);
     if wt_dir.is_dir() {
+        let sandbox = super::session::session_outer_sandbox(shared, &s);
         for (task_id, contract, allow_custom) in contract_tasks {
-            let eval = crate::contract::evaluate_task_contract(wt_dir, &contract, allow_custom);
+            let eval = crate::contract::evaluate_task_contract(
+                wt_dir,
+                &contract,
+                allow_custom,
+                sandbox.as_ref(),
+            );
             if !eval.violations.is_empty() {
                 let reason = format!(
                     "contract violation(s) on task {task_id}: {}",
